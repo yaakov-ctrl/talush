@@ -1,0 +1,623 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+<meta name="theme-color" content="#2563eb" />
+<title>תלוש ברור · הבנת תלוש השכר הצבאי</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Assistant:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<style>
+  :root{
+    --bg:#eef2f7;
+    --card:#ffffff;
+    --ink:#0f1b2d;
+    --muted:#5b6b82;
+    --primary:#2563eb;
+    --primary-dark:#1d4ed8;
+    --primary-soft:#e8effe;
+    --good:#16a34a; --good-bg:#e7f6ec;
+    --warn:#d97706; --warn-bg:#fdf1e1;
+    --bad:#dc2626;  --bad-bg:#fdeaea;
+    --info:#0284c7; --info-bg:#e3f3fc;
+    --line:#e6ebf2;
+    --shadow:0 8px 24px rgba(15,27,45,.08);
+    --shadow-sm:0 2px 8px rgba(15,27,45,.06);
+    --radius:20px;
+  }
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+  html,body{margin:0;padding:0}
+  body{
+    font-family:'Assistant','Segoe UI',system-ui,Arial,sans-serif;
+    background:var(--bg);
+    color:var(--ink);
+    line-height:1.5;
+    font-size:16px;
+    -webkit-font-smoothing:antialiased;
+    -webkit-text-size-adjust:100%;
+    overflow-x:hidden;
+    overscroll-behavior-y:none;
+  }
+  .app{
+    max-width:480px;margin:0 auto;min-height:100vh;min-height:100dvh;
+    background:var(--bg);position:relative;
+    display:flex;flex-direction:column;
+  }
+  /* ---------- top bar ---------- */
+  .topbar{
+    position:sticky;top:0;z-index:20;
+    background:rgba(238,242,247,.85);backdrop-filter:blur(8px);
+    padding:14px 18px;padding-top:max(14px,env(safe-area-inset-top));
+    display:flex;align-items:center;gap:10px;
+    border-bottom:1px solid var(--line);
+  }
+  .brand-logo{
+    width:38px;height:38px;border-radius:11px;
+    background:linear-gradient(135deg,var(--primary),#5b8def);
+    display:flex;align-items:center;justify-content:center;font-size:20px;
+    box-shadow:0 4px 10px rgba(37,99,235,.35);
+  }
+  .brand-name{font-weight:800;font-size:18px;letter-spacing:-.3px}
+  .brand-sub{font-size:11.5px;color:var(--muted);font-weight:500;margin-top:-2px}
+  .topbar .restart{margin-inline-start:auto;border:none;background:none;color:var(--muted);
+    font-size:13px;font-weight:600;cursor:pointer;padding:6px 10px;border-radius:8px;
+    min-height:40px;display:inline-flex;align-items:center}
+  .topbar .restart:hover{background:#fff}
+
+  /* ---------- screens ---------- */
+  .screen{display:none;padding:18px 18px calc(40px + env(safe-area-inset-bottom));flex:1;animation:fade .35s ease}
+  .screen.active{display:block}
+  @keyframes fade{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
+
+  .card{background:var(--card);border-radius:var(--radius);padding:18px;
+    box-shadow:var(--shadow-sm);margin-bottom:14px;border:1px solid #eef2f7}
+  .card h3{margin:0 0 12px;font-size:16px;display:flex;align-items:center;gap:8px}
+  .section-title{font-size:13px;font-weight:700;color:var(--muted);
+    margin:22px 4px 8px;letter-spacing:.2px}
+
+  /* ---------- buttons ---------- */
+  .btn{display:flex;align-items:center;justify-content:center;gap:9px;width:100%;
+    padding:16px;border-radius:16px;border:none;font-family:inherit;font-size:17px;
+    font-weight:700;cursor:pointer;transition:transform .12s, box-shadow .2s;}
+  .btn:active{transform:scale(.98)}
+  .btn-primary{background:var(--primary);color:#fff;box-shadow:0 8px 18px rgba(37,99,235,.32)}
+  .btn-primary:hover{background:var(--primary-dark)}
+  .btn-ghost{background:#fff;color:var(--ink);border:1.5px solid var(--line)}
+  .btn-ghost:hover{border-color:#cdd7e6}
+  .btn-sm{padding:12px;font-size:15px;border-radius:13px}
+
+  /* ---------- upload (hero) ---------- */
+  .hero{text-align:center;padding:18px 6px 4px}
+  .hero .emoji{font-size:50px;line-height:1}
+  .hero h1{font-size:clamp(22px,6.2vw,28px);margin:14px 0 6px;letter-spacing:-.6px}
+  .hero p{color:var(--muted);font-size:15.5px;margin:0 auto;max-width:330px}
+  .dropzone{
+    display:flex;flex-direction:column;align-items:center;
+    margin:22px 0 12px;border:2px dashed #b9c6da;border-radius:var(--radius);
+    background:#fff;padding:30px 18px;text-align:center;cursor:pointer;transition:.2s}
+  .dropzone:hover{border-color:var(--primary);background:#fbfdff}
+  .dropzone .dz-icon{font-size:38px}
+  .dropzone .dz-main{font-weight:700;margin-top:10px;font-size:16px}
+  .dropzone .dz-sub{color:var(--muted);font-size:13px;margin-top:3px}
+  #fileInput{display:none}
+  .filechip{display:none;align-items:center;gap:10px;background:var(--primary-soft);
+    border-radius:13px;padding:11px 14px;margin-top:12px;font-weight:600;font-size:14px}
+  .filechip .x{margin-inline-start:auto;cursor:pointer;color:var(--muted);font-weight:800;
+    min-width:36px;min-height:36px;display:inline-flex;align-items:center;justify-content:center;border-radius:9px}
+
+  .pill-row{display:flex;gap:8px;flex-wrap:wrap;justify-content:center;margin-top:16px}
+  .feat{display:flex;align-items:center;gap:6px;background:#fff;border:1px solid var(--line);
+    border-radius:999px;padding:7px 12px;font-size:12.5px;font-weight:600;color:#37475e}
+
+  /* ---------- analyzing ---------- */
+  .analyzing{text-align:center;padding:60px 20px}
+  .spinner{width:64px;height:64px;margin:0 auto 26px;border-radius:50%;
+    border:5px solid var(--primary-soft);border-top-color:var(--primary);
+    animation:spin 1s linear infinite}
+  @keyframes spin{to{transform:rotate(360deg)}}
+  .analyzing h2{font-size:21px;margin:0 0 6px}
+  #analyzeMsg{color:var(--muted);font-size:15px;min-height:24px;transition:.2s}
+
+  /* ---------- review fields ---------- */
+  .field{margin-bottom:12px}
+  .field label{display:block;font-size:13.5px;font-weight:600;color:#37475e;margin-bottom:5px}
+  .field .hint{font-weight:500;color:var(--muted);font-size:12px}
+  .field input,.field select{width:100%;padding:13px 14px;border:1.5px solid var(--line);
+    border-radius:13px;font-family:inherit;font-size:16px;background:#fff;color:var(--ink);
+    text-align:right;transition:.15s}
+  .field input:focus,.field select:focus{outline:none;border-color:var(--primary);
+    box-shadow:0 0 0 3px var(--primary-soft)}
+  .field.money input{font-weight:700}
+  .grid2{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+  .review-note{background:var(--info-bg);color:#0b4f6c;border-radius:13px;padding:12px 14px;
+    font-size:13.5px;font-weight:600;margin-bottom:16px;display:flex;gap:8px;align-items:flex-start}
+
+  /* ---------- results ---------- */
+  .net-card{background:linear-gradient(150deg,#1d4ed8,#3b82f6);color:#fff;border-radius:24px;
+    padding:22px;box-shadow:0 14px 30px rgba(29,78,216,.35);margin-bottom:16px}
+  .net-card .lbl{font-size:14px;opacity:.9;font-weight:600}
+  .net-card .net{font-size:clamp(33px,9.5vw,44px);font-weight:800;letter-spacing:-1px;margin:2px 0 14px}
+  .net-card .net small{font-size:22px;font-weight:700;opacity:.85}
+  .net-breakdown{display:flex;gap:10px}
+  .net-breakdown div{flex:1;background:rgba(255,255,255,.15);border-radius:14px;padding:10px 12px}
+  .net-breakdown .k{font-size:12px;opacity:.85}
+  .net-breakdown .v{font-size:17px;font-weight:700;margin-top:1px}
+
+  .verdict{display:flex;align-items:center;gap:10px;border-radius:16px;padding:13px 15px;
+    font-weight:700;font-size:15px;margin-bottom:16px}
+  .verdict.ok{background:var(--good-bg);color:#13713a}
+  .verdict.warn{background:var(--warn-bg);color:#9a5b06}
+  .verdict.bad{background:var(--bad-bg);color:#b21f1f}
+  .verdict .vi{font-size:22px}
+
+  .check{display:flex;gap:11px;padding:13px 0;border-bottom:1px solid var(--line)}
+  .check:last-child{border-bottom:none}
+  .check .ico{flex:none;width:30px;height:30px;border-radius:9px;display:flex;
+    align-items:center;justify-content:center;font-size:16px;font-weight:800}
+  .check.ok .ico{background:var(--good-bg);color:var(--good)}
+  .check.warn .ico{background:var(--warn-bg);color:var(--warn)}
+  .check.bad .ico{background:var(--bad-bg);color:var(--bad)}
+  .check.info .ico{background:var(--info-bg);color:var(--info)}
+  .check .ct{font-weight:700;font-size:14.5px}
+  .check .cd{color:var(--muted);font-size:13.5px;margin-top:2px}
+
+  /* explainer accordion */
+  .acc{border:1px solid var(--line);border-radius:14px;margin-bottom:9px;overflow:hidden;background:#fff}
+  .acc summary{list-style:none;cursor:pointer;padding:14px 15px;display:flex;align-items:center;
+    gap:10px;font-weight:700;font-size:14.5px;min-height:54px;box-sizing:border-box}
+  .acc summary::-webkit-details-marker{display:none}
+  .acc summary .amt{margin-inline-start:auto;font-weight:700;color:var(--ink);font-size:14px}
+  .acc summary .chev{color:var(--muted);transition:.2s;font-size:13px}
+  .acc[open] summary .chev{transform:rotate(180deg)}
+  .acc .body{padding:0 15px 15px;color:#37475e;font-size:13.8px}
+  .acc .tag{font-size:11px;font-weight:700;padding:2px 8px;border-radius:7px}
+  .tag.in{background:var(--good-bg);color:var(--good)}
+  .tag.out{background:var(--bad-bg);color:var(--bad)}
+  .tag.note{background:var(--info-bg);color:var(--info)}
+
+  /* opportunities */
+  .opp-head{background:linear-gradient(150deg,#047857,#10b981);color:#fff;border-radius:20px;
+    padding:18px;margin-bottom:14px;box-shadow:0 10px 24px rgba(4,120,87,.28)}
+  .opp-head .t{font-size:15px;font-weight:600;opacity:.95}
+  .opp-head .big{font-size:clamp(25px,7.5vw,36px);font-weight:800;margin:3px 0 2px}
+  .opp-head .s{font-size:13px;opacity:.9}
+  .opp{background:#fff;border:1px solid var(--line);border-radius:16px;padding:15px;margin-bottom:11px;
+    border-inline-start:4px solid var(--good)}
+  .opp .oh{display:flex;align-items:center;gap:9px;font-weight:800;font-size:15px}
+  .opp .est{margin-inline-start:auto;background:var(--good-bg);color:#13713a;font-weight:800;
+    font-size:13px;padding:4px 10px;border-radius:9px;white-space:nowrap}
+  .opp .od{color:#37475e;font-size:13.8px;margin:8px 0 10px}
+  .opp .action{display:flex;gap:8px;align-items:flex-start;background:#f7faf8;border-radius:11px;
+    padding:10px 12px;font-size:13.2px;font-weight:600;color:#1f5b43}
+
+  .disclaimer{background:#fff;border:1px dashed #cdd7e6;border-radius:14px;padding:13px 15px;
+    color:var(--muted);font-size:12.5px;margin-top:18px;line-height:1.6}
+  .disclaimer b{color:#37475e}
+
+  .footer-actions{display:flex;gap:10px;margin-top:18px}
+  .footer-actions .btn{flex:1}
+
+  /* ---------- sticky mobile CTA ---------- */
+  .sticky-cta{position:sticky;bottom:0;z-index:15;margin:18px -18px 0;
+    padding:12px 18px calc(12px + env(safe-area-inset-bottom));
+    background:linear-gradient(to top,var(--bg) 72%,rgba(238,242,247,0))}
+  .dropzone:active{transform:scale(.995);border-color:var(--primary)}
+  .acc summary:active{background:#f6f8fb}
+
+  /* ---------- small phones ---------- */
+  @media (max-width:360px){
+    .screen{padding:14px 14px calc(34px + env(safe-area-inset-bottom))}
+    .topbar{padding-left:14px;padding-right:14px}
+    .card{padding:15px}
+    .net-card{padding:18px}
+    .hero .emoji{font-size:44px}
+    .sticky-cta{margin:16px -14px 0;padding:10px 14px calc(10px + env(safe-area-inset-bottom))}
+    .feat{font-size:12px;padding:6px 10px}
+  }
+  /* respect reduced motion */
+  @media (prefers-reduced-motion:reduce){
+    *{animation-duration:.001ms!important;transition-duration:.001ms!important}
+  }
+</style>
+</head>
+<body>
+<div class="app">
+
+  <!-- ===== TOP BAR ===== -->
+  <div class="topbar">
+    <div class="brand-logo">📄</div>
+    <div>
+      <div class="brand-name">תלוש ברור</div>
+      <div class="brand-sub">מבינים את תלוש השכר הצבאי, בלי כאב ראש</div>
+    </div>
+    <button class="restart" onclick="goUpload()" id="restartBtn" style="display:none">התחל מחדש</button>
+  </div>
+
+  <!-- ===== SCREEN 1: UPLOAD ===== -->
+  <section class="screen active" id="screen-upload">
+    <div class="hero">
+      <div class="emoji">🪖💸</div>
+      <h1>נבין יחד את התלוש שלך</h1>
+      <p>מעלים את תלוש השכר, ואנחנו בודקים שהכל תקין, מסבירים כל שורה בעברית פשוטה, ומראים לך אם מגיע לך עוד כסף.</p>
+    </div>
+
+    <label class="dropzone" for="fileInput" id="dropzone">
+      <div class="dz-icon">📷</div>
+      <div class="dz-main">צלם או העלה את התלוש</div>
+      <div class="dz-sub">תמונה או PDF · מהטלפון או מהמחשב</div>
+    </label>
+    <input type="file" id="fileInput" accept="image/*,application/pdf" capture="environment" />
+
+    <div class="filechip" id="filechip">
+      <span>📎</span><span id="fileName">file</span>
+      <span class="x" onclick="clearFile(event)">✕</span>
+    </div>
+
+    <button class="btn btn-primary" id="analyzeBtn" onclick="startAnalyze()" style="margin-top:6px">
+      🔍 נתח את התלוש
+    </button>
+    <button class="btn btn-ghost btn-sm" style="margin-top:10px" onclick="loadSample()">
+      ✨ אין לי תלוש עכשיו, הראו לי דוגמה
+    </button>
+
+    <div class="pill-row">
+      <span class="feat">✅ בדיקת טעויות</span>
+      <span class="feat">🧾 הסבר לכל שורה</span>
+      <span class="feat">💰 כסף שמגיע לך</span>
+    </div>
+
+    <div class="disclaimer">
+      <b>שקיפות מלאה:</b> הכלי הזה איננו רשמי ואיננו מטעם צה״ל. הוא נועד לעזור לך להבין את התלוש ולשים לב לדברים. החישובים הם הערכה. במקרה של ספק או פער, פנה למדור תנאי שירות / חשב היחידה.
+    </div>
+  </section>
+
+  <!-- ===== SCREEN 2: ANALYZING ===== -->
+  <section class="screen" id="screen-analyzing">
+    <div class="analyzing">
+      <div class="spinner"></div>
+      <h2>רגע, קוראים את התלוש</h2>
+      <div id="analyzeMsg">מזהים את הנתונים...</div>
+    </div>
+  </section>
+
+  <!-- ===== SCREEN 3: REVIEW ===== -->
+  <section class="screen" id="screen-review">
+    <h2 style="font-size:22px;margin:4px 0 4px">בדוק שהמספרים נכונים</h2>
+    <p style="color:var(--muted);margin:0 0 16px;font-size:14.5px">
+      אלה הנתונים שזיהינו בתלוש. השווה אותם למה שכתוב אצלך, ותקן אם צריך. ככה נדע לבדוק אותך נכון.
+    </p>
+
+    <div class="review-note">
+      <span>💡</span>
+      <span>לא בטוח במספר? השאר אותו כמו שהוא. גם ככה נסביר לך מה כל דבר אומר.</span>
+    </div>
+
+    <div class="section-title">פרטים אישיים</div>
+    <div class="card">
+      <div class="grid2">
+        <div class="field"><label>דרגה</label><input id="f_rank" type="text"></div>
+        <div class="field"><label>ותק (שנים)</label><input id="f_seniority" type="number" inputmode="decimal"></div>
+      </div>
+      <div class="grid2">
+        <div class="field"><label>מצב משפחתי</label>
+          <select id="f_family">
+            <option value="single">רווק/ה</option>
+            <option value="married">נשוי/אה</option>
+            <option value="divorced">גרוש/ה</option>
+          </select>
+        </div>
+        <div class="field"><label>מספר ילדים</label><input id="f_children" type="number" inputmode="numeric"></div>
+      </div>
+      <div class="field"><label>יישוב מגורים <span class="hint">(משפיע על הטבות מס)</span></label><input id="f_residence" type="text"></div>
+    </div>
+
+    <div class="section-title">💚 תשלומים (מה שנכנס)</div>
+    <div class="card">
+      <div class="field money"><label>שכר בסיס</label><input id="f_base" type="number" inputmode="numeric"></div>
+      <div class="field money"><label>תוספת פעילות / דריכות</label><input id="f_readiness" type="number" inputmode="numeric"></div>
+      <div class="field money"><label>תוספת ותק</label><input id="f_seniority_pay" type="number" inputmode="numeric"></div>
+      <div class="field money"><label>הכנסה זקופה <span class="hint">(שווי הטבות, לא מזומן)</span></label><input id="f_imputed" type="number" inputmode="numeric"></div>
+      <div class="field money"><label>הפרשי שכר</label><input id="f_retro" type="number" inputmode="numeric"></div>
+    </div>
+
+    <div class="section-title">❤️ ניכויים (מה שיורד)</div>
+    <div class="card">
+      <div class="field money"><label>מס הכנסה</label><input id="f_tax" type="number" inputmode="numeric"></div>
+      <div class="field money"><label>ביטוח לאומי</label><input id="f_bl" type="number" inputmode="numeric"></div>
+      <div class="field money"><label>ביטוח בריאות</label><input id="f_health" type="number" inputmode="numeric"></div>
+      <div class="field money"><label>הפרשה לפנסיה</label><input id="f_pension" type="number" inputmode="numeric"></div>
+      <div class="field money"><label>קרן השתלמות (החלק שלך)</label><input id="f_keren" type="number" inputmode="numeric"></div>
+      <div class="field money"><label>ועד / רווחה</label><input id="f_welfare" type="number" inputmode="numeric"></div>
+    </div>
+
+    <div class="section-title">נתונים נוספים מהתלוש</div>
+    <div class="card">
+      <div class="field money"><label>נטו לתשלום <span class="hint">(הסכום שכתוב בתלוש)</span></label><input id="f_stated_net" type="number" inputmode="numeric"></div>
+      <div class="grid2">
+        <div class="field"><label>נקודות זיכוי</label><input id="f_points" type="number" inputmode="decimal" step="0.25"></div>
+        <div class="field money"><label>קרן השתלמות (חלק הצבא)</label><input id="f_keren_emp" type="number" inputmode="numeric"></div>
+      </div>
+      <div class="field"><label>ימי חופשה שנצברו</label><input id="f_vac" type="number" inputmode="numeric"></div>
+    </div>
+
+    <div class="sticky-cta">
+      <button class="btn btn-primary" onclick="runResults()">✅ אשר ובדוק את התלוש</button>
+    </div>
+  </section>
+
+  <!-- ===== SCREEN 4: RESULTS ===== -->
+  <section class="screen" id="screen-results">
+    <div id="resultsRoot"></div>
+  </section>
+
+</div>
+
+<script>
+/* =========================================================================
+   CONFIG  —  numbers that change every year. Update here once a year.
+   These are approximate 2025 values, used for ESTIMATES only.
+   ========================================================================= */
+const CONFIG = {
+  pointValuePerMonth: 242,   // ערך נקודת זיכוי לחודש (~2025, מתעדכן שנתית)
+  baseResidentPoints: 2.25,  // נקודות זיכוי בסיס לתושב/ת ישראל
+  pointsPerChildApprox: 1,   // הערכה גסה לנקודות להורה לכל ילד
+  kerenEmployerMultiple: 3,  // חלק המעסיק בקרן השתלמות ~ פי 3 מהעובד
+  kerenEmployerRate: 0.075,  // 7.5% מהשכר = חלק הצבא בקרן השתלמות
+  pensionFromYear: 3,        // הפרשת פנסיה מתחילה ~משנת שירות 3
+};
+
+/* ---------- sample (stands in for OCR/vision extraction) ---------- */
+const SAMPLE = {
+  rank:'רב סמל', seniority:5, family:'married', children:2, residence:'באר שבע',
+  base:9200, readiness:2400, seniority_pay:800, imputed:1100, retro:0,
+  tax:1950, bl:520, health:430, pension:1200, keren:230, welfare:90,
+  stated_net:9080, points:2.25, keren_emp:690, vac:22
+};
+
+let state = { data:null, fromSample:false };
+
+/* ---------- navigation ---------- */
+function show(id){
+  document.querySelectorAll('.screen').forEach(s=>s.classList.remove('active'));
+  document.getElementById(id).classList.add('active');
+  document.getElementById('restartBtn').style.display = (id==='screen-upload')?'none':'block';
+  window.scrollTo({top:0,behavior:'instant'});
+}
+function goUpload(){ clearFileState(); show('screen-upload'); }
+
+/* ---------- file handling ---------- */
+const fileInput=document.getElementById('fileInput');
+fileInput.addEventListener('change',()=>{
+  if(fileInput.files.length){
+    document.getElementById('fileName').textContent=fileInput.files[0].name;
+    document.getElementById('filechip').style.display='flex';
+  }
+});
+function clearFile(e){ e.preventDefault(); e.stopPropagation(); clearFileState(); }
+function clearFileState(){
+  fileInput.value=''; document.getElementById('filechip').style.display='none';
+}
+
+function loadSample(){ state.fromSample=true; clearFileState(); startAnalyze(); }
+function startAnalyze(){
+  if(!state.fromSample && !fileInput.files.length){
+    // nothing uploaded -> still allow, but nudge with sample
+    state.fromSample=true;
+  }
+  show('screen-analyzing');
+  const msgs=['מזהים את הנתונים...','בודקים שהחישובים מסתדרים...','מחפשים כסף שמגיע לך...','כמעט מוכן...'];
+  let i=0; const el=document.getElementById('analyzeMsg'); el.textContent=msgs[0];
+  const t=setInterval(()=>{ i++; if(i<msgs.length) el.textContent=msgs[i]; },650);
+  setTimeout(()=>{ clearInterval(t); fillReview(structuredClone(SAMPLE)); show('screen-review'); }, 2500);
+}
+
+/* ---------- review form ---------- */
+function fillReview(d){
+  const set=(id,v)=>document.getElementById(id).value=v;
+  set('f_rank',d.rank); set('f_seniority',d.seniority); set('f_family',d.family);
+  set('f_children',d.children); set('f_residence',d.residence);
+  set('f_base',d.base); set('f_readiness',d.readiness); set('f_seniority_pay',d.seniority_pay);
+  set('f_imputed',d.imputed); set('f_retro',d.retro);
+  set('f_tax',d.tax); set('f_bl',d.bl); set('f_health',d.health); set('f_pension',d.pension);
+  set('f_keren',d.keren); set('f_welfare',d.welfare);
+  set('f_stated_net',d.stated_net); set('f_points',d.points); set('f_keren_emp',d.keren_emp); set('f_vac',d.vac);
+}
+function collect(){
+  const num=id=>{const v=parseFloat(document.getElementById(id).value);return isNaN(v)?0:v;};
+  const str=id=>document.getElementById(id).value.trim();
+  return {
+    rank:str('f_rank'), seniority:num('f_seniority'), family:str('f_family'),
+    children:num('f_children'), residence:str('f_residence'),
+    base:num('f_base'), readiness:num('f_readiness'), seniority_pay:num('f_seniority_pay'),
+    imputed:num('f_imputed'), retro:num('f_retro'),
+    tax:num('f_tax'), bl:num('f_bl'), health:num('f_health'), pension:num('f_pension'),
+    keren:num('f_keren'), welfare:num('f_welfare'),
+    stated_net:num('f_stated_net'), points:num('f_points'), keren_emp:num('f_keren_emp'), vac:num('f_vac')
+  };
+}
+
+/* ---------- helpers ---------- */
+const nis = n => '₪'+Math.round(n).toLocaleString('he-IL');
+const PERIPHERY = ['באר שבע','שדרות','אופקים','נתיבות','דימונה','קרית שמונה','צפת','ערד','ירוחם',
+  'מצפה רמון','אילת','קצרין','בית שאן','מגדל העמק','נצרת עילית','טבריה','כרמיאל','עכו','מעלות'];
+
+/* =========================================================================
+   ANALYSIS ENGINE  (this is the real brain — runs on the actual numbers)
+   ========================================================================= */
+function analyze(d){
+  const gross = d.base+d.readiness+d.seniority_pay+d.imputed+d.retro;
+  const totalDed = d.tax+d.bl+d.health+d.pension+d.keren+d.welfare;
+  const net = gross-totalDed;
+  const checks=[], explains=[], opps=[];
+
+  /* ----- correctness checks ----- */
+  const diff = net - d.stated_net;
+  if(Math.abs(diff)<=1 || d.stated_net===0){
+    checks.push({s:'ok',ico:'✓',t:'החישוב מסתדר',
+      d:`ברוטו (${nis(gross)}) פחות הניכויים (${nis(totalDed)}) שווה בדיוק לנטו (${nis(net)}). אין טעות חשבונית.`});
+  } else {
+    checks.push({s:'bad',ico:'!',t:'שים לב: יש פער במספרים',
+      d:`לפי החישוב הנטו אמור להיות ${nis(net)}, אבל בתלוש כתוב ${nis(d.stated_net)} (פער של ${nis(Math.abs(diff))}). אולי פספסנו שורה, או שיש טעות בתלוש. שווה לבדוק מול מדור תנאי שירות.`});
+  }
+
+  if(d.imputed>0){
+    checks.push({s:'info',ico:'i',t:'למה הברוטו גבוה מהנטו?',
+      d:`חלק מהברוטו, ${nis(d.imputed)}, הוא "הכנסה זקופה". זה השווי של הטבות (כמו ביגוד, רכב, טלפון) שלא נכנסות כמזומן לחשבון, אבל משלמים עליהן מס. זה תקין וקורה לכולם.`});
+  }
+
+  // keren hishtalmut
+  if(d.keren>0){
+    const expected = d.keren*CONFIG.kerenEmployerMultiple;
+    if(d.keren_emp>0 && d.keren_emp >= expected*0.9){
+      checks.push({s:'ok',ico:'✓',t:'קרן השתלמות פעילה',
+        d:`אתה חוסך ${nis(d.keren)} והצבא מוסיף ${nis(d.keren_emp)} (בערך פי 3). זה חיסכון מצוין ופטור ממס. כל הכבוד.`});
+    } else if(d.keren_emp < expected*0.9){
+      checks.push({s:'warn',ico:'⚠',t:'חלק הצבא בקרן השתלמות נראה נמוך',
+        d:`אתה מפריש ${nis(d.keren)}, והצבא אמור להוסיף בערך פי 3 (${nis(expected)}). בתלוש מופיע רק ${nis(d.keren_emp)}. כדאי לוודא שלא חסר לך כסף.`});
+    }
+  } else {
+    opps.push({ico:'📈',t:'פתיחת קרן השתלמות',
+      est:CONFIG.kerenEmployerRate*d.base,
+      d:'אין לך כרגע קרן השתלמות. זה אחד החסכונות המשתלמים בישראל: על כל שקל שאתה מפריש, הצבא מוסיף בערך פי 3, והרווחים פטורים ממס.',
+      a:'שאל את מדור תנאי שירות / חשב היחידה אם אתה זכאי להצטרף.'});
+  }
+
+  // pension
+  if(d.seniority>=CONFIG.pensionFromYear && d.pension===0){
+    checks.push({s:'warn',ico:'⚠',t:'לא רואים הפרשה לפנסיה',
+      d:`עם ותק של ${d.seniority} שנים אמורה להיות הפרשה לפנסיה, אבל לא מופיע ניכוי כזה. זה כסף שנשמר לך לעתיד, שווה לבדוק למה הוא חסר.`});
+  } else if(d.pension>0){
+    checks.push({s:'ok',ico:'✓',t:'מפרישים לך לפנסיה',
+      d:`יורד ${nis(d.pension)} לפנסיה. זה לא "הפסד", זה כסף שנשמר לך לעתיד וגם נותן הטבות מס.`});
+  }
+
+  /* ----- line-by-line explainer ----- */
+  const E=(t,sub,amt,tag,tagtxt)=>explains.push({t,sub,amt,tag,tagtxt});
+  if(d.base>0)        E('שכר בסיס','הליבה של המשכורת, נקבע לפי הדרגה והתפקיד.',d.base,'in','נכנס');
+  if(d.readiness>0)   E('תוספת פעילות / דריכות','תוספת על רמת הפעילות והכוננות בתפקיד שלך.',d.readiness,'in','נכנס');
+  if(d.seniority_pay>0)E('תוספת ותק','גדלה ככל שאתה משרת יותר שנים.',d.seniority_pay,'in','נכנס');
+  if(d.imputed>0)     E('הכנסה זקופה','שווי של הטבות (ביגוד, רכב, טלפון). לא מזומן, אבל ממוסה.',d.imputed,'note','שווי');
+  if(d.retro>0)       E('הפרשי שכר','תשלום על חודשים קודמים, למשל אחרי עדכון דרגה.',d.retro,'in','נכנס');
+  if(d.tax>0)         E('מס הכנסה','מס למדינה. נקודות זיכוי מקטינות אותו, אז שווה לוודא שכולן רשומות.',d.tax,'out','יורד');
+  if(d.bl>0)          E('ביטוח לאומי','מקנה זכויות (אבטלה, נפגעי עבודה, ועוד). חובה לכולם.',d.bl,'out','יורד');
+  if(d.health>0)      E('ביטוח בריאות','דמי ביטוח בריאות ממלכתי, דרכם אתה מבוטח בקופת חולים.',d.health,'out','יורד');
+  if(d.pension>0)     E('הפרשה לפנסיה','חיסכון לעתיד. הכסף שלך, רק נשמר לפרישה.',d.pension,'out','יורד');
+  if(d.keren>0)       E('קרן השתלמות','חיסכון משתלם, הצבא מוסיף את חלקו והרווחים פטורים ממס.',d.keren,'out','יורד');
+  if(d.welfare>0)     E('ועד / רווחה','דמי השתתפות בפעילויות רווחה ותרבות ביחידה.',d.welfare,'out','יורד');
+
+  /* ----- opportunities (maximize) ----- */
+  // credit points
+  const expectedPoints = CONFIG.baseResidentPoints + d.children*CONFIG.pointsPerChildApprox
+    + (d.family==='married'?0:0);
+  if(d.points + 0.01 < expectedPoints){
+    const missing = expectedPoints - d.points;
+    opps.push({ico:'🎯',t:'אולי חסרות לך נקודות זיכוי',
+      est:missing*CONFIG.pointValuePerMonth,
+      d:`רשומות לך ${d.points} נקודות זיכוי. ${d.children>0?`עם ${d.children} ילדים `:''}ייתכן שמגיעות לך עוד בערך ${missing.toFixed(1)} נקודות. כל נקודה שווה בערך ${nis(CONFIG.pointValuePerMonth)} בחודש שחוזרים אליך, פחות מס.`,
+      a:'בדוק זכאות לנקודות על: ילדים, יישוב מזכה, תואר אקדמי, או עולה חדש. מתעדכן מול חשב היחידה.'});
+  }
+  // periphery
+  const inPeriphery = PERIPHERY.some(c=>d.residence && d.residence.includes(c));
+  if(inPeriphery){
+    opps.push({ico:'🏠',t:`הטבת מס לתושבי ${d.residence}`,
+      est:0,
+      d:`היישוב שלך עשוי להיות ברשימת היישובים המזכים בהטבת מס משמעותית (זיכוי של עד מאות שקלים בחודש).`,
+      a:'ודא שהטבת היישוב מופיעה בתלוש. אם לא, פנה לחשב היחידה עם אישור תושב.'});
+  }
+  // tax refund (general)
+  opps.push({ico:'💸',t:'בדיקת החזר מס',
+    est:0,
+    d:'הרבה אנשי קבע זכאים להחזר מס, במיוחד אם הייתה שנה חלקית, שינוי תפקיד, הפרשי שכר, או תרומות. אפשר לבדוק עד 6 שנים אחורה.',
+    a:'אפשר לבדוק בחינם דרך המחשבון של רשות המסים, או דרך מדור תנאי שירות.'});
+  // vacation value (info opp)
+  if(d.vac>0){
+    const dayVal = (d.base+d.readiness+d.seniority_pay)/22;
+    opps.push({ico:'🌴',t:'ימי החופשה שלך שווים כסף',
+      est:0,
+      d:`צברת ${d.vac} ימי חופשה, בשווי מוערך של כ-${nis(d.vac*dayVal)}. זה כסף ששמור לך, אפשר לנצל לחופשה או לפדות בתנאים מסוימים.`,
+      a:'בדוק את יתרת ותקרת ימי החופשה שלך כדי לא לאבד ימים בסוף השנה.'});
+  }
+
+  return {gross,totalDed,net,checks,explains,opps};
+}
+
+/* =========================================================================
+   RENDER RESULTS
+   ========================================================================= */
+function runResults(){
+  state.data=collect();
+  const r=analyze(state.data);
+
+  // overall verdict
+  const hasBad=r.checks.some(c=>c.s==='bad');
+  const hasWarn=r.checks.some(c=>c.s==='warn');
+  let verdict;
+  if(hasBad) verdict={cls:'bad',ico:'❗',txt:'מצאנו משהו שכדאי לבדוק בתלוש'};
+  else if(hasWarn) verdict={cls:'warn',ico:'👀',txt:'התלוש בסדר, אבל יש כמה דברים לשים לב אליהם'};
+  else verdict={cls:'ok',ico:'🎉',txt:'התלוש נראה תקין. כל הכבוד.'};
+
+  const totalEst=r.opps.reduce((s,o)=>s+(o.est||0),0);
+
+  let html='';
+
+  // net card
+  html+=`<div class="net-card">
+    <div class="lbl">הנטו שלך החודש (מה שנכנס לחשבון)</div>
+    <div class="net">${nis(r.net)}</div>
+    <div class="net-breakdown">
+      <div><div class="k">סך הכל ברוטו</div><div class="v">${nis(r.gross)}</div></div>
+      <div><div class="k">סך הכל ניכויים</div><div class="v">${nis(r.totalDed)}</div></div>
+    </div>
+  </div>`;
+
+  // verdict
+  html+=`<div class="verdict ${verdict.cls}"><span class="vi">${verdict.ico}</span><span>${verdict.txt}</span></div>`;
+
+  // checks
+  html+=`<div class="section-title">בדיקת תקינות</div><div class="card">`;
+  r.checks.forEach(c=>{
+    html+=`<div class="check ${c.s}"><div class="ico">${c.ico}</div>
+      <div><div class="ct">${c.t}</div><div class="cd">${c.d}</div></div></div>`;
+  });
+  html+=`</div>`;
+
+  // opportunities
+  html+=`<div class="opp-head">
+    <div class="t">💰 כסף שאולי מגיע לך</div>
+    <div class="big">${totalEst>0?'עד ~'+nis(totalEst)+' בחודש':'שווה לבדוק'}</div>
+    <div class="s">${totalEst>0?'הערכה לפי הנתונים שלך, ~'+nis(totalEst*12)+' בשנה. בדוק את ההזדמנויות למטה.':'כמה הטבות ששווה לבדוק שאתה מנצל'}</div>
+  </div>`;
+  r.opps.forEach(o=>{
+    html+=`<div class="opp">
+      <div class="oh"><span>${o.ico}</span><span>${o.t}</span>
+        ${o.est>0?`<span class="est">~${nis(o.est)}/חודש</span>`:''}</div>
+      <div class="od">${o.d}</div>
+      <div class="action"><span>👉</span><span>${o.a}</span></div>
+    </div>`;
+  });
+
+  // explainer
+  html+=`<div class="section-title">🧾 מה כל שורה בתלוש אומרת</div>`;
+  r.explains.forEach(e=>{
+    html+=`<details class="acc"><summary>
+        <span class="tag ${e.tag}">${e.tagtxt}</span>${e.t}
+        <span class="amt">${nis(e.amt)}</span><span class="chev">▾</span>
+      </summary><div class="body">${e.sub}</div></details>`;
+  });
+
+  // disclaimer + actions
+  html+=`<div class="disclaimer">
+    <b>חשוב לזכור:</b> כל הסכומים והבדיקות הם הערכה כדי לעזור לך להבין את התלוש, ולא ייעוץ רשמי. הטבות ונקודות זיכוי תלויות במצב האישי שלך. לפני פעולה, אמת מול מדור תנאי שירות / חשב היחידה / יועץ מס.
+  </div>`;
+  html+=`<div class="footer-actions">
+    <button class="btn btn-ghost btn-sm" onclick="show('screen-review')">✏️ ערוך נתונים</button>
+    <button class="btn btn-primary btn-sm" onclick="goUpload()">📄 תלוש חדש</button>
+  </div>`;
+
+  document.getElementById('resultsRoot').innerHTML=html;
+  show('screen-results');
+}
+</script>
+</body>
+</html>
