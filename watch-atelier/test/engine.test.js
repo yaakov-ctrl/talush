@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { normalize, derive, validate, autofix, isBuildable } from '../public/js/engine.js';
 import { CALIBERS, CASE_MATERIALS, BEZELS, PRESETS, DEFAULT_DESIGN, OPTIONS, WR, GEMS } from '../public/js/catalog.js';
 import { renderTop, renderSide } from '../public/js/render.js';
+import { sketch, alternatives, readReply, PARTS, applyLocks, productionRoute } from '../public/js/designer.js';
 
 const ids = (d) => validate(d).filter((i) => i.level === 'error').map((i) => i.id);
 
@@ -51,4 +52,42 @@ test('normalize drops unknown values and unsafe strings', () => {
   assert.equal(d.caseDiameter, DEFAULT_DESIGN.caseDiameter);
   assert.equal(d.lugWidth, DEFAULT_DESIGN.lugWidth);
   assert.equal('extra' in d, false);
+});
+
+test('shaped cases are held to their sealing limits', () => {
+  assert.ok(ids({ caseShape: 'rectangular', waterResistance: 200 }).includes('shape-depth'));
+  assert.ok(ids({ caseShape: 'square', bezel: 'dive', waterResistance: 50 }).includes('shape-bezel'));
+});
+
+test('the offline sketch reader honours explicit wishes and always proposes buildable watches', () => {
+  const { options } = sketch({ brief: 'a rectangular rose gold watch with a green dial' });
+  assert.equal(options.length, 3);
+  for (const o of options) {
+    assert.ok(isBuildable(o.design));
+    assert.equal(o.design.caseShape, 'rectangular');
+    assert.equal(o.design.caseMaterial, 'gold-rose');
+    assert.equal(o.design.dialColor, '#20452f');
+  }
+});
+
+test('part alternatives are buildable for every signature', () => {
+  for (const p of Object.values(PRESETS)) for (const part of Object.keys(PARTS)) {
+    for (const o of alternatives(part, { ...DEFAULT_DESIGN, ...p.patch }).options) assert.ok(isBuildable(o.design), `${p.label} ${part}`);
+  }
+});
+
+test('a malformed model reply is rejected', () => {
+  assert.throws(() => readReply({ message: 'x' }, DEFAULT_DESIGN));
+});
+
+test('locked parts survive a new round of proposals', () => {
+  const base = normalize({ dialColor: '#0f4d3a', strap: 'alligator' });
+  const out = applyLocks(sketch({ brief: 'make it black with a rubber strap', current: base }), base, ['Dial', 'Strap', '__proto__']);
+  for (const o of out.options) { assert.equal(o.design.dialColor, '#0f4d3a'); assert.equal(o.design.strap, 'alligator'); assert.ok(isBuildable(o.design)); }
+});
+
+test('production route is honest about specialist work', () => {
+  assert.equal(productionRoute({ caseMaterial: 'ceramic' }).name, 'Specialist crafts');
+  assert.equal(productionRoute({}).name, 'Existing case, bespoke face');
+  assert.equal(productionRoute({ caseShape: 'tonneau' }).name, 'Made-to-order case');
 });

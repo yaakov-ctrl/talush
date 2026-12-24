@@ -22,13 +22,13 @@ async function readBody(req) {
   const chunks = [];
   for await (const chunk of req) {
     size += chunk.length;
-    if (size > 32_000) throw new MarketError(413, 'בקשה גדולה מדי');
+    if (size > 32_000) throw new MarketError(413, 'Request too large');
     chunks.push(chunk);
   }
   try {
     return JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}') ?? {};
   } catch {
-    throw new MarketError(400, 'JSON לא תקין');
+    throw new MarketError(400, 'Invalid JSON');
   }
 }
 
@@ -65,19 +65,19 @@ export async function createApp({ dataFile = join(root, 'data', 'db.json'), desi
     let match;
     if (m === 'GET' && path === '/api/health') return send(200, { ai: Boolean(designer) });
     if (m === 'POST' && req.headers['content-type']?.split(';')[0] !== 'application/json') {
-      throw new MarketError(415, 'נדרש application/json');
+      throw new MarketError(415, 'application/json required');
     }
     if (m === 'POST' && path === '/api/design') {
-      if (!designer) throw new MarketError(503, 'עוזר ה-AI לא מוגדר בשרת');
-      if (limited(req.socket.remoteAddress)) throw new MarketError(429, 'יותר מדי בקשות, נסו בעוד דקה');
+      if (!designer) throw new MarketError(503, 'The designer is not configured on this server');
+      if (limited(req.socket.remoteAddress)) throw new MarketError(429, 'Too many requests, try again in a minute');
       const body = await readBody(req);
       const prompt = String(body.prompt ?? '').trim().slice(0, 600);
-      if (!prompt) throw new MarketError(400, 'כתבו מה תרצו');
+      if (!prompt) throw new MarketError(400, 'Describe what you would like');
       try {
-        return send(200, await designer(prompt, body.current));
+        return send(200, await designer(prompt, body.current, body.history, body.locks));
       } catch (err) {
         console.error('AI design failed:', err.status ?? '', err.message);
-        throw new MarketError(502, 'עוזר ה-AI לא הצליח הפעם');
+        throw new MarketError(502, 'The designer could not complete this request');
       }
     }
     if (path === '/api/requests') {
@@ -98,7 +98,7 @@ export async function createApp({ dataFile = join(root, 'data', 'db.json'), desi
         return send(201, out);
       }
     }
-    throw new MarketError(404, 'לא נמצא');
+    throw new MarketError(404, 'Not found');
   }
 
   return createServer(async (req, res) => {
@@ -106,15 +106,15 @@ export async function createApp({ dataFile = join(root, 'data', 'db.json'), desi
       const path = decodeURIComponent(new URL(req.url, 'http://x').pathname);
       if (path.startsWith('/api/')) return await api(req, res, path);
       const file = resolve(publicDir, `.${path === '/' ? '/index.html' : path}`);
-      if (!file.startsWith(publicDir + sep)) throw new MarketError(404, 'לא נמצא');
-      const body = await readFile(file).catch(() => { throw new MarketError(404, 'לא נמצא'); });
+      if (!file.startsWith(publicDir + sep)) throw new MarketError(404, 'Not found');
+      const body = await readFile(file).catch(() => { throw new MarketError(404, 'Not found'); });
       res.writeHead(200, { 'content-type': `${TYPES[extname(file)] ?? 'application/octet-stream'}; charset=utf-8`, 'x-content-type-options': 'nosniff' });
       res.end(body);
     } catch (err) {
       const status = err instanceof MarketError ? err.status : err instanceof URIError ? 400 : 500;
       if (status === 500) console.error(err);
       res.writeHead(status, { 'content-type': 'application/json; charset=utf-8' });
-      res.end(JSON.stringify({ error: status === 500 ? 'שגיאת שרת' : err.message }));
+      res.end(JSON.stringify({ error: status === 500 ? 'Server error' : err.message }));
     }
   });
 }

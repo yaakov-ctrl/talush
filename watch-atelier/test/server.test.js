@@ -29,9 +29,9 @@ test('request, sealed quote, accept', async (t) => {
   const bad = await call('/api/requests', { design: { waterResistance: 200, crown: 'push-pull' } });
   assert.equal(bad.status, 422);
 
-  const { data: created } = await call('/api/requests', { title: 'בדיקה', design: {} });
+  const { data: created } = await call('/api/requests', { title: 'Test', design: {} });
   const path = `/api/requests/${created.id}`;
-  const quote = { maker: 'סדנה', price: 5000, weeks: 10, currency: 'ILS', quality: 'fine', confirmed: true };
+  const quote = { maker: 'Workshop', price: 5000, weeks: 10, currency: 'ILS', quality: 'fine', confirmed: true };
   assert.equal((await call(`${path}/quotes`, { ...quote, confirmed: false })).status, 400);
   const { data: q } = await call(`${path}/quotes`, quote);
 
@@ -50,27 +50,23 @@ test('request, sealed quote, accept', async (t) => {
 test('static files are served and the data folder is not reachable', async (t) => {
   const { app, call } = await start();
   t.after(() => app.close());
-  assert.match((await call('/')).data, /אטלייה/);
+  assert.match((await call('/')).data, /Atelier/);
   assert.equal((await call('/..%2fserver.js')).status, 404);
   assert.equal((await call('/%E0%A4%A')).status, 400);
   assert.equal((await call('/api/design', { prompt: 'x' })).status, 503);
 });
 
-test('AI output goes through the engine: repair round, then autofix', async (t) => {
-  const requests = [];
-  const impossible = { caliber: 'eta-6497-1', caseDiameter: 36, dateWindow: true };
-  const client = { beta: { messages: { create: async (params) => {
-    requests.push(structuredClone(params));
-    return { stop_reason: 'end_turn', content: [{ type: 'text', text: JSON.stringify({ design: impossible, explanation: 'הסבר' }) }] };
-  } } } };
+test('AI proposals go through the engine before they reach the client', async (t) => {
+  const reply = { message: 'Here.', options: [{ name: 'Pocket', story: 's', design: { caliber: 'eta-6497-1', caseDiameter: 36, dateWindow: true } }], suggestions: [] };
+  let params;
+  const client = { beta: { messages: { create: async (p) => { params = p; return { stop_reason: 'end_turn', content: [{ type: 'text', text: JSON.stringify(reply) }] }; } } } };
   const { app, call } = await start({ designer: createDesigner(client) });
   t.after(() => app.close());
 
-  const { status, data } = await call('/api/design', { prompt: 'שעון כיס על היד', current: {} });
+  const { status, data } = await call('/api/design', { prompt: 'a pocket watch for the wrist' });
   assert.equal(status, 200);
-  assert.equal(requests.length, 2);
-  assert.equal(requests[1].messages.length, 3);
-  assert.equal(data.design.dateWindow, false);
-  assert.ok(data.design.caseDiameter >= 40);
-  assert.ok(data.corrections.length >= 1);
+  assert.equal(params.output_config.format.type, 'json_schema');
+  assert.equal(data.options[0].design.dateWindow, false);
+  assert.ok(data.options[0].design.caseDiameter >= 40);
+  assert.ok(data.options[0].adjusted.length >= 1);
 });

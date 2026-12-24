@@ -1,7 +1,9 @@
-import { CALIBERS, CASE_MATERIALS, WR, BEZELS, GEMS, OPTIONS, LUG_WIDTHS, GEM_SIZES, DIAL_COLORS, STRAP_COLORS, RANGES, PRESETS, DEFAULT_DESIGN } from './catalog.js';
+// The client journey: blank page or signature, words, three proposals, choose, refine, finalise.
+import { CASE_MATERIALS, BEZELS, GEMS, OPTIONS, PRESETS, DEFAULT_DESIGN } from './catalog.js';
 import { normalize, derive, validate, autofix } from './engine.js';
 import { renderTop, renderSide } from './render.js';
 import { createRequest, listRequests, addQuote, ownerView, acceptQuote } from './market.js';
+import { buildPrompt, readReply, sketch, alternatives, applyLocks, productionRoute, PARTS, LOCKS } from './designer.js';
 
 const $ = (id) => document.getElementById(id);
 const el = (tag, attrs = {}, ...children) => {
@@ -10,21 +12,22 @@ const el = (tag, attrs = {}, ...children) => {
     if (k.startsWith('on')) node.addEventListener(k.slice(2), v);
     else if (v !== false && v != null) node.setAttribute(k, v === true ? '' : v);
   }
-  node.append(...children.filter((c) => c != null && c !== false));
+  node.append(...children.flat().filter((c) => c != null && c !== false && c !== ''));
   return node;
 };
+const svg = (markup, cls) => { const n = el('div', { class: cls }); n.innerHTML = markup; return cls ? n : n.firstElementChild; };
 const storage = {
   get(key, fallback) { try { return JSON.parse(localStorage.getItem(key)) ?? fallback; } catch { return fallback; } },
   set(key, value) { try { localStorage.setItem(key, JSON.stringify(value)); } catch { /* private mode */ } },
 };
 
-// ---------- backend: real server when present, otherwise this browser only ----------
-let server = false;
+// ---------- backend and designer: server, Claude in the page, or this browser alone ----------
+let server = false, serverAI = false, sample = null;
 const memory = storage.get('atelier.db', { requests: [] });
 const local = (fn) => { const out = fn(memory); storage.set('atelier.db', memory); return out; };
-async function http(path, { body, token } = {}) {
+async function http(path, { body, token, signal } = {}) {
   const res = await fetch(path, {
-    method: body ? 'POST' : 'GET',
+    method: body ? 'POST' : 'GET', signal,
     headers: { ...(body && { 'content-type': 'application/json' }), ...(token && { 'x-owner-token': token }) },
     body: body && JSON.stringify(body),
   });
@@ -40,254 +43,290 @@ const market = {
   accept: async (id, token, quoteId) => (server ? http(`api/requests/${id}/accept`, { token, body: { quoteId } }) : local((db) => acceptQuote(db, id, token, quoteId))),
 };
 
-// ---------- designer ----------
-let design = normalize(storage.get('atelier.design', DEFAULT_DESIGN));
-let tab = 'movement';
+const ready = (async () => {
+  const claude = window.claude?.use?.('sample').then((fn) => { sample = fn; }).catch(() => {});
+  try {
+    const health = await http('api/health');
+    server = true;
+    serverAI = health.ai;
+  } catch { /* shared page or plain files: no server */ }
+  if (!serverAI && claude) await Promise.race([claude, new Promise((r) => setTimeout(r, 4000))]);
+})();
 
-const names = (map) => Object.fromEntries(Object.entries(map).map(([k, v]) => [k, v.name ?? v.label ?? v]));
-const select = (key, label, map, hint) => ({ key, label, type: 'select', map, hint });
-const TABS = {
-  movement: ['מנגנון', () => {
-    const c = CALIBERS[design.caliber];
-    const type = { quartz: 'קוורץ', automatic: 'אוטומטי', manual: 'ידני' }[c.type];
-    return [
-      { ...select('purpose', 'ייעוד', OPTIONS.purpose), wide: true },
-      { ...select('caliber', 'קליבר', names(CALIBERS), `${c.note}. ${type}, ${c.jewels} ג׳ולס${c.vph ? `, ${c.vph.toLocaleString('he')} תנודות לשעה` : ''}${c.reserve ? `, רזרבה ${c.reserve} שעות` : ''}. ${c.movementD}×${c.height} מ״מ. מחוגים: ${c.hands}`), wide: true },
-      select('quality', 'רמת גימור מבוקשת', OPTIONS.quality),
-    ];
-  }],
-  case: ['קייס', () => [
-    select('caseMaterial', 'חומר', names(CASE_MATERIALS)),
-    { key: 'caseDiameter', label: `קוטר: ${design.caseDiameter} מ״מ`, type: 'range', range: RANGES.caseDiameter, hint: `מינימום למנגנון הזה: ${derive(design).minCaseD} מ״מ` },
-    select('waterResistance', 'עמידות מים', Object.fromEntries(Object.entries(WR).map(([k, v]) => [k, v.label]))),
-    select('lugLength', 'אוזניים', OPTIONS.lugLength),
-    select('caseFinish', 'גימור', OPTIONS.caseFinish),
-    select('coating', 'ציפוי', OPTIONS.coating),
-    select('crown', 'כתר', OPTIONS.crown),
-    select('caseback', 'גב', OPTIONS.caseback),
-    select('crystal', 'זכוכית', OPTIONS.crystal),
-    select('crystalShape', 'צורת זכוכית', OPTIONS.crystalShape),
-    select('arCoating', 'ציפוי זכוכית', OPTIONS.arCoating),
-    select('bezel', 'בזל', names(BEZELS)),
-    select('bezelColor', 'צבע בזל', OPTIONS.bezelColor),
-    select('gem', 'אבנים', names(GEMS)),
-    ...(design.gem !== 'none' || design.bezel === 'gemset' ? [select('gemSize', 'קוטר אבן (מ״מ)', Object.fromEntries(GEM_SIZES.map((s) => [s, `${s}`])), `${derive(design).gemCount} אבנים בהיקף`)] : []),
-    { key: 'engraving', label: 'חריטה בגב', type: 'text', wide: true },
-  ]],
-  dial: ['לוח ומחוגים', () => [
-    { key: 'dialColor', label: 'צבע לוח', type: 'swatch', colors: DIAL_COLORS },
-    select('dialFinish', 'גימור לוח', OPTIONS.dialFinish),
-    select('markers', 'סמנים', OPTIONS.markers),
-    select('lume', 'לום', OPTIONS.lume),
-    select('handStyle', 'מחוגים', OPTIONS.handStyle),
-    select('handColor', 'צבע מחוגים', OPTIONS.handColor),
-    { key: 'dateWindow', label: 'חלון תאריך', type: 'check' },
-  ]],
-  strap: ['רצועה', () => [
-    select('strap', 'סוג', OPTIONS.strap),
-    select('lugWidth', 'רוחב (מ״מ)', Object.fromEntries(LUG_WIDTHS.map((w) => [w, `${w}`]))),
-    { key: 'strapColor', label: 'צבע', type: 'swatch', colors: STRAP_COLORS },
-    { key: 'wrist', label: `היקף פרק היד: ${design.wrist} ס״מ`, type: 'range', range: RANGES.wrist },
-  ]],
-  send: ['הזמנה', () => [
-    { key: 'title', label: 'שם לשעון', type: 'free', wide: true },
-    { key: 'notes', label: 'הערות ליצרן (בלי פרטים אישיים)', type: 'free', wide: true },
-    { type: 'submit', wide: true },
-  ]],
+async function compose(brief, current, history, locks, signal) {
+  await ready;
+  if (serverAI) return http('api/design', { body: { prompt: brief, current, history, locks }, signal });
+  if (sample) {
+    try {
+      const reply = await sample.json(buildPrompt({ brief, current, history, locks }), { cache: false, signal });
+      return applyLocks(readReply(reply, current ?? normalize()), current, locks);
+    } catch (e) {
+      if (e.code === 'cancelled') throw e;
+      if (['not_granted', 'sampling_disabled', 'not_declared', 'capability_disabled', 'capability_removed'].includes(e.code)) sample = null;
+      const why = e.code === 'rate_limited' ? 'Claude is at its usage limit' : 'Claude is unavailable';
+      return { ...applyLocks(sketch({ brief, current }), current, locks), note: `${why}, so these come from the simple offline sketch reader.` };
+    }
+  }
+  return { ...applyLocks(sketch({ brief, current }), current, locks), note: 'Offline sketch mode: this reader picks up materials, shapes, colours and styles only, not full sentences.' };
+}
+
+// ---------- journey state ----------
+const fresh = () => ({ log: [], history: [], versions: [], at: -1, options: null, suggestions: [], locks: [] });
+let journey = { ...fresh(), ...storage.get('atelier.journey', {}) };
+const save = () => storage.set('atelier.journey', journey);
+const current = () => journey.versions[journey.at]?.design ?? null;
+let busy = null;
+
+const PROMPTS = ['A thin rose gold dress watch with a midnight blue dial', 'A rectangular art-deco piece in yellow gold, hand-wound', 'A bronze diver with a green dial for weekends at sea'];
+
+function say(who, text) { journey.log.push({ who, text }); journey.log = journey.log.slice(-40); }
+
+function present(reply) {
+  journey.options = reply.options.length ? reply.options : null;
+  journey.suggestions = reply.suggestions;
+  say('house', [reply.message, reply.note].filter(Boolean).join('\n\n'));
+}
+
+async function ask(brief) {
+  if (busy) return;
+  const mine = (busy = new AbortController());
+  say('me', brief);
+  drawStudio();
+  try {
+    const reply = await compose(brief, current(), journey.history, journey.locks, busy.signal);
+    if (busy !== mine) return; // the client started over while we were drawing
+    journey.history.push(brief);
+    present(reply);
+  } catch (e) {
+    if (busy !== mine) return;
+    say('house', e.code === 'cancelled' || e.name === 'AbortError' ? 'Stopped. Tell me when you are ready.' : 'I could not complete that. Your design is untouched; please try again.');
+  }
+  busy = null;
+  save();
+  drawStudio();
+}
+
+function keep(name, design) {
+  journey.versions = [...journey.versions.slice(-19), { name, design }];
+  journey.at = journey.versions.length - 1;
+  journey.options = null;
+  say('house', `${name} it is. Tell me what to change, reconsider a single detail, or finalise it.`);
+  save();
+  drawStudio();
+}
+
+const specLine = (d) => {
+  const x = derive(d);
+  return `${CASE_MATERIALS[d.caseMaterial].name} · ${OPTIONS.caseShape[d.caseShape]} ${d.caseDiameter} mm · ${x.caliber.name}`;
 };
-const free = { title: '', notes: '' };
 
-function update(patch, rebuild = true) {
-  design = normalize({ ...design, ...patch });
-  storage.set('atelier.design', design);
-  drawPreview();
-  if (rebuild) drawControls();
+function proposals() {
+  return el('div', {},
+    el('div', { class: 'head' }, el('h2', {}, 'Choose a direction'), current() && el('button', { class: 'quiet', onclick: () => { journey.options = null; save(); drawStudio(); } }, 'Keep what I had')),
+    el('div', { class: 'proposals' }, journey.options.map((o) => el('article', { class: 'proposal' },
+      svg(renderTop(o.design)), el('h3', {}, o.name), el('p', {}, o.story), el('p', { class: 'spec-line' }, specLine(o.design)),
+      el('p', { class: 'route' }, productionRoute(o.design).name),
+      o.adjusted.length > 0 && el('details', { class: 'adjusted' }, el('summary', {}, 'Adjusted to be buildable'), o.adjusted.map((t) => el('p', {}, t))),
+      el('button', { class: 'btn small', onclick: () => keep(o.name, o.design) }, 'Continue with this')))));
 }
 
-function drawPreview() {
-  const x = derive(design);
-  $('top-view').innerHTML = renderTop(design); // renderer emits only catalog values
-  $('side-view').innerHTML = renderSide(design);
-  $('facts').replaceChildren(...[['עובי', `${x.thickness} מ״מ`], ['אוזן לאוזן', `${x.lugToLug} מ״מ`], ['משקל משוער', `${x.weight} ג׳`], ['ג׳ולס', `${x.caliber.jewels}`]]
-    .map(([k, v]) => el('div', {}, el('dt', {}, k), el('dd', {}, v))));
+const facts = (d) => {
+  const x = derive(d);
+  return el('dl', { class: 'facts' }, [['Width', `${d.caseDiameter} mm`], ['Thickness', `${x.thickness} mm`], ['Lug to lug', `${x.lugToLug} mm`], ['Weight, est.', `${x.weight} g`], ['Jewels', x.caliber.jewels], ['Water', `${d.waterResistance} m`]]
+    .map(([k, v]) => el('div', {}, el('dt', {}, k), el('dd', {}, String(v)))));
+};
 
-  const issues = validate(design);
-  const serious = issues.filter((i) => i.level !== 'info');
-  const errors = issues.filter((i) => i.level === 'error');
-  const row = (i) => el('div', { class: `issue ${i.level}` },
-    el('span', {}, `${i.level === 'error' ? '✕' : '!'} ${i.message}`),
-    i.fix && el('button', { class: 'chip', type: 'button', onclick: () => update(i.fix) }, i.fixLabel));
-  $('health').replaceChildren(
-    ...(errors.length ? [el('button', { class: 'btn', type: 'button', onclick: () => update(autofix(design).design) }, `לתקן את כל מה שבלתי אפשרי (${errors.length})`)]
-      : [el('div', { class: 'issue ok' }, '✓ אין סתירות הנדסיות. היצרן מאשר את המפרט בהצעה.')]),
-    ...serious.map(row),
-    el('details', {}, el('summary', {}, 'הערות לייצור'), ...issues.filter((i) => i.level === 'info').map((i) => el('p', {}, i.message))),
-  );
+function checks(d, onFix) {
+  const issues = validate(d).filter((i) => i.level !== 'info');
+  return el('ul', { class: 'issues' },
+    !issues.some((i) => i.level === 'error') && el('li', { class: 'ok' }, '✓ No physical contradictions. Your maker confirms the final drawing.'),
+    issues.map((i) => el('li', { class: i.level }, el('span', {}, i.message), i.fix && el('button', { class: 'chip', onclick: () => onFix(autofix({ ...d, ...i.fix }).design) }, i.fixLabel))));
 }
 
-function control(f) {
-  const id = `f-${f.key ?? f.type}`;
-  const cls = `field${f.wide ? ' wide' : ''}`;
-  if (f.type === 'submit') {
-    const status = el('p', { role: 'status' });
-    return el('div', { class: cls },
-      el('button', {
-        class: 'btn', type: 'button', onclick: async (e) => {
-          e.target.disabled = true;
-          try {
-            const { id: requestId, ownerToken } = await market.create({ design, ...free });
-            storage.set('atelier.mine', [{ id: requestId, ownerToken }, ...storage.get('atelier.mine', [])]);
-            location.hash = 'mine';
-          } catch (err) { status.textContent = err.message; }
-          e.target.disabled = false;
-        },
-      }, 'לקבל הצעות מיצרנים'), status);
-  }
-  if (f.type === 'swatch') {
-    return el('fieldset', { class: `${cls} wide` }, el('legend', {}, f.label), el('div', { class: 'swatches' }, ...f.colors.map((color) =>
-      el('button', { type: 'button', style: `background:${color}`, 'aria-label': `${f.label} ${color}`, 'aria-pressed': String(design[f.key] === color), onclick: () => update({ [f.key]: color }) }))));
-  }
-  if (f.type === 'check') {
-    return el('label', { class: `${cls} check` }, el('input', { id, type: 'checkbox', checked: design[f.key], onchange: (e) => update({ [f.key]: e.target.checked }) }), f.label);
-  }
-  let input;
-  if (f.type === 'select') {
-    input = el('select', { id, onchange: (e) => update({ [f.key]: e.target.value }) }, ...Object.entries(f.map).map(([v, label]) => el('option', { value: v }, label)));
-    input.value = String(design[f.key]);
-  } else if (f.type === 'range') {
-    const [min, max, step] = f.range;
-    input = el('input', {
-      id, type: 'range', min, max, step, value: design[f.key],
-      oninput: (e) => { update({ [f.key]: e.target.value }, false); e.target.previousElementSibling.textContent = f.label.replace(/[\d.]+/, design[f.key]); },
-      onchange: () => drawControls(),
-    });
-  } else if (f.type === 'text') {
-    input = el('input', { id, maxlength: 40, value: design[f.key], oninput: (e) => update({ [f.key]: e.target.value }, false) });
-  } else {
-    input = el('input', { id, maxlength: f.key === 'notes' ? 500 : 60, value: free[f.key], oninput: (e) => { free[f.key] = e.target.value; } });
-  }
-  return el('label', { class: cls, for: id }, el('span', {}, f.label), input, f.hint && el('small', {}, f.hint));
+function piece() {
+  const version = journey.versions[journey.at], d = version.design;
+  const reconsider = (part) => { present(applyLocks(alternatives(part, d), d, journey.locks)); save(); drawStudio(); };
+  const lock = (part) => { journey.locks = journey.locks.includes(part) ? journey.locks.filter((l) => l !== part) : [...journey.locks, part]; save(); drawStudio(); };
+  return el('div', {},
+    el('div', { class: 'head' }, el('div', {}, el('p', { class: 'eyebrow' }, `Version ${journey.at + 1}`), el('h2', {}, version.name)),
+      el('a', { class: 'btn gold', href: '#dossier' }, 'Finalise')),
+    el('div', { class: 'piece' }, svg(renderTop(d), 'portrait'), el('div', {}, facts(d), checks(d, (next) => keep(version.name, next)))),
+    el('div', { class: 'refine' }, el('p', { class: 'eyebrow' }, 'Reconsider a detail'), el('div', { class: 'chips' }, Object.keys(PARTS).map((p) => el('button', { class: 'chip', disabled: journey.locks.includes(p), onclick: () => reconsider(p) }, p))),
+      el('div', { class: 'chips more' },
+        el('button', { class: 'btn small', onclick: () => ask('Three subtle variations of this watch, keeping its character.') }, 'Subtle variations'),
+        el('button', { class: 'btn small', onclick: () => ask('A bolder, more daring take on this watch.') }, 'Bolder take'))),
+    el('div', { class: 'refine' }, el('p', { class: 'eyebrow' }, 'Lock what you love'), el('div', { class: 'chips' }, Object.keys(LOCKS).map((p) =>
+      el('button', { class: 'chip lock', 'aria-pressed': String(journey.locks.includes(p)), onclick: () => lock(p) }, `${journey.locks.includes(p) ? '◆' : '◇'} ${p}`)))),
+    journey.versions.length > 1 && el('div', { class: 'refine' }, el('p', { class: 'eyebrow' }, 'Your versions'), el('div', { class: 'versions' }, journey.versions.map((v, i) =>
+      el('button', { 'aria-label': `Version ${i + 1}: ${v.name}`, 'aria-pressed': String(i === journey.at), onclick: () => { journey.at = i; save(); drawStudio(); } }, svg(renderTop(v.design, { crop: true })))))));
 }
 
-function drawControls() {
-  const focused = document.activeElement?.id;
-  $('tabs').replaceChildren(...Object.entries(TABS).map(([key, [label]]) =>
-    el('button', { type: 'button', role: 'tab', 'aria-selected': String(key === tab), onclick: () => { tab = key; drawControls(); } }, label)));
-  $('controls').replaceChildren(...TABS[tab][1]().map(control));
-  if (focused) $(focused)?.focus();
+const blankMark = '<svg viewBox="-60 -60 120 120" aria-hidden="true" fill="none" stroke="#c8a96a" stroke-width=".5"><circle r="55"/><circle r="49" stroke-dasharray="1 4"/><circle r="34" opacity=".5"/><path d="M-60 0H60M0 -60V60" opacity=".35"/></svg>';
+
+function drawStudio() {
+  $('log').replaceChildren(...(journey.log.length ? journey.log : [{ who: 'house', text: 'Welcome. Tell me about the watch you have in mind: how it should feel, when you will wear it, a metal, a colour, a memory.' }])
+    .map((m) => el('p', { class: `say ${m.who}` }, m.text)));
+  $('log').scrollTop = $('log').scrollHeight;
+
+  const chips = busy ? [] : journey.suggestions.length ? journey.suggestions : current() ? ['Make the case slimmer', 'A warmer metal', 'Something more vintage'] : PROMPTS;
+  $('suggestions').replaceChildren(...chips.map((t) => el('button', { class: 'chip', type: 'button', onclick: () => ask(t) }, t)));
+  $('send').disabled = Boolean(busy);
+  $('stop').hidden = !busy;
+
+  let body;
+  if (busy) body = el('div', { class: 'blank thinking', role: 'status' }, svg(blankMark), el('p', {}, 'Drawing three directions…'));
+  else if (journey.options) body = proposals();
+  else if (current()) body = piece();
+  else body = el('div', { class: 'blank' }, svg(blankMark), el('p', {}, 'A blank page. Your first words draw the first lines.'),
+    journey.versions.length > 0 && el('button', { class: 'quiet', onclick: () => { journey.at = journey.versions.length - 1; save(); drawStudio(); } }, 'Return to your last design'));
+  $('canvas').replaceChildren(body);
+  $('canvas').scrollTop = 0;
 }
 
-// ---------- marketplace views ----------
-const money = (q) => new Intl.NumberFormat('he-IL', { style: 'currency', currency: q.currency, maximumFractionDigits: 0 }).format(q.price);
-
+// ---------- dossier, commissions, makers ----------
 function specList(d) {
   const x = derive(d);
   const rows = [
-    ['מנגנון', `${x.caliber.name} (${x.caliber.jewels} ג׳ולס)`],
-    ['קייס', `${CASE_MATERIALS[d.caseMaterial].name}, ${d.caseDiameter}×${x.thickness} מ״מ, אוזן לאוזן ${x.lugToLug}`],
-    ['גימור קייס', `${OPTIONS.caseFinish[d.caseFinish]}, ${OPTIONS.coating[d.coating]}`],
-    ['עמידות מים', `${d.waterResistance} מ׳, כתר ${OPTIONS.crown[d.crown]}, גב ${OPTIONS.caseback[d.caseback]}`],
-    ['זכוכית', `${OPTIONS.crystal[d.crystal]} ${OPTIONS.crystalShape[d.crystalShape]} ${x.crystalT} מ״מ, ${OPTIONS.arCoating[d.arCoating]}`],
-    ['בזל', `${BEZELS[d.bezel].name}, ${OPTIONS.bezelColor[d.bezelColor]}${x.gemCount ? `, ${x.gemCount}× ${GEMS[d.gem].name} ${d.gemSize} מ״מ` : ''}`],
-    ['לוח', `${x.dialD} מ״מ, ${OPTIONS.dialFinish[d.dialFinish]}, ${d.dialColor}, ${OPTIONS.markers[d.markers]}, תאריך: ${d.dateWindow ? 'כן' : 'לא'}`],
-    ['מחוגים ולום', `${OPTIONS.handStyle[d.handStyle]} ${OPTIONS.handColor[d.handColor]} (${x.caliber.hands}), ${OPTIONS.lume[d.lume]}`],
-    ['רצועה', `${OPTIONS.strap[d.strap]} ${d.lugWidth} מ״מ, ${d.strapColor}, פרק יד ${d.wrist} ס״מ`],
-    ['גימור מבוקש', OPTIONS.quality[d.quality]],
-    ...(d.engraving ? [['חריטה', d.engraving]] : []),
+    ['Movement', `${x.caliber.name}, ${x.caliber.type}, ${x.caliber.jewels} jewels${x.caliber.reserve ? `, ${x.caliber.reserve} h reserve` : ''}`],
+    ['Case', `${OPTIONS.caseShape[d.caseShape]}, ${CASE_MATERIALS[d.caseMaterial].name}, ${d.caseDiameter} × ${x.caseLength} × ${x.thickness} mm`],
+    ['Finish', `${OPTIONS.caseFinish[d.caseFinish]}, ${OPTIONS.coating[d.coating]}`],
+    ['Sealing', `${d.waterResistance} m, ${OPTIONS.crown[d.crown]}, ${OPTIONS.caseback[d.caseback]}`],
+    ['Crystal', `${OPTIONS.crystalShape[d.crystalShape]} ${OPTIONS.crystal[d.crystal].toLowerCase()}, ${x.crystalT} mm, ${OPTIONS.arCoating[d.arCoating]}`],
+    ['Bezel', `${BEZELS[d.bezel].name}, ${OPTIONS.bezelColor[d.bezelColor]}${x.gemCount ? `, about ${x.gemCount} × ${d.gemSize} mm ${GEMS[d.gem].name.toLowerCase()}` : ''}`],
+    ['Dial', `${OPTIONS.dialFinish[d.dialFinish]} ${d.dialColor}, ${OPTIONS.markers[d.markers]}, ${d.dateWindow ? 'date window' : 'no date window'}`],
+    ['Hands', `${OPTIONS.handStyle[d.handStyle]}, ${OPTIONS.handColor[d.handColor]}, pinions ${x.caliber.hands}; ${OPTIONS.lume[d.lume]}`],
+    ['Strap', `${OPTIONS.strap[d.strap]}, ${d.lugWidth} mm, ${d.strapColor}, for a ${d.wrist} cm wrist`],
+    ['Grade', OPTIONS.quality[d.quality]],
+    ...(d.engraving ? [['Engraving', d.engraving]] : []),
   ];
-  return el('dl', { class: 'spec' }, ...rows.flatMap(([k, v]) => [el('dt', {}, k), el('dd', {}, v)]));
+  return el('dl', { class: 'spec' }, rows.flatMap(([k, v]) => [el('dt', {}, k), el('dd', {}, v)]));
 }
 
-function card(request, ...extra) {
-  const thumb = el('div', { class: 'thumb' });
-  thumb.innerHTML = renderTop(request.design);
-  return el('article', { class: 'card' }, thumb,
-    el('div', {}, el('h3', {}, request.title), request.notes && el('p', {}, request.notes), specList(request.design), ...extra));
+function drawDossier() {
+  const version = journey.versions[journey.at];
+  if (!version) { location.hash = 'studio'; return; }
+  const d = version.design;
+  const set = (patch) => { version.design = normalize({ ...d, ...patch }); save(); drawDossier(); };
+  const status = el('p', { role: 'status', class: 'wide' });
+  const field = (label, node, wide) => el('label', { class: wide ? 'wide' : '' }, el('span', { class: 'eyebrow' }, label), node);
+  const pick = (key, map) => { const n = el('select', { onchange: (e) => set({ [key]: e.target.value }) }, Object.entries(map).map(([v, t]) => el('option', { value: v }, t))); n.value = d[key]; return n; };
+  const form = el('form', {
+    class: 'form', onsubmit: async (e) => {
+      e.preventDefault();
+      const data = Object.fromEntries(new FormData(e.target));
+      try {
+        await ready;
+        const made = await market.create({ design: version.design, title: version.name, notes: data.notes });
+        storage.set('atelier.mine', [made, ...storage.get('atelier.mine', [])]);
+        location.hash = 'commissions';
+      } catch (err) { status.textContent = err.message; }
+    },
+  },
+  field('Your wrist, cm', el('input', { type: 'number', min: 13, max: 23, step: 0.5, value: d.wrist, onchange: (e) => set({ wrist: e.target.value }) })),
+  field('Finishing grade', pick('quality', OPTIONS.quality)),
+  field('Caseback engraving', el('input', { maxlength: 40, value: d.engraving, onchange: (e) => set({ engraving: e.target.value }) }), true),
+  field('Note to the maker (no personal details)', el('input', { name: 'notes', maxlength: 500 }), true),
+  el('button', { class: 'btn gold wide', disabled: validate(d).some((i) => i.level === 'error') }, 'Invite makers to quote'), status);
+
+  $('view-dossier').replaceChildren(
+    el('p', { class: 'eyebrow' }, 'The dossier'), el('h2', {}, version.name), el('p', {}, el('a', { href: '#studio' }, '← Return to the studio')),
+    el('div', { class: 'sheet' },
+      el('div', {}, svg(renderTop(d), 'portrait'), svg(renderSide(d), 'section-view')),
+      el('div', {}, specList(d), checks(d, set),
+        el('p', { class: 'eyebrow' }, `Route to production: ${productionRoute(d).name}`), el('p', { class: 'sub' }, productionRoute(d).note),
+        el('ol', { class: 'steps' }, ['Makers send sealed offers', 'You choose and place a deposit', 'You approve the technical drawing', 'Your watch is made', 'Pressure test and delivery'].map((t) => el('li', {}, t))),
+        el('details', {}, el('summary', {}, 'Manufacturing notes'), validate(d).filter((i) => i.level === 'info').map((i) => el('p', {}, i.message)),
+          el('p', {}, 'Dimensions are compiled from catalogue and secondary sources; the maker verifies them against current drawings before production.')),
+        form)));
 }
 
 function quoteForm(request) {
   const status = el('p', { role: 'status', class: 'wide' });
-  const field = (name, attrs) => el('input', { name, 'aria-label': attrs.placeholder, required: true, ...attrs });
-  const options = (name, label, map) => el('select', { name, 'aria-label': label }, ...Object.entries(map).map(([v, t]) => el('option', { value: v }, t)));
+  const input = (name, attrs) => el('input', { name, 'aria-label': attrs.placeholder, ...attrs });
+  const options = (name, label, map) => el('select', { name, 'aria-label': label }, Object.entries(map).map(([v, t]) => el('option', { value: v }, t)));
   return el('form', {
-    class: 'quote-form', onsubmit: async (e) => {
+    class: 'form', onsubmit: async (e) => {
       e.preventDefault();
-      const form = e.target;
-      const data = Object.fromEntries(new FormData(form));
+      const form = e.target, data = Object.fromEntries(new FormData(form));
       try {
         await market.quote(request.id, { ...data, confirmed: data.confirmed === 'on' });
         form.reset();
-        status.textContent = 'ההצעה נשלחה.';
+        status.textContent = 'Your offer has been sent.';
       } catch (err) { status.textContent = err.message; }
     },
   },
-  field('maker', { placeholder: 'שם הסדנה', maxlength: 60 }),
-  field('price', { placeholder: 'מחיר', type: 'number', min: 1 }),
-  field('weeks', { placeholder: 'שבועות ייצור', type: 'number', min: 1, max: 156, step: 1 }),
-  options('currency', 'מטבע', { ILS: '₪', USD: '$', EUR: '€', CHF: 'CHF' }),
-  options('quality', 'רמת גימור', OPTIONS.quality),
-  el('input', { name: 'notes', placeholder: 'הסתייגויות ואישורים', 'aria-label': 'הסתייגויות ואישורים', maxlength: 500 }),
-  el('label', { class: 'check wide' }, el('input', { type: 'checkbox', name: 'confirmed', required: true }), 'בדקתי את המפרט ואני יכול לייצר אותו (או פירטתי הסתייגויות)'),
-  el('button', { class: 'btn wide' }, 'שליחת הצעה'),
-  status);
+  input('maker', { placeholder: 'Workshop name', maxlength: 60, required: true }),
+  input('price', { placeholder: 'Price', type: 'number', min: 1, required: true }),
+  input('weeks', { placeholder: 'Lead time in weeks', type: 'number', min: 1, max: 156, step: 1, required: true }),
+  options('currency', 'Currency', { USD: 'USD', EUR: 'EUR', CHF: 'CHF', ILS: 'ILS' }),
+  options('quality', 'Finishing grade', OPTIONS.quality),
+  input('notes', { placeholder: 'Reservations and confirmations', maxlength: 500 }),
+  el('label', { class: 'check wide' }, el('input', { type: 'checkbox', name: 'confirmed', required: true }), 'I have reviewed the specification and can make it, or have noted my reservations'),
+  el('button', { class: 'btn wide' }, 'Send offer'), status);
 }
 
+const card = (request, ...extra) => el('article', { class: 'card' }, svg(renderTop(request.design)),
+  el('div', {}, el('h3', {}, request.title), request.notes && el('p', {}, request.notes), specList(request.design), ...extra));
+
 async function drawMarket(view) {
-  const target = $(view === 'mine' ? 'mine' : 'open');
+  const target = $(`view-${view}`);
+  const title = view === 'makers'
+    ? [el('p', { class: 'eyebrow' }, 'For makers'), el('h2', {}, 'Open commissions'), el('p', { class: 'sub' }, 'Prototype: maker accounts and verification are not built yet.')]
+    : [el('p', { class: 'eyebrow' }, 'Your commissions'), el('h2', {}, 'Offers from makers'), el('p', { class: 'sub' }, 'Offers are sealed: only you see them.')];
   try {
-    if (view === 'makers') {
-      const open = (await market.list()).filter((r) => r.status === 'open');
-      target.replaceChildren(...(open.length ? open.map((r) => card(r, quoteForm(r))) : [el('p', {}, 'אין כרגע בקשות פתוחות.')]));
-      return;
-    }
-    const cards = [];
-    for (const { id, ownerToken } of storage.get('atelier.mine', [])) {
+    await ready;
+    let cards = [];
+    if (view === 'makers') cards = (await market.list()).filter((r) => r.status === 'open').map((r) => card(r, quoteForm(r)));
+    else for (const { id, ownerToken } of storage.get('atelier.mine', [])) {
       const r = await market.mine(id, ownerToken).catch(() => null);
       if (!r) continue;
-      const quotes = [...r.quotes].sort((a, b) => a.currency.localeCompare(b.currency) || a.price - b.price);
-      cards.push(card(r, el('h3', {}, `הצעות (${quotes.length})`), ...quotes.map((q) => el('div', { class: `quote${r.acceptedQuoteId === q.id ? ' chosen' : ''}` },
-        el('div', {}, el('strong', {}, `${q.maker} · ${money(q)}`), el('div', {}, `${q.weeks} שבועות · גימור ${OPTIONS.quality[q.quality]}`), q.notes && el('small', {}, q.notes)),
-        r.status === 'open' ? el('button', { class: 'btn', type: 'button', onclick: async () => { await market.accept(id, ownerToken, q.id); drawMarket('mine'); } }, 'בחירה') : r.acceptedQuoteId === q.id && el('strong', {}, '✓ נבחרה')))));
+      const money = (q) => new Intl.NumberFormat('en-US', { style: 'currency', currency: q.currency, maximumFractionDigits: 0 }).format(q.price);
+      cards.push(card(r, el('h3', {}, r.quotes.length ? 'Offers' : 'Awaiting offers'), ...[...r.quotes].sort((a, b) => a.currency.localeCompare(b.currency) || a.price - b.price).map((q) =>
+        el('div', { class: 'offer' }, el('div', {}, el('strong', {}, `${q.maker} · ${money(q)}`), el('div', {}, `${q.weeks} weeks · ${OPTIONS.quality[q.quality]} grade`), q.notes && el('small', {}, q.notes)),
+          r.status === 'open' ? el('button', { class: 'btn small', onclick: async () => { await market.accept(id, ownerToken, q.id); drawMarket(view); } }, 'Accept') : r.acceptedQuoteId === q.id && el('strong', {}, '✓ Accepted')))));
     }
-    target.replaceChildren(...(cards.length ? cards : [el('p', {}, 'עדיין לא שלחתם בקשה. ', el('a', { href: '#design' }, 'לעיצוב'))]));
+    target.replaceChildren(...title, ...(cards.length ? cards : [el('p', {}, view === 'makers' ? 'No open commissions yet.' : 'No commissions yet. Finalise a design to invite offers.')]));
   } catch (err) {
-    target.replaceChildren(el('p', {}, err.message));
+    target.replaceChildren(...title, el('p', {}, err.message));
   }
 }
 
+// ---------- routing and events ----------
+const VIEWS = ['home', 'studio', 'dossier', 'commissions', 'makers'];
 function route() {
-  const view = ['mine', 'makers'].includes(location.hash.slice(1)) ? location.hash.slice(1) : 'design';
-  for (const v of ['design', 'mine', 'makers']) $(`view-${v}`).hidden = v !== view;
-  document.querySelectorAll('nav a').forEach((a) => a.toggleAttribute('aria-current', a.dataset.view === view));
-  if (view !== 'design') drawMarket(view);
+  const view = VIEWS.includes(location.hash.slice(1)) ? location.hash.slice(1) : 'home';
+  for (const v of VIEWS) $(`view-${v}`).hidden = v !== view;
+  document.querySelectorAll('nav a').forEach((a) => a.toggleAttribute('aria-current', a.hash === `#${view}`));
+  if (view === 'studio') drawStudio();
+  else if (view === 'dossier') drawDossier();
+  else if (view !== 'home') drawMarket(view);
+  scrollTo(0, 0);
 }
+const open = () => { if (location.hash === '#studio') route(); else location.hash = 'studio'; };
+// A new journey clears the conversation; kept versions are never thrown away.
+const reset = () => { busy?.abort(); busy = null; journey = { ...fresh(), versions: journey.versions }; save(); };
 
-$('presets').replaceChildren(...Object.values(PRESETS).map((p) => el('button', { type: 'button', onclick: () => update(autofix({ ...design, ...p.patch }).design) }, p.label)));
-
-$('ai').addEventListener('submit', async (e) => {
+$('blank').addEventListener('click', () => { reset(); open(); });
+$('to-signatures').addEventListener('click', (e) => { e.preventDefault(); $('signatures').scrollIntoView({ behavior: 'smooth' }); });
+$('templates').replaceChildren(...Object.values(PRESETS).map((p) => {
+  const design = autofix({ ...DEFAULT_DESIGN, ...p.patch }).design;
+  return el('button', { class: 'tile', onclick: () => { reset(); keep(p.label, design); open(); } }, svg(renderTop(design)), el('strong', {}, p.label), el('span', {}, p.line));
+}));
+$('restart').addEventListener('click', () => { reset(); drawStudio(); });
+$('stop').addEventListener('click', () => busy?.abort());
+$('brief-form').addEventListener('submit', (e) => {
   e.preventDefault();
-  const prompt = $('ai-prompt').value.trim();
-  if (!prompt) return;
-  const button = e.target.querySelector('button');
-  button.disabled = true;
-  $('ai-out').textContent = 'מעצב…';
-  try {
-    const out = await http('api/design', { body: { prompt, current: design } });
-    update(out.design);
-    $('ai-out').textContent = [out.explanation, ...out.corrections.map((c) => `תוקן: ${c}`)].join('\n');
-  } catch (err) { $('ai-out').textContent = err.message; }
-  button.disabled = false;
+  const brief = $('brief').value.trim();
+  if (!brief || busy) return;
+  $('brief').value = '';
+  ask(brief);
 });
+$('brief').addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); $('brief-form').requestSubmit(); } });
 
 addEventListener('hashchange', route);
-drawPreview();
-drawControls();
-try {
-  const health = await http('api/health');
-  server = true;
-  $('ai').hidden = !health.ai;
-} catch {
-  $('mode').hidden = false;
-  $('mode').textContent = 'מצב הדגמה: בלי שרת. בקשות והצעות נשמרות בדפדפן הזה בלבד ולא מגיעות ליצרנים, ועוזר ה-AI כבוי.';
-}
 route();
+ready.then(() => {
+  if (server) return;
+  $('notice').hidden = false;
+  $('notice').textContent = 'Preview: commissions and offers stay in this browser and do not reach real makers yet.';
+});
