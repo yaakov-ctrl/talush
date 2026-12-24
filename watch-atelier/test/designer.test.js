@@ -1,8 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createDesigner, imageBlocks, replySchema } from '../server/ai.js';
-import { normalize, derive, isBuildable } from '../public/js/engine.js';
-import { buildPrompt, readReply, sketch, undoReply } from '../public/js/designer.js';
+import { normalize, derive, isBuildable, autofix } from '../public/js/engine.js';
+import { CALIBERS } from '../public/js/catalog.js';
+import { buildPrompt, readReply, sketch, undoReply, feasibility } from '../public/js/designer.js';
 
 const answering = (reply, stop = 'end_turn') => {
   const calls = [];
@@ -127,4 +128,65 @@ test('offline: says it cannot see photos, refuses copies, asks when it cannot re
   assert.match(unclear.message, /\?$/);
   const gems = normalize({ bezel: 'gemset', gem: 'ruby', waterResistance: 50 });
   assert.equal(sketch({ brief: 'remove the rubies', current: gems }).options[0].design.gem, 'none');
+});
+
+const verdicts = (brief, current) => feasibility(brief, current).map((f) => [f.asked, f.verdict]);
+
+test('feasibility tells what physics forbids from what takes custom work', () => {
+  assert.deepEqual(verdicts('a 3 mm thick automatic diver'), [['3 mm thick', 'not possible']]);
+  for (const brief of ['a 1000 m rectangular watch', 'a tourbillon', 'a moon phase', 'a 20 mm case', 'a 3 mm thin dress watch']) {
+    const found = feasibility(brief);
+    assert.ok(found.length, brief);
+    for (const f of found) {
+      assert.equal(f.verdict, 'custom work', brief);
+      assert.ok(f.asked && f.why && f.instead, brief);
+    }
+  }
+  assert.deepEqual(verdicts('a completely waterproof watch'), [['Waterproof at any depth', 'not possible']]);
+  assert.deepEqual(verdicts('a push-pull crown diver at 200 m'), [['Push-pull crown', 'possible with changes']]);
+  for (const brief of ['what is a tourbillon?', 'no tourbillon please', 'a 40 mm watch on a 20 mm strap', 'a blue dial diver']) assert.deepEqual(feasibility(brief), [], brief);
+});
+
+test('feasibility quotes the engine, and the offline reader draws what it offers instead', () => {
+  const [f] = feasibility('a 3 mm thick automatic diver');
+  const out = sketch({ brief: 'a 3 mm thick automatic diver' });
+  assert.deepEqual(out.feasibility[0], f);
+  for (const o of out.options) {
+    assert.ok(f.instead.includes(`${derive(o.design).thickness} mm thick`));
+    assert.equal(o.design.purpose, 'dive');
+  }
+  assert.equal(sketch({ brief: 'a blue dial' }).feasibility, undefined);
+});
+
+test('skeleton is a real openworked watch on a suitable movement, without a date', () => {
+  for (const brief of ['a skeleton watch', 'a skeleton watch with a crown at 12', 'an openworked diver']) {
+    for (const { design, why, concept } of sketch({ brief }).options) {
+      assert.ok(isBuildable(design), brief);
+      assert.deepEqual([design.dialFinish, design.dateWindow, design.caseback], ['skeleton', false, 'display']);
+      assert.ok(CALIBERS[design.caliber].skeletonisable);
+      assert.ok(why.length >= 2 && concept);
+    }
+  }
+  const lost = feasibility('make it a skeleton', normalize({ caliber: 'tmi-nh34a' }));
+  assert.equal(lost[0].verdict, 'possible with changes');
+  assert.equal(autofix({ dialFinish: 'skeleton', caliber: 'miyota-2035', caseback: 'solid', waterResistance: 300 }).applied.length > 0, true);
+});
+
+test('each kind of request gets three distinct, buildable concepts', () => {
+  for (const kind of ['dress', 'diver', 'art deco', 'field', 'pilot', 'chronograph', 'jewellery', 'minimal', 'vintage', 'avant-garde', 'skeleton']) {
+    const { options, message } = sketch({ brief: `a ${kind} watch` });
+    assert.equal(options.length, 3, kind);
+    assert.equal(new Set(options.map((o) => o.concept)).size, 3, kind);
+    assert.ok(options.every((o) => isBuildable(o.design) && !o.adjusted.length), kind);
+    assert.match(message, /trade-off[\s\S]*\?$/, kind);
+  }
+});
+
+test('a model reply keeps its reasons, unless the engine had to change the design', () => {
+  const why = ['one reason', 'another reason'];
+  const [kept, changed] = readReply({ message: 'm', options: [{ concept: 'c', why, design: {} }, { why, design: { waterResistance: 200, crown: 'push-pull' } }] }, normalize(), '').options;
+  assert.deepEqual([kept.why, kept.concept], [why, 'c']);
+  assert.notDeepEqual(changed.why, why);
+  buildPrompt({ brief: 'a tourbillon', current: null });
+  assert.equal(readReply({ message: 'No.', options: [] }, normalize()).feasibility[0].verdict, 'custom work');
 });

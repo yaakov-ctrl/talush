@@ -1,10 +1,13 @@
 import { createServer } from 'node:http';
-import { readFile, writeFile, rename, mkdir, unlink } from 'node:fs/promises';
+import { readFile, writeFile, rename, mkdir, unlink, stat } from 'node:fs/promises';
 import { randomBytes, scrypt, timingSafeEqual, createHash } from 'node:crypto';
 import { promisify } from 'node:util';
 import { dirname, join, resolve, extname, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import * as market from './public/js/market.js';
+import { VERIFIED_FILE } from './server/verify-maker.js';
+import { createGoogleVerifier } from './server/google.js';
+import { createVisualiser, designKey } from './server/imagegen.js';
 
 const { MarketError } = market;
 const root = dirname(fileURLToPath(import.meta.url));
@@ -16,9 +19,57 @@ const TYPES = {
 };
 const COOKIE = 'atelier_session';
 const SESSION_MS = 30 * 24 * 3600 * 1000;
+const NONCE_COOKIE = 'atelier_gnonce';
+const NONCE_MS = 15 * 60_000;
+const MAX_NONCES = 10_000;
 const SMALL_BODY = 64_000;
 const IMAGE_BODY = Math.ceil(market.MAX_IMAGE_BYTES * 1.4) + 10_000;
 const MAX_DESIGN_IMAGES = 2;
+const DAY_MS = 24 * 3600 * 1000;
+/** Each can be overridden through createApp's `limits`, or the environment variable beside it. */
+const DEFAULT_LIMITS = {
+  auth: 10, design: 10, write: 60, // per minute
+  loginPerEmail: 10, // failed sign-ins per address in 15 minutes: LOGIN_PER_EMAIL
+  designPerUser: 40, designGlobal: 500, designConcurrency: 4, // DESIGN_DAILY_PER_USER, DESIGN_DAILY_GLOBAL, DESIGN_CONCURRENCY
+  userBytes: 20 * 1024 * 1024, globalBytes: 1024 * 1024 * 1024, // UPLOAD_USER_BYTES, UPLOAD_GLOBAL_BYTES
+  unusedUploads: 5, unusedMs: 3600 * 1000, // uploads no commission shows: how many per user, and for how long
+  sessions: 5, // SESSIONS_PER_USER
+  registrations: 200, registrationsPerIp: 20, // per day: REGISTRATIONS_PER_DAY, REGISTRATIONS_PER_IP
+  imagePerUser: 5, imageGlobal: 50, imageConcurrency: 2, // IMAGE_DAILY_PER_USER, IMAGE_DAILY_GLOBAL, IMAGE_CONCURRENCY
+  rendersPerUser: 20, renderBytes: 1024 * 1024 * 1024, // stored pictures: RENDERS_PER_USER, RENDER_GLOBAL_BYTES
+};
+const ENV_LIMITS = {
+  LOGIN_PER_EMAIL: 'loginPerEmail', DESIGN_DAILY_PER_USER: 'designPerUser', DESIGN_DAILY_GLOBAL: 'designGlobal',
+  DESIGN_CONCURRENCY: 'designConcurrency', UPLOAD_USER_BYTES: 'userBytes', UPLOAD_GLOBAL_BYTES: 'globalBytes',
+  SESSIONS_PER_USER: 'sessions', REGISTRATIONS_PER_DAY: 'registrations', REGISTRATIONS_PER_IP: 'registrationsPerIp',
+  IMAGE_DAILY_PER_USER: 'imagePerUser', IMAGE_DAILY_GLOBAL: 'imageGlobal', IMAGE_CONCURRENCY: 'imageConcurrency',
+  RENDERS_PER_USER: 'rendersPerUser', RENDER_GLOBAL_BYTES: 'renderBytes',
+};
+/** Google's sign-in script is allowed only when a client ID is configured. */
+const csp = (google) => {
+  const gsi = (path) => (google ? ` https://accounts.google.com/gsi/${path}` : '');
+  return [
+    "default-src 'self'", `script-src 'self'${gsi('client')}`, `style-src 'self' 'unsafe-inline' https://fonts.googleapis.com${gsi('style')}`,
+    "font-src 'self' https://fonts.gstatic.com", "img-src 'self' data: blob:", `connect-src 'self'${gsi('')}`,
+    ...(google ? [`frame-src${gsi('')}`] : []),
+    "object-src 'none'", "base-uri 'none'", "form-action 'self'", "frame-ancestors 'self'",
+  ].join('; ');
+};
+/** Google's button checks the page's origin in the referrer; on plain http://localhost it asks for the looser policy. */
+const referrerPolicy = (google, host) => {
+  if (!google) return 'same-origin';
+  return /^(localhost|127\.0\.0\.1)(:\d+)?$/.test(host) ? 'no-referrer-when-downgrade' : 'strict-origin-when-cross-origin';
+};
+
+/** A private image: never cached by others, never able to run anything. */
+async function sendImage(res, file, mime) {
+  const data = await readFile(file).catch(() => { throw new MarketError(404, 'Image not found'); });
+  res.writeHead(200, {
+    'content-type': mime, 'cache-control': 'private, no-store', 'x-content-type-options': 'nosniff',
+    'content-security-policy': "default-src 'none'; sandbox", 'cross-origin-resource-policy': 'same-origin',
+  });
+  res.end(data);
+}
 
 const derive = promisify(scrypt);
 const sha = (v) => createHash('sha256').update(v).digest('hex');
@@ -59,25 +110,32 @@ async function readBody(req, limit) {
   return body && typeof body === 'object' ? body : {};
 }
 
-/** A sliding one-minute window per key. */
-function limiter(max) {
+/** A sliding window per key, one minute unless told otherwise. */
+function limiter(max, windowMs = 60_000, message = 'Too many requests, try again in a minute') {
   const hits = new Map();
-  return (key) => {
+  const hit = (key) => {
     const now = Date.now();
-    if (hits.size > 5000) for (const [k, times] of hits) if (now - times.at(-1) > 60_000) hits.delete(k);
-    const recent = (hits.get(key) ?? []).filter((t) => now - t < 60_000);
-    if (recent.length >= max) throw new MarketError(429, 'Too many requests, try again in a minute');
+    if (hits.size > 5000) for (const [k, times] of hits) if (now - times.at(-1) > windowMs) hits.delete(k);
+    const recent = (hits.get(key) ?? []).filter((t) => now - t < windowMs);
+    if (recent.length >= max) throw new MarketError(429, message);
     recent.push(now);
     hits.set(key, recent);
   };
+  hit.clear = (key) => hits.delete(key);
+  return hit;
 }
 
-const cookieToken = (req) => String(req.headers.cookie ?? '').split(';').map((c) => c.trim().split('='))
-  .find(([name]) => name === COOKIE)?.[1] ?? null;
+/** Only strings reach the designer from the conversation and the locks. */
+const words = (v) => (typeof v === 'string' ? v : '');
+const turns = (list) => (Array.isArray(list) ? list.slice(-40) : []).map((h) => (h && typeof h === 'object'
+  ? { who: words(h.who), from: words(h.from), text: words(h.text) } : words(h)));
 
-const cookie = (req, value, maxAge) => {
+const readCookie = (req, name) => String(req.headers.cookie ?? '').split(';').map((c) => c.trim().split('='))
+  .find(([key]) => key === name)?.[1] ?? null;
+
+const cookie = (req, value, maxAge, name = COOKIE, path = '/') => {
   const secure = req.socket.encrypted || req.headers['x-forwarded-proto'] === 'https';
-  return `${COOKIE}=${value}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${maxAge}${secure ? '; Secure' : ''}`;
+  return `${name}=${value}; Path=${path}; HttpOnly; SameSite=Strict; Max-Age=${maxAge}${secure ? '; Secure' : ''}`;
 };
 
 function checkSameOrigin(req) {
@@ -91,25 +149,92 @@ function checkSameOrigin(req) {
 }
 
 /**
- * @param {{dataFile?:string, uploadDir?:string, designer?:Function|null,
- *   limits?:{auth?:number, design?:number, write?:number}}} options
+ * @param {{dataFile?:string, uploadDir?:string, designer?:Function|null, limits?:Partial<typeof DEFAULT_LIMITS>,
+ *   visualiser?:{model:string, generate:Function}|null, openMakers?:boolean, trustProxy?:number, allowedHosts?:string[], googleClientId?:string,
+ *   fetchJwks?:() => Promise<{keys:object[], maxAge?:number}>}} options
+ * `trustProxy` is the number of reverse proxies in front, each appending to X-Forwarded-For.
  */
-export async function createApp({ dataFile = join(root, 'data', 'db.json'), uploadDir, designer = null, limits = {} } = {}) {
+export async function createApp({
+  dataFile = join(root, 'data', 'db.json'), uploadDir, designer = null, visualiser = null, limits = {},
+  openMakers = false, trustProxy = 0, allowedHosts = [], googleClientId = '', fetchJwks,
+} = {}) {
+  const clientId = String(googleClientId ?? '').trim() || null;
+  const verifyGoogle = clientId && createGoogleVerifier({ clientId, fetchJwks });
+  const nonces = new Map(); // nonce -> expiry; each signs in once
+  const max = { ...DEFAULT_LIMITS, ...limits };
+  const hosts = new Set(allowedHosts.map((h) => h.trim().toLowerCase()).filter(Boolean));
   const files = uploadDir ?? join(dirname(dataFile), 'uploads');
+  const renders = join(dirname(dataFile), 'renders'); // generated pictures, apart from clients' own uploads
   const db = await loadDb(dataFile);
+  if (!Array.isArray(db.renders)) db.renders = [];
+  Object.defineProperty(db, 'openMakers', { value: openMakers }); // not enumerable, so never saved
+  const verifiedFile = join(dirname(dataFile), VERIFIED_FILE);
+  let verifiedStamp = null;
+  /** server/verify-maker.js writes its own file, so it never races with our saves of the data. */
+  async function syncVerified() {
+    const info = await stat(verifiedFile).catch(() => null);
+    const stamp = info && `${info.mtimeMs}:${info.size}:${info.ino}`;
+    if (stamp === verifiedStamp) return;
+    try {
+      const marks = info ? JSON.parse(await readFile(verifiedFile, 'utf8')) : {};
+      for (const u of db.users) if (Object.hasOwn(marks, u.id)) u.verified = marks[u.id] === true;
+      verifiedStamp = stamp;
+    } catch (err) {
+      console.error(`Could not read ${verifiedFile}:`, err.message);
+    }
+  }
   let writing = Promise.resolve();
   const save = () => {
     writing = writing.catch(() => {}).then(() => writeSafely(dataFile, JSON.stringify(db)));
     return writing;
   };
 
-  const authLimit = limiter(limits.auth ?? 10);
-  const designLimit = limiter(limits.design ?? 10); // each AI call costs money
-  const writeLimit = limiter(limits.write ?? 60);
+  const authLimit = limiter(max.auth);
+  const designLimit = limiter(max.design); // each AI call costs money
+  const writeLimit = limiter(max.write);
+  const loginLimit = limiter(max.loginPerEmail, 15 * 60_000, 'Too many sign-in attempts for this address, try again later');
+  const nonceLimit = limiter(max.write);
+  let designing = 0;
+  const imageLimit = limiter(max.design);
+  const picturing = new Map(); // owner and design hash -> the request in flight, so a double click pays once
+
+  const clientIp = (req) => (trustProxy > 0
+    && String(req.headers['x-forwarded-for'] ?? '').split(',').map((v) => v.trim()).filter(Boolean).at(-trustProxy))
+    || req.socket.remoteAddress;
+
+  /** Today's counters, kept with the data so that a restart does not refill a budget. */
+  const today = () => {
+    const day = new Date(Math.floor(Date.now() / DAY_MS) * DAY_MS).toISOString().slice(0, 10);
+    if (db.usage?.day !== day) db.usage = { day, counts: {} };
+    return db.usage.counts;
+  };
+  /** Take one from each budget, or none if any is spent. */
+  const spend = (budgets) => {
+    const counts = today();
+    for (const [key, limit, message] of budgets) if ((counts[key] ?? 0) >= limit) throw new MarketError(429, message);
+    for (const [key] of budgets) counts[key] = (counts[key] ?? 0) + 1;
+  };
+
+  /** Drop images no commission shows: old ones, and all but each user's newest few. */
+  async function sweepUploads() {
+    const used = new Set(db.commissions.map((c) => c.referenceId));
+    const kept = new Map();
+    const drop = new Set();
+    for (const u of [...db.uploads].reverse()) {
+      if (used.has(u.id)) continue;
+      const n = (kept.get(u.ownerId) ?? 0) + 1;
+      kept.set(u.ownerId, n);
+      if (n > max.unusedUploads || Date.now() - Date.parse(u.createdAt) > max.unusedMs) drop.add(u);
+    }
+    if (!drop.size) return;
+    db.uploads = db.uploads.filter((u) => !drop.has(u));
+    await save(); // forget the record before the file, so no record ever points at nothing
+    await Promise.all([...drop].map((u) => unlink(join(files, u.id)).catch(() => {})));
+  }
   const dummySalt = randomBytes(16).toString('hex');
 
   const currentUser = (req) => {
-    const token = cookieToken(req);
+    const token = readCookie(req, COOKIE);
     if (!token) return null;
     const hash = sha(token);
     const session = db.sessions.find((s) => s.hash === hash && s.expires > Date.now());
@@ -117,7 +242,7 @@ export async function createApp({ dataFile = join(root, 'data', 'db.json'), uplo
   };
 
   const endSession = (req) => {
-    const token = cookieToken(req);
+    const token = readCookie(req, COOKIE);
     const hash = token && sha(token);
     db.sessions = db.sessions.filter((s) => s.hash !== hash && s.expires > Date.now());
   };
@@ -126,6 +251,8 @@ export async function createApp({ dataFile = join(root, 'data', 'db.json'), uplo
     endSession(req);
     const token = randomBytes(32).toString('base64url');
     db.sessions.push({ hash: sha(token), userId: user.id, expires: Date.now() + SESSION_MS });
+    const excess = new Set(db.sessions.filter((s) => s.userId === user.id).slice(0, -max.sessions));
+    db.sessions = db.sessions.filter((s) => !excess.has(s)); // the oldest sign-ins end first
     await save();
     res.setHeader('set-cookie', cookie(req, token, SESSION_MS / 1000));
     return { user: market.publicUser(user) };
@@ -141,31 +268,112 @@ export async function createApp({ dataFile = join(root, 'data', 'db.json'), uplo
     const hash = await hashPassword(password, salt);
     // Checked after hashing: nothing may interleave between this check and the insert.
     if (db.users.some((u) => u.email === email)) throw new MarketError(409, 'An account with this email already exists');
-    const user = { id: market.uid(), ...profile, email, verified: false, salt, hash, createdAt: new Date().toISOString() };
+    return startSession(req, res, addUser(req, { ...profile, email, salt, hash }));
+  }
+
+  /** The one place an account is made: daily budgets apply, and every watchmaker starts unverified. */
+  function addUser(req, fields) {
+    const full = 'No more accounts can be created today, please try again tomorrow';
+    spend([['register', max.registrations, full], [`register:${sha(String(clientIp(req)))}`, max.registrationsPerIp, full]]);
+    const user = { id: market.uid(), ...fields, verified: false, createdAt: new Date().toISOString() };
     db.users.push(user);
-    return startSession(req, res, user);
+    return user;
+  }
+
+  /** The nonce Google must sign into the token. A browser keeps its live one, so two tabs do not clash. */
+  function googleNonce(req, res) {
+    const now = Date.now();
+    let nonce = readCookie(req, NONCE_COOKIE);
+    if (!(nonces.get(nonce) > now)) {
+      if (nonces.size >= MAX_NONCES) for (const [key, expires] of nonces) if (expires <= now) nonces.delete(key);
+      if (nonces.size >= MAX_NONCES) nonces.delete(nonces.keys().next().value);
+      nonce = randomBytes(24).toString('base64url');
+      nonces.set(nonce, now + NONCE_MS);
+    }
+    res.setHeader('set-cookie', cookie(req, nonce, NONCE_MS / 1000, NONCE_COOKIE, '/api'));
+    return { nonce };
+  }
+
+  /**
+   * Accounts are matched by Google's `sub`, never by email alone. Addresses on password accounts were
+   * never proved, so someone may have registered another person's: joining one takes its password too.
+   */
+  async function google(req, res, body) {
+    const claims = await verifyGoogle(body.credential);
+    const stale = () => new MarketError(401, 'That Google sign-in has expired. Please try again.');
+    const live = () => claims.nonce === readCookie(req, NONCE_COOKIE) && nonces.get(claims.nonce) > Date.now();
+    if (!live()) throw stale();
+    // Used up only when it signs someone in, so a role or password can still be asked for.
+    const consume = () => {
+      if (!live()) throw stale();
+      nonces.delete(claims.nonce);
+    };
+
+    let user = db.users.find((u) => u.googleSub === claims.sub);
+    if (user) {
+      consume();
+      return startSession(req, res, user);
+    }
+
+    user = db.users.find((u) => u.email === claims.email);
+    if (user) {
+      const taken = new MarketError(409, 'This email belongs to another sign-in. Please contact the atelier.');
+      if (user.googleSub || !user.hash) throw taken;
+      const ask = (message) => Object.assign(new MarketError(409, message), { code: 'password_required' });
+      const password = typeof body.password === 'string' ? body.password.slice(0, 200) : '';
+      if (!password) throw ask('An account with this email already exists. Enter its password to connect Google to it.');
+      loginLimit(claims.email);
+      const hash = await hashPassword(password, user.salt);
+      if (!timingSafeEqual(Buffer.from(hash, 'hex'), Buffer.from(user.hash, 'hex'))) throw ask('That password is not correct');
+      loginLimit.clear(claims.email);
+      if (user.googleSub) throw taken; // another request linked it while we hashed
+      consume();
+      user.googleSub = claims.sub;
+      return startSession(req, res, user);
+    }
+
+    if (body.role === undefined || body.role === null || body.role === '') {
+      throw Object.assign(new MarketError(409, 'Choose whether you are a client or a watchmaker'), { code: 'role_required' });
+    }
+    const name = words(body.name).trim() || claims.name.trim() || claims.email.split('@')[0];
+    const profile = market.profile({ ...body, name });
+    consume();
+    return startSession(req, res, addUser(req, { ...profile, email: claims.email, googleSub: claims.sub }));
   }
 
   async function login(req, res, body) {
     const email = typeof body.email === 'string' ? body.email.trim().toLowerCase() : '';
     const password = typeof body.password === 'string' ? body.password.slice(0, 200) : '';
+    const attempt = email.slice(0, 200);
+    loginLimit(attempt); // counted for unknown addresses too, so it reveals nothing
     const user = db.users.find((u) => u.email && u.email === email);
     // Hash even for unknown addresses, so timing does not reveal who has an account.
     const hash = await hashPassword(password, user?.salt ?? dummySalt);
-    if (!user || !timingSafeEqual(Buffer.from(hash, 'hex'), Buffer.from(user.hash, 'hex'))) {
+    if (!user?.hash || !timingSafeEqual(Buffer.from(hash, 'hex'), Buffer.from(user.hash, 'hex'))) {
       throw new MarketError(401, 'Email or password is incorrect');
     }
+    loginLimit.clear(attempt);
     return startSession(req, res, user);
   }
+
+  const assertRoom = (user, size) => {
+    const total = (list) => list.reduce((sum, u) => sum + u.size, 0);
+    if (total(db.uploads.filter((u) => u.ownerId === user.id)) + size > max.userBytes) throw new MarketError(409, 'You have reached your photo storage limit');
+    if (total(db.uploads) + size > max.globalBytes) throw new MarketError(507, 'The atelier cannot store more photos right now');
+  };
 
   async function upload(user, dataUrl) {
     market.assertCanUpload(db, user);
     const { mime, size, base64 } = market.parseImage(dataUrl);
+    await sweepUploads();
+    assertRoom(user, size);
     const id = market.uid();
     await writeSafely(join(files, id), Buffer.from(base64, 'base64'));
     try {
+      assertRoom(user, size); // again: another upload may have finished meanwhile
       const out = market.addUpload(db, user, { id, mime, size });
       await save();
+      await sweepUploads();
       return out;
     } catch (err) {
       await unlink(join(files, id)).catch(() => {});
@@ -173,23 +381,100 @@ export async function createApp({ dataFile = join(root, 'data', 'db.json'), uplo
     }
   }
 
-  async function design(req) {
+  async function design(req, user) {
     if (!designer) throw new MarketError(503, 'The designer is not configured on this server');
-    designLimit(req.socket.remoteAddress);
+    if (!user) throw new MarketError(401, 'Please sign in to use the designer');
+    designLimit(user.id);
     const body = await readBody(req, IMAGE_BODY * MAX_DESIGN_IMAGES + SMALL_BODY);
-    const prompt = String(body.prompt ?? '').trim().slice(0, 600);
+    const prompt = words(body.prompt).trim().slice(0, 600);
     if (!prompt) throw new MarketError(400, 'Describe what you would like');
     const images = body.images ?? [];
     if (!Array.isArray(images) || images.length > MAX_DESIGN_IMAGES) throw new MarketError(400, `Attach up to ${MAX_DESIGN_IMAGES} images`);
     images.forEach(market.parseImage);
     const current = body.current && typeof body.current === 'object' ? body.current : null;
-    const list = (v) => (Array.isArray(v) ? v : []);
+    const locks = (Array.isArray(body.locks) ? body.locks : []).filter((l) => typeof l === 'string').slice(0, 20);
+    if (designing >= max.designConcurrency) throw new MarketError(429, 'The designer is busy, please try again in a moment');
+    spend([
+      [`design:${user.id}`, max.designPerUser, 'You have used today’s designer requests, please come back tomorrow'],
+      ['design', max.designGlobal, 'The designer has reached its limit for today'],
+    ]);
+    designing += 1;
     try {
-      return await designer(prompt, current, list(body.history), list(body.locks), images);
+      await save();
+      return await designer(prompt, current, turns(body.history), locks, images);
     } catch (err) {
       console.error('AI design failed:', err.status ?? '', err.message);
       throw new MarketError(502, 'The designer could not complete this request');
+    } finally {
+      designing -= 1;
     }
+  }
+
+  /** Keep each user's newest pictures, within a size for all of them together. */
+  async function sweepRenders() {
+    const count = new Map();
+    let bytes = 0;
+    const drop = new Set([...db.renders].reverse().filter((r) => {
+      const n = (count.get(r.ownerId) ?? 0) + 1;
+      count.set(r.ownerId, n);
+      bytes += r.size;
+      return n > max.rendersPerUser || bytes > max.renderBytes;
+    }));
+    if (!drop.size) return;
+    db.renders = db.renders.filter((r) => !drop.has(r));
+    await save();
+    await Promise.all([...drop].map((r) => unlink(join(renders, r.id)).catch(() => {})));
+  }
+
+  async function paint(user, design, reference, hash) {
+    const counts = [`image:${user.id}`, 'image'];
+    spend([
+      [counts[0], max.imagePerUser, 'You have used today’s photo views, please come back tomorrow'],
+      [counts[1], max.imageGlobal, 'Photo views have reached their limit for today'],
+    ]);
+    const day = db.usage.day;
+    await save();
+    let picture;
+    try {
+      picture = await visualiser.generate(design, reference);
+    } catch (err) {
+      if (err.refund && db.usage.day === day) {
+        for (const key of counts) db.usage.counts[key] -= 1;
+        await save();
+      }
+      if (err instanceof MarketError) throw err;
+      console.error('Photo view failed:', err.message);
+      throw new MarketError(502, 'The picture could not be made. Please try again.');
+    }
+    const record = { id: market.uid(), ownerId: user.id, hash, mime: picture.mime, size: picture.data.length, createdAt: new Date().toISOString() };
+    await writeSafely(join(renders, record.id), picture.data);
+    db.renders.push(record);
+    await save();
+    await sweepRenders();
+    return record;
+  }
+
+  async function visualise(req, user) {
+    if (!visualiser) throw new MarketError(503, 'Photo views are not configured on this server');
+    if (!user) throw new MarketError(401, 'Please sign in to see a photo view');
+    imageLimit(user.id);
+    const body = await readBody(req, IMAGE_BODY + SMALL_BODY);
+    if (!body.design || typeof body.design !== 'object') throw new MarketError(400, 'A design is required');
+    const reference = body.reference ?? null;
+    if (reference !== null && market.parseImage(reference).mime !== 'image/png') throw new MarketError(400, 'The reference drawing must be a PNG');
+    // Kept per user: the reference is whatever the browser sent, so it must never shape another's picture.
+    const hash = designKey(body.design, { model: visualiser.model, reference: reference !== null });
+    const answer = (record, cached) => ({ id: record.id, url: `api/visualise/${record.id}`, cached });
+    const stored = db.renders.find((r) => r.ownerId === user.id && r.hash === hash);
+    if (stored && await stat(join(renders, stored.id)).catch(() => null)) return answer(stored, true);
+    const key = `${user.id}:${hash}`;
+    let job = picturing.get(key);
+    if (!job) {
+      if (picturing.size >= max.imageConcurrency) throw new MarketError(429, 'Photo views are busy, please try again in a moment');
+      job = paint(user, body.design, reference, hash).finally(() => picturing.delete(key));
+      picturing.set(key, job);
+    }
+    return answer(await job, false);
   }
 
   async function api(req, res, path, query) {
@@ -203,6 +488,7 @@ export async function createApp({ dataFile = join(root, 'data', 'db.json'), uplo
       checkSameOrigin(req);
       if (req.headers['content-type']?.split(';')[0].trim() !== 'application/json') throw new MarketError(415, 'application/json required');
     }
+    await syncVerified();
     const user = currentUser(req);
     const body = () => readBody(req, SMALL_BODY);
     // Run a change from market.js and persist it before answering.
@@ -214,11 +500,23 @@ export async function createApp({ dataFile = join(root, 'data', 'db.json'), uplo
     };
     let match;
 
-    if (path === '/api/health' && m === 'GET') return send(200, { ai: Boolean(designer) });
-    if (path === '/api/design' && m === 'POST') return send(200, await design(req));
+    if (path === '/api/health' && m === 'GET') {
+      return send(200, { ai: Boolean(designer), ...(visualiser && { visualise: true }), ...(clientId && { google: clientId }) });
+    }
+    if (path === '/api/google/nonce' && m === 'GET' && clientId) {
+      nonceLimit(clientIp(req));
+      return send(200, googleNonce(req, res));
+    }
+    if (path === '/api/google' && m === 'POST' && clientId) {
+      authLimit(clientIp(req));
+      return send(200, await google(req, res, await body()));
+    }
+    if (path === '/api/profile' && m === 'POST') return change(200, market.updateProfile, await body());
+    if (path === '/api/design' && m === 'POST') return send(200, await design(req, user));
+    if (path === '/api/visualise' && m === 'POST') return send(200, await visualise(req, user));
     if (path === '/api/me' && m === 'GET') return send(200, { user: market.publicUser(user) });
     if ((path === '/api/register' || path === '/api/login') && m === 'POST') {
-      authLimit(req.socket.remoteAddress);
+      authLimit(clientIp(req));
       const handler = path === '/api/register' ? register : login;
       return send(path === '/api/register' ? 201 : 200, await handler(req, res, await body()));
     }
@@ -258,18 +556,25 @@ export async function createApp({ dataFile = join(root, 'data', 'db.json'), uplo
     }
     if ((match = path.match(/^\/api\/uploads\/([\w-]+)$/)) && m === 'GET') {
       const record = market.getUpload(db, user, match[1]);
-      const data = await readFile(join(files, record.id)).catch(() => { throw new MarketError(404, 'Image not found'); });
-      res.writeHead(200, {
-        'content-type': record.mime, 'cache-control': 'private, no-store', 'x-content-type-options': 'nosniff',
-        'content-security-policy': "default-src 'none'; sandbox", 'cross-origin-resource-policy': 'same-origin',
-      });
-      return res.end(data);
+      return sendImage(res, join(files, record.id), record.mime);
+    }
+    if ((match = path.match(/^\/api\/visualise\/([\w-]+)$/)) && m === 'GET') {
+      if (!user) throw new MarketError(401, 'Please sign in');
+      const record = db.renders.find((r) => r.id === match[1] && r.ownerId === user.id);
+      if (!record) throw new MarketError(404, 'Image not found');
+      return sendImage(res, join(renders, record.id), record.mime);
     }
     throw new MarketError(404, 'Not found');
   }
 
-  return createServer(async (req, res) => {
+  await sweepUploads();
+  const sweeper = setInterval(() => sweepUploads().catch((err) => console.error(err)), 10 * 60_000);
+  sweeper.unref();
+
+  const server = createServer(async (req, res) => {
     try {
+      const host = String(req.headers.host ?? '').toLowerCase();
+      if (hosts.size && !hosts.has(host) && !hosts.has(host.replace(/:\d+$/, ''))) throw new MarketError(421, 'Unknown host');
       const url = new URL(req.url, 'http://x');
       const path = decodeURIComponent(url.pathname);
       if (path.startsWith('/api/')) return await api(req, res, path, url.searchParams);
@@ -278,7 +583,7 @@ export async function createApp({ dataFile = join(root, 'data', 'db.json'), uplo
       const body = await readFile(file).catch(() => { throw new MarketError(404, 'Not found'); });
       res.writeHead(200, {
         'content-type': TYPES[extname(file)] ?? 'application/octet-stream', 'x-content-type-options': 'nosniff',
-        'referrer-policy': 'same-origin', 'x-frame-options': 'SAMEORIGIN',
+        'referrer-policy': referrerPolicy(clientId, host), 'x-frame-options': 'SAMEORIGIN', 'content-security-policy': csp(clientId),
       });
       res.end(body);
     } catch (err) {
@@ -286,9 +591,11 @@ export async function createApp({ dataFile = join(root, 'data', 'db.json'), uplo
       if (status === 500) console.error(err);
       if (res.headersSent) return res.end();
       res.writeHead(status, { 'content-type': TYPES['.json'], 'cache-control': 'no-store' });
-      res.end(JSON.stringify({ error: status === 500 ? 'Server error' : err.message }));
+      res.end(JSON.stringify({ error: status === 500 ? 'Server error' : err.message, ...(err instanceof MarketError && err.code && { code: err.code }) }));
     }
   });
+  server.on('close', () => clearInterval(sweeper));
+  return server;
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
@@ -297,8 +604,21 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     const { createDesigner } = await import('./server/ai.js');
     designer = createDesigner();
   }
+  // Behind a proxy, Node's fetch also needs NODE_USE_ENV_PROXY=1.
+  const visualiser = process.env.GEMINI_API_KEY ? createVisualiser() : null;
   const port = Number(process.env.PORT) || 3000;
   const host = process.env.HOST || '127.0.0.1';
   const dataFile = process.env.DATA_DIR ? join(resolve(process.env.DATA_DIR), 'db.json') : undefined;
-  (await createApp({ designer, dataFile })).listen(port, host, () => console.log(`http://${host}:${port}  (AI: ${designer ? 'on' : 'off'})`));
+  const limits = {};
+  for (const [name, key] of Object.entries(ENV_LIMITS)) {
+    const value = process.env[name];
+    if (value === undefined || value === '') continue;
+    if (!/^\d+$/.test(value) || (key === 'sessions' && Number(value) < 1)) throw new Error(`${name} must be a whole number`);
+    limits[key] = Number(value);
+  }
+  const options = {
+    designer, visualiser, dataFile, limits, googleClientId: process.env.GOOGLE_CLIENT_ID, openMakers: process.env.OPEN_MAKERS === '1',
+    trustProxy: Number(process.env.TRUST_PROXY) || 0, allowedHosts: (process.env.ALLOWED_HOSTS ?? '').split(','),
+  };
+  (await createApp(options)).listen(port, host, () => console.log(`http://${host}:${port}  (AI: ${designer ? 'on' : 'off'}, photo view: ${visualiser ? visualiser.model : 'off'})`));
 }

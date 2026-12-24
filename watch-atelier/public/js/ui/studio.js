@@ -45,7 +45,9 @@ export function forgetPhotos() {
 }
 
 export function keep(name, design, saved) {
-  journey.versions = [...journey.versions.slice(-19), { name, design, ...(saved && { saved }) }];
+  const version = { name, design, ...(session.user && { owner: session.user.id }), ...(saved && { saved: { ...saved, at: fingerprint({ name, design }) } }) };
+  journey.versions = [...journey.versions.slice(-19), version];
+  autoSave(version); // every kept version joins the client's own catalogue
   journey.at = journey.versions.length - 1;
   journey.options = null;
   say('house', `${name} it is. Tell me what to change, reconsider a single detail, or finalise it.`);
@@ -123,29 +125,64 @@ async function ask(brief, photos = []) {
 }
 
 // ---------- saving to an account ----------
-export async function saveDesign(version) {
+const queue = new WeakMap(); // one save at a time per version, so it is never created twice
+const fingerprint = (d) => `${d.name}\n${JSON.stringify(normalize(d.design))}`;
+const isSaved = (version) => version.saved?.by === session.user?.id && version.saved.at === fingerprint(version);
+
+export function saveDesign(version) {
+  const user = session.user?.id;
+  const run = (queue.get(version) ?? Promise.resolve()).catch(() => {}).then(() => store(version, user));
+  queue.set(version, run);
+  return run;
+}
+
+async function store(version, user) {
   const api = await backend();
-  const own = version.saved?.by === session.user.id ? version.saved.id : undefined;
+  if (!user || session.user?.id !== user || isSaved(version)) return; // signed out meanwhile, or nothing new
+  const at = fingerprint(version);
   const body = { name: version.name, design: version.design };
-  let out;
-  try { out = await api.designs.save({ ...(own && { id: own }), ...body }); } catch (e) {
-    if (!own) throw e;
-    out = await api.designs.save(body); // the saved copy was removed elsewhere
+  let id = version.saved?.by === user ? version.saved.id : undefined;
+  // The same drawing kept twice (a signature, say) is one catalogue entry.
+  if (!id) id = (await api.designs.list()).find((item) => fingerprint(item) === at)?.id;
+  if (!id || version.saved) {
+    let out;
+    try { out = await api.designs.save({ ...(id && { id }), ...body }); } catch (e) {
+      if (!id) throw e;
+      out = await api.designs.save(body); // the saved copy was removed elsewhere
+    }
+    id = out?.id ?? id;
   }
-  version.saved = { id: out?.id ?? own, by: session.user.id };
+  version.owner = user;
+  version.saved = { id, by: user, at };
   save();
+}
+
+export function autoSave(version) {
+  if (session.user?.role !== 'client') return;
+  saveDesign(version).catch((e) => console.error('Not saved yet:', e.message)); // the button and My designs try again
+}
+
+/** Versions this browser holds that never reached the account, say kept before signing in. Another person's are left alone. */
+export async function syncDesigns() {
+  const mine = journey.versions.filter((v) => !v.saved && (!v.owner || v.owner === session.user?.id));
+  for (const version of mine) await saveDesign(version);
 }
 
 export function saveButton(version, returnTo) {
   if (session.user?.role === 'maker') return null;
   const status = statusLine();
+  const row = el('div', { class: 'save-row' });
+  const done = () => row.replaceChildren(el('a', { class: 'save-done', href: '#designs' }, '✓ In My designs'));
   const button = el('button', {
     type: 'button', class: 'btn small save-design', onclick: () => {
       if (!session.user) return signIn(returnTo);
-      busyWhile(button, status, async () => { await saveDesign(version); status.textContent = 'Saved to My designs.'; });
+      busyWhile(button, status, async () => { await saveDesign(version); done(); });
     },
   }, session.user ? 'Save to my designs' : 'Sign in to save');
-  return el('div', { class: 'save-row' }, button, status);
+  row.append(button, status);
+  if (session.user && isSaved(version)) done();
+  else if (session.user && queue.has(version)) queue.get(version).then(() => { if (isSaved(version)) done(); }, (e) => { status.textContent = e.message; status.classList.add('form-status--error'); });
+  return row;
 }
 
 // ---------- drawing ----------
@@ -159,22 +196,41 @@ function proposals() {
       el('button', { class: 'btn small', onclick: () => keep(o.name, o.design) }, 'Continue with this')))));
 }
 
+let locksOpen = false; // the redraw after ticking a box must not fold the list away
+
+/** The controls under the watch, each under a plain heading that says what pressing it does. */
+const refine = (title, help, ...body) => el('section', { class: 'refine' }, el('h3', {}, title), el('p', { class: 'refine-help' }, help), body);
+
 function piece() {
   const version = currentVersion(), d = version.design;
   const reconsider = (part) => { present(applyLocks(alternatives(part, d), d, journey.locks)); save(); drawStudio(); };
-  const lock = (part) => { journey.locks = journey.locks.includes(part) ? journey.locks.filter((l) => l !== part) : [...journey.locks, part]; save(); drawStudio(); };
+  const lock = (part) => {
+    journey.locks = journey.locks.includes(part) ? journey.locks.filter((l) => l !== part) : [...journey.locks, part];
+    save();
+    const top = $('canvas').scrollTop;
+    drawStudio();
+    $('canvas').scrollTop = top;
+  };
+  const kept = journey.locks.length;
   return el('div', {},
     el('div', { class: 'head' }, el('div', {}, el('p', { class: 'eyebrow' }, `Version ${journey.at + 1}`), el('h2', {}, version.name)),
       el('div', { class: 'head-actions' }, saveButton(version, 'studio'), el('a', { class: 'btn gold', href: '#dossier' }, 'Finalise'))),
-    el('div', { class: 'piece' }, svg(renderTop(d), 'portrait'), el('div', {}, facts(d), checks(d, (next) => keep(version.name, next, version.saved)))),
-    el('div', { class: 'refine' }, el('p', { class: 'eyebrow' }, 'Reconsider a detail'), el('div', { class: 'chips' }, Object.keys(PARTS).map((p) => el('button', { class: 'chip', disabled: journey.locks.includes(p), onclick: () => reconsider(p) }, p))),
-      el('div', { class: 'chips more' },
-        el('button', { class: 'btn small', onclick: () => ask('Three subtle variations of this watch, keeping its character.') }, 'Subtle variations'),
-        el('button', { class: 'btn small', onclick: () => ask('A bolder, more daring take on this watch.') }, 'Bolder take'))),
-    el('div', { class: 'refine' }, el('p', { class: 'eyebrow' }, 'Lock what you love'), el('div', { class: 'chips' }, Object.keys(LOCKS).map((p) =>
-      el('button', { class: 'chip lock', 'aria-pressed': String(journey.locks.includes(p)), onclick: () => lock(p) }, `${journey.locks.includes(p) ? '◆' : '◇'} ${p}`)))),
-    journey.versions.length > 1 && el('div', { class: 'refine' }, el('p', { class: 'eyebrow' }, 'Your versions'), el('div', { class: 'versions' }, journey.versions.map((v, i) =>
-      el('button', { 'aria-label': `Version ${i + 1}: ${v.name}`, 'aria-pressed': String(i === journey.at), onclick: () => { journey.at = i; save(); drawStudio(); } }, svg(renderTop(v.design, { crop: true })))))));
+    el('div', { class: 'piece' }, svg(renderTop(d), 'portrait'), el('div', {}, facts(d), checks(d, (next) => keep(version.name, next)))),
+    refine('Change one part', kept ? 'Pick a part to see three other choices for it. Greyed parts are the ones you are keeping.' : 'Pick a part to see three other choices for it.',
+      el('div', { class: 'chips' }, Object.keys(PARTS).map((p) => el('button', { type: 'button', class: 'chip', disabled: journey.locks.includes(p), onclick: () => reconsider(p) }, p)))),
+    refine('Or see new ideas for the whole watch', 'Three new drawings to choose from. This one is not lost.',
+      el('div', { class: 'refine-actions' },
+        el('button', { type: 'button', class: 'btn small', onclick: () => ask('Three subtle variations of this watch, keeping its character.') }, 'Three similar'),
+        el('button', { type: 'button', class: 'btn small', onclick: () => ask('A bolder, more daring take on this watch.') }, 'Three bolder'))),
+    el('details', { class: 'refine keep-parts', open: locksOpen, ontoggle: (e) => { locksOpen = e.target.open; } },
+      el('summary', {}, kept ? `Keep a part from ever changing (${kept} kept)` : 'Keep a part from ever changing'),
+      el('p', { class: 'refine-help' }, 'Tick what you love. New ideas will leave it exactly as it is.'),
+      el('div', { class: 'keep-list' }, Object.keys(LOCKS).map((p) => el('label', { class: 'check' },
+        el('input', { type: 'checkbox', 'data-part': p, checked: journey.locks.includes(p), onchange: () => lock(p) }), p)))),
+    journey.versions.length > 1 && refine('Go back to an earlier one', 'Newest first. Tap a drawing to show it.',
+      el('div', { class: 'versions' }, journey.versions.map((v, i) =>
+        el('button', { type: 'button', 'aria-label': `Version ${i + 1}: ${v.name}${i === journey.at ? ', showing now' : ''}`, 'aria-pressed': String(i === journey.at), onclick: () => { journey.at = i; save(); drawStudio(); } },
+          svg(renderTop(v.design, { crop: true })), el('span', {}, i === journey.at ? 'Showing now' : `Version ${i + 1}`))).reverse())));
 }
 
 function drawPhotos(message = '') {

@@ -1,12 +1,12 @@
 // Finalise a design and commission it. Signing in on the way never loses the design.
 import { OPTIONS } from '../catalog.js';
 import { normalize, validate } from '../engine.js';
-import { renderTop, renderSide } from '../render.js';
+import { renderTop } from '../render.js';
 import { productionRoute } from '../designer.js';
 import { el, svg, empty, statusLine, busyWhile } from './dom.js';
 import { session, backend, selection, signIn } from './session.js';
-import { specList, checks, referenceFigure } from './spec.js';
-import { journey, save, currentVersion, saveButton } from './studio.js';
+import { specList, checks, referenceFigure, sectionView } from './spec.js';
+import { journey, save, currentVersion, saveButton, autoSave } from './studio.js';
 import { preparePhoto } from './photos.js';
 
 export function drawDossier(ctx) {
@@ -17,7 +17,7 @@ export function drawDossier(ctx) {
   }
   const d = version.design;
   const redraw = () => { save(); drawDossier(ctx); };
-  const set = (patch) => { version.design = normalize({ ...version.design, ...patch }); redraw(); };
+  const set = (patch) => { version.design = normalize({ ...version.design, ...patch }); autoSave(version); redraw(); };
   const status = statusLine();
   const field = (label, node, wide) => el('label', { class: wide ? 'wide' : '' }, el('span', { class: 'eyebrow' }, label), node);
   const pick = (key, map) => { const n = el('select', { onchange: (e) => set({ [key]: e.target.value }) }, Object.entries(map).map(([v, t]) => el('option', { value: v }, t))); n.value = d[key]; return n; };
@@ -68,14 +68,15 @@ export function drawDossier(ctx) {
   status);
 
   ctx.root.replaceChildren(
-    el('p', { class: 'eyebrow' }, 'The dossier'), el('h2', {}, version.name), el('p', {}, el('a', { href: '#studio' }, '← Return to the studio')),
-    saveButton(version, 'dossier') ?? '',
+    el('p', { class: 'back-links' }, el('a', { href: '#studio' }, '← Return to the studio')),
+    el('div', { class: 'head' }, el('div', {}, el('p', { class: 'eyebrow' }, 'The dossier'), el('h2', {}, version.name)), saveButton(version, 'dossier') ?? ''),
     el('div', { class: 'sheet' },
-      el('div', {}, svg(renderTop(d), 'portrait'), svg(renderSide(d), 'section-view')),
+      el('div', { class: 'sheet-art' }, svg(renderTop(d), 'portrait')),
       el('div', {}, specList(d), checks(d, set),
         el('p', { class: 'eyebrow' }, `Route to production: ${productionRoute(d).name}`), el('p', { class: 'sub' }, productionRoute(d).note),
         el('ol', { class: 'steps' }, ['Makers send sealed offers', 'You choose an offer', 'You approve the technical drawing', 'Your watch is made', 'Pressure test and delivery'].map((t) => el('li', {}, t))),
         el('details', {}, el('summary', {}, 'Manufacturing notes'), validate(d).filter((i) => i.level === 'info').map((i) => el('p', {}, i.message)),
           el('p', {}, 'Dimensions are compiled from catalogue and secondary sources; the maker verifies them against current drawings before production.')),
-        form)));
+        form)),
+    sectionView(d));
 }

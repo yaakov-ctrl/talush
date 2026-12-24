@@ -1,11 +1,11 @@
 // The watchmaker portal: open commissions, one job (spec sheet, offer, conversation, stages), orders and profile.
 import { CASE_MATERIALS, OPTIONS } from '../catalog.js';
 import { normalize, validate } from '../engine.js';
-import { renderTop, renderSide } from '../render.js';
+import { renderTop } from '../render.js';
 import { productionRoute } from '../designer.js';
 import { el, svg, loading, empty, failure, pageHead, statusLine, busyWhile, confirmButton, money, date } from './dom.js';
 import { backend, session, selection, signIn } from './session.js';
-import { specList, specLine, checks, referenceFigure } from './spec.js';
+import { specList, specLine, checks, referenceFigure, sectionView } from './spec.js';
 import { timeline, stageName } from './timeline.js';
 import { thread } from './thread.js';
 
@@ -167,11 +167,12 @@ export async function drawJob(ctx) {
       won ? timeline(r.status) : '',
       status,
       el('div', { class: 'sheet job-sheet' },
-        el('div', {}, svg(renderTop(design), 'portrait'), svg(renderSide(design), 'section-view'), referenceFigure(r.reference)),
+        el('div', { class: 'sheet-art' }, svg(renderTop(design), 'portrait'), referenceFigure(r.reference)),
         el('div', {}, specList(design), checks(design),
           el('p', { class: 'eyebrow' }, `Route to production: ${productionRoute(design).name}`), el('p', { class: 'sub' }, productionRoute(design).note),
           el('details', {}, el('summary', {}, 'Manufacturing notes'), validate(design).filter((i) => i.level === 'info').map((i) => el('p', {}, i.message))),
           work)),
+      sectionView(design),
       talk?.node ?? el('p', { class: 'state state--empty thread-locked' }, 'Send your offer first, then you can write to the client.'));
   }
   await load();

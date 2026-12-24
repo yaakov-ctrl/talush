@@ -1,7 +1,7 @@
 // Routing and role-aware navigation. Each flow lives in ./ui/.
 import { $, el, storage, loading } from './ui/dom.js';
 import { session, ready, refreshUser, selection, signIn, afterSignIn } from './ui/session.js';
-import { initStudio, drawStudio, forgetPhotos } from './ui/studio.js';
+import { initStudio, drawStudio, forgetPhotos, resetJourney, journey, save } from './ui/studio.js';
 import { drawDossier } from './ui/dossier.js';
 import { drawAuth } from './ui/auth.js';
 import { drawDesigns } from './ui/designs.js';
@@ -41,8 +41,29 @@ async function signOut() {
   selection.clear();
   afterSignIn.clear();
   forgetPhotos();
+  clearChat();
   storage.set('atelier.journey', { ...storage.get('atelier.journey', {}), notes: '' });
   go('home');
+}
+
+/** The conversation is private: it goes with the account. Kept drawings and locks stay. */
+function clearChat() {
+  const { at, locks } = journey;
+  resetJourney(); // also stops a reply still being drawn
+  Object.assign(journey, { at, locks });
+  save();
+  $('brief').value = '';
+  drawStudio();
+}
+
+function drawNotice() {
+  const api = session.api;
+  let note = '';
+  if (!api) note = 'Accounts are unavailable right now. You can still design.';
+  else if (api.mode === 'demo') note = 'Demo preview: accounts, commissions and messages stay in this browser and do not reach real makers or clients.';
+  else if (api.serverAi && !session.user) note = 'Sign in to design with Claude. While you are signed out, proposals come from a simple offline sketch reader that cannot see photos.';
+  $('notice').hidden = !note;
+  $('notice').textContent = note;
 }
 
 function go(hash) { if (location.hash === `#${hash}`) route(); else location.hash = hash; }
@@ -67,6 +88,7 @@ async function route() {
   await refreshUser();
   if (mine !== visit) return;
   drawNav(view);
+  drawNotice();
   if (view === 'studio') return drawStudio(); // the save button depends on who is signed in
   if (view === 'home') return;
 
@@ -87,10 +109,4 @@ async function route() {
 initStudio();
 addEventListener('hashchange', route);
 route();
-ready.then(() => {
-  if (session.api?.mode === 'server') return;
-  $('notice').hidden = false;
-  $('notice').textContent = session.api
-    ? 'Demo preview: accounts, commissions and messages stay in this browser and do not reach real makers or clients.'
-    : 'Accounts are unavailable right now. You can still design.';
-});
+ready.then(drawNotice);

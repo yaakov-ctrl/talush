@@ -14,6 +14,72 @@ The designer uses Claude: set `ANTHROPIC_API_KEY` for the server, or open the sh
 - The live Claude paths have only been tested with stand-ins.
 - Dimensions come from catalogue and secondary sources and need checking against current drawings.
 - Drawings are to scale but schematic, not photographs.
-- No accounts, payments or maker verification. Commissions are stored in a JSON file (or in the browser for the preview).
+- Google sign-in has only been tested with a stand-in key, never with Google itself.
+- No payments, email verification or password reset. Data is stored in a JSON file (or in the browser for the preview); run one server process per data folder.
+
+## Sign in with Google
+Off until you give the server an OAuth client ID. It never appears in the browser demo. Google renames these screens from time to time.
+
+1. Open the [Google Cloud console](https://console.cloud.google.com/) and create or choose a project.
+2. Open **Google Auth Platform** (formerly "OAuth consent screen"). Under **Branding**, give the app name and support email. Under **Audience**, choose **External**. While it is in *Testing*, only the test users you list can sign in; **Publish app** opens it to everyone. Only the basic `openid`, `email` and `profile` details are used.
+3. Under **Clients**, choose **Create client**, type **Web application**.
+4. Add **Authorized JavaScript origins**: your site, such as `https://atelier.example.com` (no path). For local work add both `http://localhost` and `http://localhost:3000`, and open the site as `localhost`, not `127.0.0.1`. No redirect URI and no client secret are needed.
+5. Start the server with the client ID (it is public, not a secret):
+
+```
+GOOGLE_CLIENT_ID=1234-abc.apps.googleusercontent.com npm start
+```
+
+The server must be able to reach `www.googleapis.com` to fetch Google's signing keys. Behind a TLS proxy, send `X-Forwarded-Proto: https` so cookies are marked `Secure`.
+
+How accounts work: the role is chosen at first sign-in, and Google-made watchmaker accounts need verification like any other. Accounts are recognised by Google's account id. If a password account already has the same email, Google is connected only after that password is entered, because those addresses were never verified. If someone else registered your client's address, they cannot sign in with Google until you remove or correct that account by hand (stop the server, then edit `db.json`).
+
+## Photo view (artist's impression)
+Off until the server has a Google Gemini API key. A signed-in user can ask for a photo-style picture of a design; the technical drawing stays the build reference.
+
+```
+GEMINI_API_KEY=... npm start
+```
+
+- The model is `gemini-3-pro-image`; set `IMAGE_MODEL` to use another Gemini image model. Calls go to `generativelanguage.googleapis.com` and are billed by Google.
+- The prompt is built from catalogue values only (never the engraving or other typed text). The browser's PNG of the drawing is sent with it.
+- Pictures are stored in `DATA_DIR/renders`, readable only by the user who made them, and reused for the same design.
+- Behind an HTTPS proxy also set `NODE_USE_ENV_PROXY=1` (needs a Node version that supports it).
+- Images from Gemini carry Google's invisible SynthID watermark.
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `IMAGE_DAILY_PER_USER` / `IMAGE_DAILY_GLOBAL` | 5 / 50 | new pictures per UTC day |
+| `IMAGE_CONCURRENCY` | 2 | pictures being made at once |
+| `IMAGE_TIMEOUT_MS` | 120000 | when a request is abandoned |
+| `RENDERS_PER_USER` / `RENDER_GLOBAL_BYTES` | 20 / 1 GB | stored pictures; the oldest are deleted first |
+
+## Watchmaker verification
+A new watchmaker sees no commissions or client photos until approved. Check who they are, then:
+
+```
+node server/verify-maker.js maker@example.com            # approve
+node server/verify-maker.js maker@example.com --revoke   # withdraw
+```
+
+It is safe while the server runs (it writes `verified.json`, never `db.json`). Set `DATA_DIR` if the server uses it. For local testing only, `OPEN_MAKERS=1` lets every watchmaker in. The browser demo verifies automatically.
+
+## Server settings
+The Claude designer needs a signed-in user. All settings are optional environment variables.
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `PORT`, `HOST`, `DATA_DIR` | 3000, 127.0.0.1, `./data` | where to listen and store |
+| `DESIGN_DAILY_PER_USER` / `DESIGN_DAILY_GLOBAL` | 40 / 500 | Claude requests per UTC day |
+| `DESIGN_CONCURRENCY` | 4 | Claude requests at once |
+| `UPLOAD_USER_BYTES` / `UPLOAD_GLOBAL_BYTES` | 20 MB / 1 GB | stored photos, in bytes |
+| `SESSIONS_PER_USER` | 5 | the oldest sign-in ends first |
+| `REGISTRATIONS_PER_DAY` / `REGISTRATIONS_PER_IP` | 200 / 20 | new accounts per UTC day |
+| `LOGIN_PER_EMAIL` | 10 | failed sign-ins per address in 15 minutes |
+| `TRUST_PROXY` | off | number of reverse proxies in front; the client address is then read from `X-Forwarded-For` |
+| `ALLOWED_HOSTS` | any | comma-separated `Host` names to accept |
+| `GOOGLE_CLIENT_ID` | off | enables Sign in with Google |
+
+Photos that no commission shows are deleted after an hour, and only the newest five per user are kept until then. Behind a proxy, set `TRUST_PROXY`, or all visitors share one rate limit.
 
 See [PLAN.md](PLAN.md) and [docs/RESEARCH.md](docs/RESEARCH.md).

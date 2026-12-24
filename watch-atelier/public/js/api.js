@@ -9,7 +9,9 @@ const SESSION = 'atelier.demo.user';
 
 export async function createBackend() {
   const health = await probe();
-  return health ? serverBackend(health.ai) : demoBackend();
+  return health
+    ? serverBackend(health.ai, typeof health.google === 'string' ? health.google : null, health.visualise === true)
+    : demoBackend();
 }
 
 async function probe() {
@@ -24,7 +26,10 @@ async function probe() {
 }
 
 // ---------- server ----------
-function serverBackend(ai) {
+function serverBackend(serverAi, googleClientId, canVisualise) {
+  // The server's Claude designer needs a session; signed out, `ai` is false and the studio sketches offline.
+  let signedIn = false;
+  const seen = (user) => { signedIn = Boolean(user); return user; };
   async function http(path, body) {
     let res, data;
     try {
@@ -36,17 +41,26 @@ function serverBackend(ai) {
     } catch {
       throw new Error('The atelier could not be reached. Please try again.');
     }
-    if (!res.ok) throw Object.assign(new Error(data.error || 'Request failed'), { status: res.status });
+    if (res.status === 401 && path !== 'api/login' && path !== 'api/google') signedIn = false;
+    if (!res.ok) throw Object.assign(new Error(data.error || 'Request failed'), { status: res.status, ...(data.code && { code: data.code }) });
     return data;
   }
   const at = (id, rest = '') => `api/commissions/${encodeURIComponent(id)}${rest}`;
   return {
     mode: 'server',
-    ai,
-    me: async () => (await http('api/me')).user,
-    register: async (body) => (await http('api/register', body)).user,
-    login: async ({ email, password } = {}) => (await http('api/login', { email, password })).user,
-    logout: async () => { await http('api/logout', {}); },
+    serverAi,
+    get ai() { return serverAi && signedIn; },
+    me: async () => seen((await http('api/me')).user),
+    register: async (body) => seen((await http('api/register', body)).user),
+    login: async ({ email, password } = {}) => seen((await http('api/login', { email, password })).user),
+    logout: async () => { await http('api/logout', {}); signedIn = false; },
+    // Sign in with Google: null unless the server has a client ID. The nonce goes to google.accounts.id.initialize.
+    googleClientId,
+    googleNonce: async () => (await http('api/google/nonce')).nonce,
+    loginWithGoogle: async ({ credential, role, name, workshop, country, bio, password } = {}) => seen(
+      (await http('api/google', { credential, role, name, workshop, country, bio, password })).user,
+    ),
+    updateProfile: async ({ name, workshop, country, bio } = {}) => http('api/profile', { name, workshop, country, bio }),
     designs: {
       list: async () => http('api/designs'),
       save: async (body) => http('api/designs', body),
@@ -63,6 +77,9 @@ function serverBackend(ai) {
       send: async (id, text, makerId) => http(at(id, '/messages'), { text, makerId }),
     },
     upload: async (dataUrl) => http('api/uploads', { dataUrl }),
+    // Photo view: -> {id, url, cached}. `url` is private to the signed-in user.
+    canVisualise,
+    visualise: async ({ design, reference } = {}) => http('api/visualise', { design, reference }),
   };
 }
 
@@ -78,9 +95,15 @@ function demoBackend() {
   let session = null;
 
   // Read afresh each time so that two open tabs see each other's work.
-  const load = () => {
+  // There is nobody to verify a demo watchmaker, so every one counts as verified.
+  const stored = () => {
     if (!disk) return JSON.parse(JSON.stringify(memory));
     try { return market.prepare(JSON.parse(disk.getItem(KEY))); } catch { return market.prepare({}); }
+  };
+  const load = () => {
+    const db = stored();
+    for (const u of db.users) if (u.role === 'maker') u.verified = true;
+    return db;
   };
   const commit = (db) => {
     if (!disk) { memory = db; return; }
@@ -110,7 +133,7 @@ function demoBackend() {
     const db = load();
     let found = db.users.find((u) => u.role === role && u.name === name && u.workshop === workshop);
     if (!found) {
-      found = { id: market.uid(), role, name, workshop, country, bio, verified: false };
+      found = { id: market.uid(), role, name, workshop, country, bio, verified: role === 'maker' };
       db.users.push(found);
       commit(db);
     }
@@ -118,9 +141,17 @@ function demoBackend() {
     return market.publicUser(found);
   };
 
+  const noGoogle = async () => { throw new Error('Google sign-in is not available in the demo preview.'); };
+
   return {
     mode: 'demo',
     ai: false,
+    googleClientId: null,
+    canVisualise: false,
+    visualise: async () => { throw new Error('Photo views are not available in the demo preview.'); },
+    googleNonce: noGoogle,
+    loginWithGoogle: noGoogle,
+    updateProfile: async (body) => write(market.updateProfile, body),
     me: async () => market.publicUser(user(load())),
     register: enter,
     login: enter,

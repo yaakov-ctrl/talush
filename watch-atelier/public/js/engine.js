@@ -2,7 +2,7 @@
 // Geometry limits are hard errors; engineering rules of thumb are warnings.
 import {
   CALIBERS, CASE_MATERIALS, WR, BEZELS, GEMS, OPTIONS, LUG_WIDTHS, GEM_SIZES,
-  RANGES, DEFAULT_DESIGN, SHAPES,
+  RANGES, DEFAULT_DESIGN, SHAPES, DIAL_ART,
 } from './catalog.js';
 
 const round1 = (n) => Math.round(n * 10) / 10;
@@ -14,12 +14,18 @@ const clampStep = (value, [min, max, step], fallback) => {
   return Math.min(max, Math.max(min, Math.round(n / step) * step));
 };
 
+/** Names that may not be engraved on a watch. */
+export const OTHER_HOUSES = /\b(rolex|patek ?philippe|audemars ?piguet|vacheron ?constantin|richard ?mille|jaeger[- ]?lecoultre|breitling|hublot)\b/i;
+
+const PRIMITIVES = ['string', 'number', 'boolean'];
+
 /** Coerce untrusted input into a complete design that only references catalog values. */
 export function normalize(input = {}) {
-  const d = { ...DEFAULT_DESIGN, ...(input && typeof input === 'object' ? input : {}) };
+  const source = input && typeof input === 'object' ? input : {};
   const def = DEFAULT_DESIGN;
   const out = {};
-  for (const key of Object.keys(def)) out[key] = d[key];
+  // Objects and arrays are never a value: converting one to text or a number can throw.
+  for (const key of Object.keys(def)) out[key] = Object.hasOwn(source, key) && PRIMITIVES.includes(typeof source[key]) ? source[key] : def[key];
   for (const [key, map] of Object.entries(OPTIONS)) out[key] = oneOf(out[key], map, def[key]);
   out.caliber = oneOf(out.caliber, CALIBERS, def.caliber);
   out.caseMaterial = oneOf(out.caseMaterial, CASE_MATERIALS, def.caseMaterial);
@@ -33,8 +39,17 @@ export function normalize(input = {}) {
   for (const key of ['dialColor', 'strapColor']) {
     if (!/^#[0-9a-f]{6}$/i.test(out[key])) out[key] = def[key];
   }
+  out.crownPosition = String(out.crownPosition);
+  // Sub-choices that do not belong to the chosen dial are dropped quietly.
+  if (!DIAL_ART[out.dialFinish]?.includes(out.dialArt)) out.dialArt = 'classic';
+  if (out.dialFinish === 'skeleton') out.dialLayout = 'standard';
   out.dateWindow = Boolean(out.dateWindow);
-  out.engraving = String(out.engraving ?? '').slice(0, 40);
+  out.engraving = String(out.engraving);
+  if (OTHER_HOUSES.test(out.engraving)) out.engraving = '';
+  out.engraving = out.engraving.slice(0, 40);
+  out.customWork = String(out.customWork);
+  if (OTHER_HOUSES.test(out.customWork)) out.customWork = '';
+  out.customWork = out.customWork.slice(0, 300);
   return out;
 }
 
@@ -58,7 +73,7 @@ export function derive(design) {
   // The case must hold the movement inside its wall AND leave a dial opening that covers it.
   const minCaseD = Math.ceil(Math.max(c.casingD + 2 * wall, c.movementD + 0.5 + 2 * Math.max(bw, wall)) * 2) / 2;
 
-  const dialT = d.dialFinish === 'enamel' ? 0.8 : d.dialFinish === 'meteorite' ? 0.6 : 0.4;
+  const dialT = ({ enamel: 0.8, meteorite: 0.6, stone: 0.6, marquetry: 0.6 }[d.dialFinish] ?? 0.4) + (d.dialLayout === 'layered' ? 0.5 : 0);
   const crystalT = crystalThickness(d);
   const stack = [
     { key: 'back', label: 'Back', mm: (d.caseback === 'display' ? 1.8 : 1.2) + (d.waterResistance >= 200 ? 0.4 : 0) },
@@ -86,11 +101,14 @@ export function derive(design) {
   const strapG = d.strap === 'bracelet' || d.strap === 'milanese' ? 9.5 * mat.density : d.strap === 'rubber' ? 25 : 14;
   const weight = Math.round(caseVol * mat.density + movementG + crystalG + strapG);
 
+  // gemCount is the stones on the bezel; dialStones those on the dial.
   const gemCount = d.bezel === 'gemset' && d.gem !== 'none'
     ? Math.floor((Math.PI * (d.caseDiameter - bw) * (1 + shape.ratio) / 2) / (d.gemSize + 0.1))
     : 0;
+  const dialStones = d.gem === 'none' ? 0 : d.gemSetting === 'indices' ? 12
+    : d.gemSetting === 'pave' ? Math.floor((Math.PI * (dialD / 2) ** 2 * shape.ratio) / (d.gemSize + 0.1) ** 2) : 0;
 
-  return { caliber: c, material: mat, wall, bezelWidth: bw, dialD, minCaseD, crystalT, stack, thickness, shape, caseLength, lugToLug, wristWidth, weight, gemCount };
+  return { caliber: c, material: mat, wall, bezelWidth: bw, dialD, minCaseD, crystalT, stack, thickness, shape, caseLength, lugToLug, wristWidth, weight, gemCount, dialStones };
 }
 
 /** @returns {{level:'error'|'warn'|'info', id:string, message:string, fix?:object, fixLabel?:string}[]} */
@@ -134,6 +152,58 @@ export function validate(design) {
     warn('quartz-back', 'A display back on quartz reveals a small module and a battery.', { caseback: 'solid' }, 'Solid back');
   }
 
+  // --- skeleton (openworked movement) ---
+  // Before the water rules, so that a required display back and the 300 m limit cannot undo each other.
+  if (d.dialFinish === 'skeleton') {
+    if (!c.skeletonisable) {
+      const base = c.type === 'manual' ? 'peseux-7001' : 'sellita-sw200-1';
+      error('skeleton-caliber', `${c.name} is not a movement this atelier openworks.`, { caliber: base, dateWindow: false }, CALIBERS[base].name);
+    }
+    if (d.dateWindow) error('skeleton-date', 'A skeleton has no dial or date disc to carry a date.', { dateWindow: false }, 'Remove window');
+    if (d.waterResistance > 200) error('skeleton-depth', 'A skeleton is shown through a display back, offered to 200 m at most.', { waterResistance: 200 }, '200 m');
+    if (d.caseback !== 'display') error('skeleton-back', 'A skeleton movement is finished to be seen from both sides: it takes a display back.', { caseback: 'display' }, 'Display back');
+    if (d.chapterRing === 'none' && ['arabic', 'roman', 'hebrew'].includes(d.markers)) warn('skeleton-markers', 'Numerals need a chapter ring to sit on.', { chapterRing: 'full' }, 'Chapter ring');
+    if (c.skeletonisable && x.dialD / c.movementD > 1.35) warn('skeleton-small', `The ${c.movementD} mm movement leaves a wide frame inside a ${x.dialD} mm opening; a narrower case or a larger calibre fills it better.`);
+    info('skeleton', 'Skeletonising is specialist handwork: the plate and bridges are cut, bevelled and finished by hand. Expect a longer lead time and a higher price; each maker quotes both.');
+  }
+
+  // --- crown, lugs ---
+  if (d.crownPosition === '12') {
+    if (!c.rotatable) {
+      const keeps = has('chrono') || has('gmt');
+      error('crown-12', 'A crown at 12 needs a hand-wound base that can be turned a quarter inside the case.', keeps ? { crownPosition: '3' } : { caliber: 'peseux-7001', dateWindow: false }, keeps ? 'Crown at 3' : CALIBERS['peseux-7001'].name);
+    }
+    info('crown-12-note', 'A crown at 12 sits between the upper lugs, so the strap and crown must be drawn together. The movement is turned, which moves its small seconds and balance.');
+  }
+  if (['onion', 'cabochon'].includes(d.crownStyle) && d.waterResistance > 100) {
+    error('crown-style-depth', 'Onion and cabochon crowns are limited to 100 m here.', { crownStyle: 'knurled' }, 'Knurled crown');
+  }
+  if (d.lugStyle === 'wire' && (d.strap === 'bracelet' || d.strap === 'milanese')) {
+    error('lug-bracelet', 'Wire lugs carry a leather or textile strap, not a metal bracelet.', { lugStyle: 'classic' }, 'Classic lugs');
+  }
+  if (d.lugStyle === 'wire' && d.waterResistance > 100) warn('lug-wire', 'Soldered wire lugs are delicate for a diving watch.', { lugStyle: 'classic' }, 'Classic lugs');
+  if (d.lugStyle === 'integrated' && !['bracelet', 'rubber'].includes(d.strap)) info('lug-integrated', 'Integrated lugs need a strap cut specially to the case.');
+
+  // --- decorative crafts ---
+  if (d.engravingMotif !== 'none') {
+    if (x.material.specialist) error('engrave-material', `${x.material.name} cannot be engraved by hand.`, { engravingMotif: 'none' }, 'No engraving');
+    else if (d.engravingOn.includes('bezel') && ['dive', 'gmt', 'tachymeter', 'gemset'].includes(d.bezel)) {
+      error('engrave-bezel', `A ${BEZELS[d.bezel].name.toLowerCase()} bezel has no free surface to engrave.`, { engravingOn: 'case' }, 'Engrave the case');
+    }
+    if (d.engravingOn === 'movement' && d.caseback !== 'display') warn('engrave-hidden', 'Engraved bridges are hidden behind a solid back.', { caseback: 'display' }, 'Display back');
+    if (d.coating !== 'none') warn('engrave-coating', 'A coating softens engraved detail.', { coating: 'none' }, 'Remove coating');
+    info('engraving-work', 'Decorative engraving is cut by a specialist engraver by hand: it adds weeks and cost, which each maker quotes.');
+  }
+  if (d.gemSetting === 'pave' && d.gem !== 'none') {
+    if (d.dialFinish === 'skeleton') error('pave-dial', 'A skeleton has no dial surface to pavé.', { gemSetting: 'indices' }, 'Stones at the hours');
+    else if (['enamel', 'stone', 'marquetry', 'meteorite', 'mop'].includes(d.dialFinish)) error('pave-dial', 'Pavé stones are set in metal, not in this dial material.', { dialFinish: 'matte' }, 'Metal dial');
+  }
+  if (['stone', 'marquetry'].includes(d.dialFinish)) {
+    if (d.dateWindow) warn('fragile-date', 'Cutting a date window into this material risks breaking it.', { dateWindow: false }, 'No date');
+    info('dial-craft', `${d.dialFinish === 'stone' ? 'Hardstone is sliced very thin and breaks easily' : 'Marquetry is laid piece by piece'}: specialist work, with a longer lead time.`);
+  }
+  if (DIAL_ART.enamel.includes(d.dialArt)) info('enamel-art', 'This enamel technique is painted and fired by hand: specialist work, with a longer lead time.');
+
   // --- water resistance ---
   if (d.waterResistance >= 200 && d.crown !== 'screw-down') {
     error('crown-200', `${d.waterResistance} m requires a screw-down crown.`, { crown: 'screw-down' }, 'Screw-down crown');
@@ -160,7 +230,7 @@ export function validate(design) {
   } else if (d.waterResistance > x.shape.maxWR) {
     error('shape-depth', `A ${x.shape.name.toLowerCase()} case cannot reliably seal beyond ${x.shape.maxWR} m.`, { waterResistance: x.shape.maxWR }, `${x.shape.maxWR} m`);
   }
-  if (x.shape.shapedDial && ['dive', 'gmt', 'tachymeter', 'fluted'].includes(d.bezel)) {
+  if (x.shape.shapedDial && ['dive', 'gmt', 'tachymeter', 'fluted', 'coin'].includes(d.bezel)) {
     error('shape-bezel', `A ${BEZELS[d.bezel].name.toLowerCase()} bezel needs a round opening.`, { bezel: 'smooth', bezelColor: 'metal' }, 'Smooth bezel');
   }
   if (d.crystalShape === 'box' && d.waterResistance > 100) {
@@ -195,17 +265,19 @@ export function validate(design) {
     error('gem-metal', 'Stone setting needs metal seats.', { bezel: 'smooth', gem: 'none' }, 'Smooth bezel');
   }
   if (d.bezel === 'gemset' && d.gem === 'none') warn('gem-missing', 'A gem-set bezel has been chosen without stones.', { gem: 'lab-diamond' }, 'Laboratory diamonds');
-  if (d.gem !== 'none' && d.bezel !== 'gemset') error('gem-bezel', 'Stones require a gem-set bezel.', { bezel: 'gemset' }, 'Gem-set bezel');
+  const onBezel = d.gemSetting === 'bezel' || d.gemSetting === 'baguette';
+  if (!onBezel && d.gem === 'none') warn('gem-missing', 'A stone setting has been chosen without stones.', { gem: 'lab-diamond' }, 'Laboratory diamonds');
+  if (onBezel && d.gem !== 'none' && d.bezel !== 'gemset') error('gem-bezel', 'Stones require a gem-set bezel.', { bezel: 'gemset' }, 'Gem-set bezel');
   if (BEZELS[d.bezel].rotating && d.bezelColor === 'metal') info('insert', 'A metal rotating bezel is engraved rather than fitted with a ceramic insert.');
 
   // --- dial, hands ---
   if (d.dialFinish === 'enamel' && d.dateWindow) warn('enamel-date', 'Cutting a window into enamel risks cracking the dial.', { dateWindow: false }, 'No date');
   if (d.dialFinish === 'enamel') info('enamel', 'Grand feu enamel is kiln-fired; rejects are common and affect price and time.');
-  if (c.lowTorque && d.caseDiameter > 40 && ['sword', 'mercedes'].includes(d.handStyle)) {
+  if (c.lowTorque && d.caseDiameter > 40 && ['sword', 'mercedes', 'cathedral'].includes(d.handStyle)) {
     error('torque', 'This quartz movement lacks the torque to drive broad hands of this length.', { handStyle: 'baton' }, 'Baton hands');
   }
-  if (d.lume !== 'none' && ['leaf', 'dauphine'].includes(d.handStyle)) {
-    warn('lume-hands', 'Leaf and dauphine hands are too slender to carry much lume.', { handStyle: 'sword' }, 'Sword hands');
+  if (d.lume !== 'none' && ['leaf', 'dauphine', 'breguet', 'openworked'].includes(d.handStyle)) {
+    warn('lume-hands', `${OPTIONS.handStyle[d.handStyle]} hands are too slender to carry much lume.`, { handStyle: 'sword' }, 'Sword hands');
   }
 
   // --- wear and strap ---
@@ -217,13 +289,13 @@ export function validate(design) {
     const best = LUG_WIDTHS.reduce((a, b) => (Math.abs(b - d.caseDiameter / 2) < Math.abs(a - d.caseDiameter / 2) ? b : a));
     warn('lug-width', `A ${d.lugWidth} mm strap is out of proportion with a ${d.caseDiameter} mm case.`, { lugWidth: best }, `${best} mm`);
   }
-  if (['calf', 'alligator', 'cordovan'].includes(d.strap) && d.waterResistance >= 100) {
+  if (['calf', 'alligator', 'cordovan', 'lizard', 'ostrich', 'suede'].includes(d.strap) && d.waterResistance >= 100) {
     warn('leather-water', 'Leather dislikes swimming. Rubber or metal serves better in water.', { strap: 'rubber' }, 'FKM rubber');
   }
   if ((d.strap === 'bracelet' || d.strap === 'milanese') && !x.material.metal) {
     error('bracelet-material', `A metal bracelet cannot match a ${x.material.name} case.`, { strap: 'rubber' }, 'FKM rubber');
   }
-  if (d.strap === 'alligator') info('cites', 'Alligator leather is subject to CITES rules on import and export.');
+  if (d.strap === 'alligator' || d.strap === 'lizard') info('cites', `${OPTIONS.strap[d.strap]} leather is subject to CITES rules on import and export.`);
   if (x.thickness > 15) warn('thick', `At ${x.thickness} mm thick this will sit very tall on the wrist.`);
 
   return issues;
@@ -233,7 +305,7 @@ export function validate(design) {
 export function autofix(design) {
   let d = normalize(design);
   const applied = [];
-  for (let i = 0; i < 12; i++) {
+  for (let i = 0; i < 24; i++) {
     const issue = validate(d).find((e) => e.level === 'error' && e.fix);
     if (!issue) break;
     d = normalize({ ...d, ...issue.fix });
@@ -243,3 +315,25 @@ export function autofix(design) {
 }
 
 export const isBuildable = (design) => !validate(design).some((i) => i.level === 'error');
+
+/**
+ * The smallest or slimmest buildable watch this catalogue can make while keeping every value in
+ * `hold`, on a calibre accepted by `movement`. Returns null when the catalogue has none.
+ * @param {'thickness'|'caseDiameter'} metric
+ */
+export function closest(metric, { base, hold = {}, movement = () => true } = {}) {
+  let best = null;
+  const plain = { crystalShape: 'flat', caseback: 'solid', bezel: 'smooth', lugStyle: 'classic', crownStyle: 'knurled', engravingMotif: 'none', gemSetting: 'bezel', bezelColor: 'metal', gem: 'none', dialFinish: 'sunburst', dialLayout: 'standard', crownPosition: '3' };
+  for (const [id, c] of Object.entries(CALIBERS)) {
+    if (!movement(c)) continue;
+    const wish = normalize({ ...DEFAULT_DESIGN, ...base, ...plain, ...hold, caliber: id, dateWindow: hold.dateWindow ?? false });
+    const narrowest = Math.max(RANGES.caseDiameter[0], derive(wish).minCaseD);
+    wish.caseDiameter = metric === 'caseDiameter' ? narrowest : Math.max(wish.caseDiameter, narrowest);
+    const { design } = autofix(wish);
+    if (!isBuildable(design) || design.caliber !== id || Object.keys(hold).some((k) => design[k] !== hold[k])) continue;
+    const x = derive(design);
+    const size = metric === 'thickness' ? x.thickness : design.caseDiameter;
+    if (!best || size < best.size) best = { size, design, x };
+  }
+  return best;
+}

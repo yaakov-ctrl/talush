@@ -3,9 +3,13 @@ import assert from 'node:assert/strict';
 import { mkdtemp, readFile, writeFile, readdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { generateKeyPairSync, createSign, createHmac } from 'node:crypto';
 import { createApp } from '../server.js';
 import { createDesigner } from '../server/ai.js';
 import { createBackend } from '../public/js/api.js';
+import { verifyMaker } from '../server/verify-maker.js';
+import { normalize } from '../public/js/engine.js';
+import * as market from '../public/js/market.js';
 
 const image = (mime, bytes) => `data:${mime};base64,${Buffer.from(bytes).toString('base64')}`;
 const PNG = image('image/png', [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3, 4]);
@@ -18,7 +22,7 @@ const OFFER = { price: 5000, weeks: 10, currency: 'ILS', quality: 'fine', notes:
 async function start(options = {}) {
   const dir = await mkdtemp(join(tmpdir(), 'atelier-'));
   const dataFile = join(dir, 'db.json');
-  const app = await createApp({ dataFile, limits: { auth: 1000, design: 1000, write: 1000 }, ...options });
+  const app = await createApp({ dataFile, openMakers: true, ...options, limits: { auth: 1000, design: 1000, write: 1000, registrationsPerIp: 1000, ...options.limits } });
   await new Promise((r) => app.listen(0, '127.0.0.1', r));
   const base = `http://127.0.0.1:${app.address().port}`;
   /** A browser of its own: keeps the session cookie between calls. */
@@ -274,7 +278,7 @@ test('private threads, one per commission and maker', async (t) => {
 });
 
 test('request hygiene: origin, content type, size, method, rate limits', async (t) => {
-  const { app, base, browser } = await start({ limits: { auth: 3, design: 2, write: 1000 }, designer: async () => ({ message: 'ok', options: [], suggestions: [] }) });
+  const { app, base, browser } = await start({ limits: { auth: 3, design: 2 }, designer: async () => ({ message: 'ok', options: [], suggestions: [] }) });
   t.after(() => app.close());
   const call = browser();
   const body = { email: 'x@example.com', password: 'whatever1' };
@@ -287,11 +291,12 @@ test('request hygiene: origin, content type, size, method, rate limits', async (
   assert.equal((await call('/api/register', JSON.stringify({ name: 'x'.repeat(70_000) }))).status, 413);
   assert.equal((await fetch(`${base}/api/designs`, { method: 'DELETE' })).status, 405);
   assert.equal((await call('/api/nothing')).status, 404);
-  assert.equal((await call('/api/login', body)).status, 401);
-  assert.equal((await call('/api/login', body)).status, 429);
-  assert.equal((await call('/api/design', { prompt: 'a' })).status, 200);
-  assert.equal((await call('/api/design', { prompt: 'a' })).status, 200);
-  assert.equal((await call('/api/design', { prompt: 'a' })).status, 429);
+  const member = await join_(browser, 'client');
+  assert.equal((await call('/api/login', body)).status, 429, 'register and login share one limit per address');
+  assert.equal((await call('/api/design', { prompt: 'a' })).status, 401);
+  assert.equal((await member('/api/design', { prompt: 'a' })).status, 200);
+  assert.equal((await member('/api/design', { prompt: 'a' })).status, 200);
+  assert.equal((await member('/api/design', { prompt: 'a' })).status, 429);
 });
 
 test('the designer receives checked input, and its failures stay private', async (t) => {
@@ -304,8 +309,8 @@ test('the designer receives checked input, and its failures stay private', async
     },
   });
   t.after(() => app.close());
-  const call = browser();
-  assert.deepEqual((await call('/api/health')).data, { ai: true });
+  assert.deepEqual((await browser()('/api/health')).data, { ai: true });
+  const call = await join_(browser, 'client');
   assert.equal((await call('/api/design', { prompt: '  ' })).status, 400);
   assert.equal((await call('/api/design', { prompt: 'x', images: 'no' })).status, 400);
   assert.equal((await call('/api/design', { prompt: 'x', images: [PNG, PNG, PNG] })).status, 400);
@@ -341,7 +346,8 @@ test('AI proposals go through the engine before they reach the client', async (t
   const { app, browser } = await start({ designer: createDesigner(client) });
   t.after(() => app.close());
 
-  const { status, data } = await browser()('/api/design', { prompt: 'a pocket watch for the wrist' });
+  const member = await join_(browser, 'client');
+  const { status, data } = await member('/api/design', { prompt: 'a pocket watch for the wrist' });
   assert.equal(status, 200);
   assert.equal(params.output_config.format.type, 'json_schema');
   assert.equal(data.options[0].design.dateWindow, false);
@@ -392,12 +398,19 @@ async function story(t, backends) {
   return final;
 }
 
+const stubbed = new WeakMap(); // per test: each global as it was before the first stub
 const stubGlobals = (t, values) => {
-  const before = Object.fromEntries(Object.keys(values).map((k) => [k, Object.getOwnPropertyDescriptor(globalThis, k)]));
-  for (const [k, value] of Object.entries(values)) Object.defineProperty(globalThis, k, { value, configurable: true, writable: true });
-  t.after(() => {
-    for (const [k, d] of Object.entries(before)) if (d) Object.defineProperty(globalThis, k, d); else delete globalThis[k];
-  });
+  let before = stubbed.get(t);
+  if (!before) {
+    stubbed.set(t, before = new Map());
+    t.after(() => {
+      for (const [k, d] of before) if (d) Object.defineProperty(globalThis, k, d); else delete globalThis[k];
+    });
+  }
+  for (const [k, value] of Object.entries(values)) {
+    if (!before.has(k)) before.set(k, Object.getOwnPropertyDescriptor(globalThis, k));
+    Object.defineProperty(globalThis, k, { value, configurable: true, writable: true });
+  }
 };
 
 const fakeStorage = (quota = Infinity) => {
@@ -483,4 +496,419 @@ test('demo mode reports full storage and works without any', async (t) => {
   await none.register({ role: 'client', name: 'N' });
   await none.designs.save({ name: 'x', design: {} });
   assert.equal((await none.designs.list()).length, 1);
+});
+
+// ---------- security ----------
+const MINUTE_AI = async () => ({ message: 'ok', options: [], suggestions: [] });
+
+test('unverified watchmakers see nothing until the CLI approves them', async (t) => {
+  const { app, dir, dataFile, browser } = await start({ openMakers: false });
+  t.after(() => app.close());
+  const client = await join_(browser, 'client'), maker = await join_(browser, 'maker');
+  const email = maker.user.email;
+  const { data: up } = await client('/api/uploads', { dataUrl: PNG });
+  const { data: c } = await client('/api/commissions', { design: {}, reference: up.url });
+  const at = `/api/commissions/${c.id}`;
+  for (const [path, body] of [['/api/commissions'], [at], [`${at}/quotes`, OFFER], [`${at}/messages`], [`${at}/messages`, { text: 'hi' }]]) {
+    const res = await maker(path, body);
+    assert.equal(res.status, 403, path);
+    assert.match(res.data.error, /waiting to be verified/);
+  }
+  assert.equal((await maker(`/${up.url}`)).status, 404);
+
+  await assert.rejects(verifyMaker(dir, client.user.email), /not a watchmaker/);
+  await assert.rejects(verifyMaker(dir, 'nobody@example.com'), /No account/);
+  await verifyMaker(dir, email.toUpperCase());
+  assert.equal((await maker(`/${up.url}`)).status, 200);
+  const quote = await maker(`${at}/quotes`, OFFER);
+  assert.equal(quote.status, 201);
+  assert.equal((await maker('/api/me')).data.user.verified, true);
+  // The server's own save keeps the mark, and a restart reads it again.
+  assert.equal(JSON.parse(await readFile(dataFile, 'utf8')).users.find((u) => u.id === maker.user.id).verified, true);
+
+  await verifyMaker(dir, email, false);
+  assert.equal((await maker(at)).status, 403);
+  assert.equal((await client(`${at}/accept`, { quoteId: quote.data.id })).status, 409);
+  assert.equal(Object.hasOwn(JSON.parse(await readFile(dataFile, 'utf8')), 'openMakers'), false);
+});
+
+test('the designer needs a session and keeps within its budgets', async (t) => {
+  let release;
+  const gate = new Promise((r) => { release = r; });
+  const { app, browser } = await start({
+    limits: { designPerUser: 2, designGlobal: 3, designConcurrency: 1 },
+    designer: async (prompt) => { if (prompt === 'slow') await gate; return MINUTE_AI(); },
+  });
+  t.after(() => app.close());
+  assert.equal((await browser()('/api/design', { prompt: 'a' })).status, 401);
+  const a = await join_(browser, 'client'), b = await join_(browser, 'client');
+  assert.equal((await a('/api/design', { prompt: { toString: 1 } })).status, 400);
+  assert.equal((await a('/api/design', { prompt: 7 })).status, 400);
+  const slow = a('/api/design', { prompt: 'slow' });
+  await new Promise((r) => setTimeout(r, 100));
+  assert.match((await b('/api/design', { prompt: 'a' })).data.error, /busy/);
+  release();
+  assert.equal((await slow).status, 200);
+  assert.equal((await a('/api/design', { prompt: 'a', history: [{ text: { toString: 1 } }], locks: [{ toString: 1 }] })).status, 200);
+  assert.match((await a('/api/design', { prompt: 'a' })).data.error, /come back tomorrow/);
+  assert.equal((await b('/api/design', { prompt: 'a' })).status, 200);
+  assert.match((await b('/api/design', { prompt: 'a' })).data.error, /limit for today/);
+});
+
+test('uploads are limited by bytes and unused ones are deleted', async (t) => {
+  const { app, dir, browser } = await start({ limits: { userBytes: 36, globalBytes: 46, unusedUploads: 2 } });
+  t.after(() => app.close());
+  const a = await join_(browser, 'client'), b = await join_(browser, 'client');
+  const first = (await a('/api/uploads', { dataUrl: PNG })).data;
+  assert.equal((await a('/api/commissions', { design: {}, reference: first.url })).status, 201);
+  const spare = [];
+  for (let i = 0; i < 3; i++) {
+    const res = await a('/api/uploads', { dataUrl: JPEG }); // 8 bytes; the referenced PNG is 12
+    if (res.status === 201) spare.push(res.data);
+    else assert.match(res.data.error, /storage limit/);
+  }
+  assert.equal(spare.length, 3, 'unused photos beyond the newest two make room');
+  assert.equal((await a(`/${spare[0].url}`)).status, 404);
+  assert.equal((await a(`/${first.url}`)).status, 200);
+  assert.equal((await readdir(join(dir, 'uploads'))).length, 3);
+  assert.equal((await b('/api/uploads', { dataUrl: PNG })).status, 201);
+  assert.equal((await b('/api/uploads', { dataUrl: PNG })).status, 507);
+});
+
+test('old unused uploads are swept, sessions and registrations are capped', async (t) => {
+  const { app, dir, browser } = await start({ limits: { unusedMs: 50, sessions: 2, registrations: 2 } });
+  t.after(() => app.close());
+  const a = await join_(browser, 'client');
+  await a('/api/uploads', { dataUrl: PNG });
+  await new Promise((r) => setTimeout(r, 80));
+  await a('/api/uploads', { dataUrl: PNG });
+  assert.equal((await readdir(join(dir, 'uploads'))).length, 1);
+
+  const oldest = a.cookie(), logins = [];
+  for (let i = 0; i < 2; i++) {
+    const tab = browser();
+    assert.equal((await tab('/api/login', { email: a.user.email, password: 'correct horse' })).status, 200);
+    logins.push(tab);
+  }
+  assert.equal((await browser()('/api/me', undefined, { cookie: oldest })).data.user, null);
+  for (const tab of logins) assert.ok((await tab('/api/me')).data.user);
+
+  await join_(browser, 'client');
+  const third = await browser()('/api/register', { role: 'client', name: 'x', email: 'third@example.com', password: 'long enough' });
+  assert.equal(third.status, 429);
+});
+
+test('client address behind a proxy, and a limit per email', async (t) => {
+  const attempt = (call, ip, email = 'v@example.com') => call('/api/login', { email, password: 'wrong password' }, { 'x-forwarded-for': `9.9.9.9, ${ip}` });
+  const direct = await start({ limits: { auth: 2 } });
+  t.after(() => direct.app.close());
+  const call = direct.browser();
+  for (const [ip, status] of [['1.1.1.1', 401], ['2.2.2.2', 401], ['3.3.3.3', 429]]) assert.equal((await attempt(call, ip)).status, status, 'header ignored');
+
+  const proxied = await start({ trustProxy: 1, limits: { auth: 2, loginPerEmail: 3 } });
+  t.after(() => proxied.app.close());
+  const p = proxied.browser();
+  for (const [ip, status] of [['1.1.1.1', 401], ['1.1.1.1', 401], ['1.1.1.1', 429], ['2.2.2.2', 401], ['3.3.3.3', 429]]) {
+    assert.equal((await attempt(p, ip)).status, status, ip);
+  }
+  assert.equal((await attempt(p, '4.4.4.4', 'other@example.com')).status, 401);
+});
+
+test('after the award only the chosen watchmaker keeps the photo and the conversation', async (t) => {
+  const { app, browser } = await start();
+  t.after(() => app.close());
+  const client = await join_(browser, 'client'), won = await join_(browser, 'maker'), lost = await join_(browser, 'maker');
+  const { data: up } = await client('/api/uploads', { dataUrl: PNG });
+  const { data: c } = await client('/api/commissions', { design: {}, reference: up.url });
+  const at = `/api/commissions/${c.id}`;
+  const { data: q } = await won(`${at}/quotes`, OFFER);
+  await lost(`${at}/quotes`, OFFER);
+  await lost(`${at}/messages`, { text: 'before' });
+  assert.equal((await lost(`/${up.url}`)).status, 200);
+  await client(`${at}/accept`, { quoteId: q.id });
+  assert.equal((await lost(`/${up.url}`)).status, 404);
+  assert.equal((await lost(at)).data.reference, null);
+  assert.equal((await lost(`${at}/messages`, { text: 'after' })).status, 403);
+  assert.equal((await client(`${at}/messages`, { text: 'after', makerId: lost.user.id })).status, 403);
+  assert.equal((await lost(`${at}/messages`)).data.length, 1, 'their own history stays readable');
+  assert.equal((await won(`/${up.url}`)).status, 200);
+  assert.equal((await won(at)).data.reference, up.url);
+  assert.equal((await won(`${at}/messages`, { text: 'hello' })).status, 201);
+  assert.equal((await client(`${at}/messages`, { text: 'hello', makerId: won.user.id })).status, 201);
+});
+
+test('only plain values are accepted, and a refused request leaves no record', async (t) => {
+  const hostile = { toString: null, valueOf: null };
+  const d = normalize({ engraving: hostile, waterResistance: hostile, caseDiameter: hostile, dialColor: ['#000000'], caliber: hostile });
+  assert.deepEqual(d, normalize());
+  const { app, browser } = await start();
+  t.after(() => app.close());
+  const client = await join_(browser, 'client'), maker = await join_(browser, 'maker');
+  assert.equal((await client('/api/designs', { name: hostile, design: { engraving: hostile, waterResistance: hostile } })).status, 201);
+  const { data: c } = await client('/api/commissions', { title: hostile, design: { caseDiameter: hostile } });
+  const at = `/api/commissions/${c.id}`;
+  assert.equal((await maker(`${at}/quotes`, { ...OFFER, price: hostile })).status, 400);
+  assert.equal((await maker(`${at}/advance`, { stage: hostile })).status, 400);
+  assert.equal((await client('/api/designs')).data.length, 1);
+});
+
+test('another house’s name is never engraved', async (t) => {
+  const { app, browser } = await start();
+  t.after(() => app.close());
+  const client = await join_(browser, 'client');
+  assert.equal((await client('/api/designs', { design: { engraving: 'Rolex Oyster' } })).data.design.engraving, '');
+  assert.equal((await client('/api/commissions', { design: { engraving: `${'x'.repeat(36)} hublot` } })).data.design.engraving, '');
+  assert.equal(normalize({ engraving: 'For Noa' }).engraving, 'For Noa');
+});
+
+test('security headers and allowed hosts', async (t) => {
+  const { app, browser } = await start({ allowedHosts: ['127.0.0.1'] });
+  t.after(() => app.close());
+  const page = await browser()('/');
+  const csp = page.headers.get('content-security-policy');
+  for (const part of ["script-src 'self'", 'https://fonts.googleapis.com', 'https://fonts.gstatic.com', 'data: blob:', "frame-ancestors 'self'"]) assert.ok(csp.includes(part), part);
+  const other = await start({ allowedHosts: ['atelier.example'] });
+  t.after(() => other.app.close());
+  assert.equal((await other.browser()('/')).status, 421);
+});
+
+test('one sender cannot fill a conversation', () => {
+  const db = market.prepare({});
+  const client = { id: 'c', role: 'client', name: 'C' }, maker = { id: 'm', role: 'maker', name: 'M', verified: true };
+  db.users.push(client, maker);
+  const c = market.createCommission(db, client, { design: {} });
+  market.quoteCommission(db, maker, c.id, OFFER);
+  for (let i = 0; i < 250; i++) market.sendMessage(db, client, c.id, 'x', maker.id);
+  assert.throws(() => market.sendMessage(db, client, c.id, 'x', maker.id), /message limit/);
+  market.sendMessage(db, maker, c.id, 'still room');
+});
+
+test('api.js: the Claude designer is offered only to a signed-in user; demo makers are verified', async (t) => {
+  const { app, base } = await start({ designer: MINUTE_AI });
+  t.after(() => app.close());
+  const real = globalThis.fetch;
+  let jar = '';
+  stubGlobals(t, {
+    fetch: async (path, init = {}) => {
+      const res = await real(`${base}/${path}`, { ...init, headers: { ...init.headers, cookie: jar } });
+      jar = res.headers.get('set-cookie')?.split(';')[0] ?? jar;
+      return res;
+    },
+  });
+  const api = await createBackend();
+  await api.me();
+  assert.deepEqual([api.serverAi, api.ai], [true, false]);
+  await api.register({ role: 'client', name: 'N', email: 'ai@example.com', password: 'correct horse' });
+  assert.equal(api.ai, true);
+  await api.logout();
+  assert.equal(api.ai, false);
+
+  stubGlobals(t, { fetch: async () => { throw new TypeError('offline'); }, localStorage: fakeStorage(), sessionStorage: fakeStorage() });
+  const demo = await createBackend();
+  assert.equal((await demo.register({ role: 'maker', name: 'A', workshop: 'W' })).verified, true);
+  assert.deepEqual(await demo.commissions.list(), []);
+});
+
+// ---------- Sign in with Google, with our own key standing in for Google's ----------
+const CLIENT_ID = 'test-client.apps.googleusercontent.com';
+const pair = () => generateKeyPairSync('rsa', { modulusLength: 2048 });
+const GOOGLE = pair(), IMPOSTOR = pair();
+const jwk = { ...GOOGLE.publicKey.export({ format: 'jwk' }), kid: 'k1', alg: 'RS256', use: 'sig' };
+const b64 = (v) => Buffer.from(JSON.stringify(v)).toString('base64url');
+function idToken(claims = {}, { key = GOOGLE.privateKey, header = {}, signature } = {}) {
+  const now = Math.floor(Date.now() / 1000);
+  const body = `${b64({ alg: 'RS256', kid: 'k1', typ: 'JWT', ...header })}.${b64({
+    iss: 'https://accounts.google.com', aud: CLIENT_ID, sub: '1001', email: 'Gil@Gmail.com', email_verified: true,
+    name: 'Gil Google', iat: now, exp: now + 3600, ...claims,
+  })}`;
+  return `${body}.${signature ?? createSign('RSA-SHA256').update(body).sign(key).toString('base64url')}`;
+}
+
+async function withGoogle(t, options = {}) {
+  let fetches = 0;
+  const server = await start({ googleClientId: CLIENT_ID, fetchJwks: async () => { fetches += 1; return { keys: [jwk], maxAge: 3600 }; }, ...options });
+  t.after(() => server.app.close());
+  /** One browser: asks for its nonce, then sends a token carrying it. */
+  const signIn = async (claims, body = {}, how, call = server.browser()) => {
+    const { data } = await call('/api/google/nonce');
+    const res = await call('/api/google', { credential: idToken({ nonce: data.nonce, ...claims }, how), ...body });
+    return { ...res, call };
+  };
+  return { ...server, signIn, fetches: () => fetches };
+}
+
+test('Google sign-in is off, and the policy unchanged, without a client ID', async (t) => {
+  const { app, browser } = await start();
+  t.after(() => app.close());
+  assert.equal((await browser()('/api/google/nonce')).status, 404);
+  assert.equal((await browser()('/api/google', { credential: idToken() })).status, 404);
+  const page = await browser()('/');
+  assert.doesNotMatch(page.headers.get('content-security-policy'), /accounts\.google\.com|frame-src/);
+  assert.equal(page.headers.get('referrer-policy'), 'same-origin');
+});
+
+test('Google sign-in: the policy admits Google only when configured', async (t) => {
+  const { browser } = await withGoogle(t);
+  assert.deepEqual((await browser()('/api/health')).data, { ai: false, google: CLIENT_ID });
+  const csp = (await browser()('/')).headers.get('content-security-policy');
+  assert.match(csp, /script-src 'self' https:\/\/accounts\.google\.com\/gsi\/client;/);
+  assert.match(csp, /frame-src https:\/\/accounts\.google\.com\/gsi\/;/);
+  assert.match(csp, /connect-src 'self' https:\/\/accounts\.google\.com\/gsi\/;/);
+  assert.match(csp, /https:\/\/accounts\.google\.com\/gsi\/style;/);
+});
+
+test('Google sign-in: forged, expired and misdirected tokens are refused', async (t) => {
+  const { signIn, browser, dataFile } = await withGoogle(t);
+  const past = Math.floor(Date.now() / 1000) - 7200;
+  const hmac = (() => {
+    const body = `${b64({ alg: 'HS256', kid: 'k1' })}.${b64({ aud: CLIENT_ID })}`;
+    return `${body}.${createHmac('sha256', JSON.stringify(jwk)).update(body).digest('base64url')}`;
+  })();
+  const bad = {
+    'another key': [{}, { key: IMPOSTOR.privateKey }],
+    'no signature': [{}, { header: { alg: 'none' }, signature: '' }],
+    'unknown key id': [{}, { header: { kid: 'k2' } }],
+    'RS512': [{}, { header: { alg: 'RS512' } }],
+    expired: [{ iat: past - 3600, exp: past }],
+    'no expiry': [{ exp: undefined }],
+    'wrong audience': [{ aud: 'someone-else.apps.googleusercontent.com' }],
+    'audience list': [{ aud: [CLIENT_ID, 'x'] }],
+    'wrong issuer': [{ iss: 'https://accounts.google.com.evil.example' }],
+    'unverified email': [{ email_verified: false }],
+    'no subject': [{ sub: '' }],
+  };
+  for (const [what, [claims, how]] of Object.entries(bad)) {
+    const res = await signIn(claims, { role: 'client' }, how);
+    assert.equal(res.status, 401, what);
+    assert.equal((await res.call('/api/me')).data.user, null, what);
+  }
+  const [head, , sig] = idToken().split('.');
+  for (const credential of [undefined, 7, '', 'a.b.c', hmac, `${head}.${b64({ aud: CLIENT_ID, sub: 'x' })}.${sig}`, 'x'.repeat(5000)]) {
+    assert.equal((await browser()('/api/google', { credential, role: 'client' })).status, 401, String(credential).slice(0, 40));
+  }
+  await assert.rejects(readFile(dataFile), { code: 'ENOENT' }, 'nothing was stored');
+});
+
+test('Google sign-in: the nonce binds a token to one browser and one use', async (t) => {
+  const { browser } = await withGoogle(t);
+  const call = browser(), thief = browser();
+  const { data } = await call('/api/google/nonce');
+  assert.equal((await call('/api/google/nonce')).data.nonce, data.nonce, 'two tabs share it');
+  const credential = idToken({ nonce: data.nonce });
+  assert.equal((await thief('/api/google', { credential, role: 'client' })).status, 401, 'no cookie');
+  await thief('/api/google/nonce');
+  assert.equal((await thief('/api/google', { credential, role: 'client' })).status, 401, 'another cookie');
+  assert.equal((await call('/api/google', { credential: idToken({ nonce: 'made-up' }), role: 'client' })).status, 401);
+  assert.equal((await call('/api/google', { credential: idToken(), role: 'client' })).status, 401, 'no nonce');
+  const cross = await call('/api/google', { credential, role: 'client' }, { origin: 'https://evil.example' });
+  assert.equal(cross.status, 403);
+  const cookie = call.cookie();
+  assert.equal((await call('/api/google', { credential, role: 'client' })).status, 200);
+  const replay = await browser()('/api/google', { credential }, { cookie });
+  assert.equal(replay.status, 401, 'a token signs in once');
+});
+
+test('Google sign-in: role at first sign-up, matched by sub afterwards, makers unverified', async (t) => {
+  const { signIn, browser, dataFile, fetches } = await withGoogle(t, { openMakers: false });
+  const call = browser();
+  const { data } = await call('/api/google/nonce');
+  const credential = idToken({ nonce: data.nonce });
+  const ask = await call('/api/google', { credential });
+  assert.deepEqual([ask.status, ask.data.code], [409, 'role_required']);
+  assert.equal((await call('/api/google', { credential, role: 'admin' })).status, 400);
+  const made = await call('/api/google', { credential, role: 'maker', workshop: 'Bench', verified: true, email: 'other@example.com' });
+  assert.equal(made.status, 200);
+  const { user } = made.data;
+  assert.deepEqual([user.role, user.name, user.email, user.verified], ['maker', 'Gil Google', 'gil@gmail.com', false]);
+  assert.equal('googleSub' in user, false);
+  assert.match(made.setCookie, /atelier_session=.*HttpOnly; SameSite=Strict/);
+  assert.equal((await call('/api/commissions')).status, 403, 'still needs verification');
+
+  const again = await signIn({ email: 'renamed@gmail.com' }, { role: 'client' });
+  assert.deepEqual([again.data.user.id, again.data.user.role], [user.id, 'maker']);
+  assert.equal(fetches(), 1, 'keys are cached');
+
+  for (const password of ['', 'anything at all']) {
+    assert.equal((await browser()('/api/login', { email: 'gil@gmail.com', password })).status, 401, 'no password sign-in');
+  }
+  assert.equal((await browser()('/api/register', { role: 'client', name: 'X', email: 'gil@gmail.com', password: 'long enough' })).status, 409);
+  assert.equal((await signIn({ sub: '2002' }, { role: 'client', password: 'guess' })).status, 409, 'another Google account, same address');
+  assert.equal(JSON.parse(await readFile(dataFile, 'utf8')).users.length, 1);
+});
+
+test('Google sign-in: an existing password account is joined only with its password', async (t) => {
+  const { signIn, browser, dataFile } = await withGoogle(t);
+  // Somebody registers an address they were never asked to prove.
+  const first = browser();
+  const made = await first('/api/register', { role: 'client', name: 'Squatter', email: 'gil@gmail.com', password: 'squatters own' });
+
+  for (const password of [undefined, 'not this one']) {
+    const res = await signIn({}, { role: 'client', password });
+    assert.deepEqual([res.status, res.data.code], [409, 'password_required']);
+    assert.equal((await res.call('/api/me')).data.user, null);
+  }
+  assert.equal(JSON.parse(await readFile(dataFile, 'utf8')).users[0].googleSub, undefined);
+
+  const linked = await signIn({}, { password: 'squatters own', role: 'maker' });
+  assert.deepEqual([linked.status, linked.data.user.id, linked.data.user.role], [200, made.data.user.id, 'client']);
+  assert.equal((await signIn({})).data.user.id, made.data.user.id, 'no password needed once linked');
+  assert.equal((await browser()('/api/login', { email: 'gil@gmail.com', password: 'squatters own' })).status, 200);
+});
+
+test('Google sign-in: password guesses and new accounts are limited; lost keys fail closed', async (t) => {
+  const limited = await withGoogle(t, { limits: { loginPerEmail: 2, registrations: 1 } });
+  await limited.browser()('/api/register', { role: 'client', name: 'A', email: 'gil@gmail.com', password: 'long enough' });
+  const statuses = [];
+  for (let i = 0; i < 3; i++) statuses.push((await limited.signIn({}, { password: 'wrong one' })).status);
+  assert.deepEqual(statuses, [409, 409, 429]);
+  assert.equal((await limited.signIn({ sub: '9', email: 'new@gmail.com' }, { role: 'client' })).status, 429);
+
+  t.mock.method(console, 'error', () => {});
+  const down = await withGoogle(t, { fetchJwks: async () => { throw new Error('offline'); } });
+  assert.equal((await down.signIn({}, { role: 'client' })).status, 503);
+});
+
+test('profile updates change only one’s own name and workshop details', async (t) => {
+  const { app, browser } = await start({ openMakers: false });
+  t.after(() => app.close());
+  assert.equal((await browser()('/api/profile', { name: 'X' })).status, 401);
+  const maker = await join_(browser, 'maker', { country: 'IL' });
+  const res = await maker('/api/profile', { workshop: 'New Bench', bio: 'Forty years', role: 'client', verified: true, email: 'x@y.zz' });
+  assert.equal(res.status, 200);
+  assert.deepEqual(res.data, { ...maker.user, workshop: 'New Bench', bio: 'Forty years' });
+  assert.equal((await maker('/api/profile', { name: '  ' })).status, 400);
+  assert.equal((await maker('/api/profile', { country: '' })).data.country, '');
+  assert.deepEqual((await maker('/api/me')).data.user, { ...maker.user, workshop: 'New Bench', bio: 'Forty years', country: '' });
+});
+
+test('api.js: Google and profile calls, in server and demo mode', async (t) => {
+  const { base } = await withGoogle(t);
+  const real = globalThis.fetch;
+  const jar = new Map();
+  stubGlobals(t, {
+    fetch: async (path, init = {}) => {
+      const cookie = [...jar].map((pair_) => pair_.join('=')).join('; ');
+      const res = await real(`${base}/${path}`, { ...init, headers: { ...init.headers, cookie } });
+      for (const set of res.headers.getSetCookie()) jar.set(...set.split(';')[0].split('='));
+      return res;
+    },
+  });
+  const api = await createBackend();
+  assert.equal(api.googleClientId, CLIENT_ID);
+  const credential = idToken({ nonce: await api.googleNonce() });
+  await assert.rejects(api.loginWithGoogle({ credential }), { code: 'role_required', status: 409 });
+  assert.equal((await api.loginWithGoogle({ credential, role: 'client' })).email, 'gil@gmail.com');
+  assert.equal((await api.updateProfile({ name: 'Gil B' })).name, 'Gil B');
+  assert.equal((await api.me()).name, 'Gil B');
+
+  stubGlobals(t, { fetch: async () => { throw new TypeError('offline'); }, localStorage: fakeStorage(), sessionStorage: fakeStorage() });
+  const demo = await createBackend();
+  assert.equal(demo.googleClientId, null);
+  await assert.rejects(demo.loginWithGoogle({ credential, role: 'client' }), /not available/);
+  await assert.rejects(demo.googleNonce(), /not available/);
+  assert.equal(await demo.me(), null);
+  await assert.rejects(demo.updateProfile({ name: 'X' }), /sign in/);
+  await demo.register({ role: 'maker', name: 'A', workshop: 'W' });
+  assert.equal((await demo.updateProfile({ workshop: 'W2' })).workshop, 'W2');
+  assert.equal((await demo.me()).workshop, 'W2');
 });

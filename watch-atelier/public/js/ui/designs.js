@@ -4,12 +4,14 @@ import { renderTop } from '../render.js';
 import { el, svg, loading, empty, failure, pageHead, statusLine, busyWhile, confirmButton, date } from './dom.js';
 import { backend, session } from './session.js';
 import { specLine } from './spec.js';
-import { keep, resetJourney } from './studio.js';
+import { keep, resetJourney, syncDesigns, journey, save } from './studio.js';
 
 export async function drawDesigns(ctx) {
-  const head = pageHead('Your atelier', 'My designs', 'Saved to your account. Open one to keep refining, or finalise it.');
+  const head = pageHead('Your atelier', 'My designs', 'Every version you keep is saved here. Open one to keep refining, or finalise it.');
   ctx.root.replaceChildren(...head.filter(Boolean), loading('Fetching your designs…'));
   try {
+    let unsynced = null;
+    await syncDesigns().catch((e) => { unsynced = e; }); // the list still shows if one cannot be saved
     const list = await (await backend()).designs.list();
     if (!ctx.alive()) return;
     const card = (item) => {
@@ -28,6 +30,8 @@ export async function drawDesigns(ctx) {
             busyWhile(rename, status, async () => {
               await (await backend()).designs.save({ id: item.id, name: name.value.trim() || item.name, design });
               item.name = name.value.trim() || item.name;
+              for (const v of journey.versions) if (v.saved?.id === item.id) { v.name = item.name; delete v.saved.at; }
+              save();
               status.textContent = 'Renamed.';
             });
           },
@@ -39,7 +43,8 @@ export async function drawDesigns(ctx) {
           confirmButton('Remove', 'Remove for good?', () => busyWhile(null, status, async () => { await (await backend()).designs.remove(item.id); drawDesigns(ctx); }), 'quiet')),
         status);
     };
-    ctx.root.replaceChildren(...head.filter(Boolean), list.length
+    const warning = unsynced && el('p', { class: 'form-status form-status--error', role: 'alert' }, `Some versions are not in your catalogue yet: ${unsynced.message}`);
+    ctx.root.replaceChildren(...head.filter(Boolean), ...(warning ? [warning] : []), list.length
       ? el('div', { class: 'design-grid' }, list.map(card))
       : empty('No saved designs yet. Keep a direction in the studio, then save it.', el('a', { class: 'btn gold', href: '#studio' }, 'Open the studio')));
   } catch (e) {

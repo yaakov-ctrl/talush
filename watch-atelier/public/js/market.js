@@ -16,7 +16,8 @@ export const STAGE_ACTOR = { drawing_sent: 'maker', drawing_approved: 'client', 
 export const CURRENCIES = ['ILS', 'USD', 'EUR', 'CHF'];
 export const QUALITIES = ['standard', 'fine', 'haute'];
 export const MAX_IMAGE_BYTES = 2 * 1024 * 1024;
-const LIMITS = { designs: 100, commissions: 100, messages: 500, uploads: 100 };
+const LIMITS = { designs: 100, commissions: 100, messages: 500, messagesPerSender: 250, uploads: 100 };
+export const PENDING = 'Your workshop is waiting to be verified. You can see and quote commissions once it has been approved.';
 
 const text = (v, max) => (typeof v === 'string' || typeof v === 'number' ? String(v).trim().slice(0, max) : '');
 export const uid = () => (globalThis.crypto.randomUUID
@@ -48,10 +49,26 @@ export const publicUser = (u) => (u ? {
 } : null);
 
 const signedIn = (user) => user ?? fail(401, 'Please sign in');
+
+/** Change one's own name and workshop details. Fields left out stay; role, email and verification never change here. */
+export function updateProfile(db, user, body) {
+  signedIn(user);
+  const { role, ...fields } = profile({
+    role: user.role,
+    name: body?.name ?? user.name, workshop: body?.workshop ?? user.workshop,
+    country: body?.country ?? user.country, bio: body?.bio ?? user.bio,
+  });
+  return publicUser(Object.assign(user, fields));
+}
 const as = (user, role) => {
   signedIn(user);
   if (user.role !== role) fail(403, role === 'maker' ? 'Only watchmakers can do this' : 'Only clients can do this');
   return user;
+};
+// `openMakers` is a local-testing switch set by the server; it is never stored.
+const isVerified = (db, user) => Boolean(user?.verified) || db.openMakers === true;
+const assertVerified = (db, user) => {
+  if (user.role === 'maker' && !isVerified(db, user)) fail(403, PENDING);
 };
 
 // ---------- saved designs ----------
@@ -67,16 +84,13 @@ const ownDesign = (db, user, id) => db.designs.find((d) => d.id === id && d.owne
 export function saveDesign(db, user, body) {
   signedIn(user);
   if (!body?.design || typeof body.design !== 'object') fail(400, 'A design is required');
-  let record;
-  if (body.id) record = ownDesign(db, user, body.id);
-  else {
-    if (db.designs.filter((d) => d.ownerId === user.id).length >= LIMITS.designs) fail(409, 'You have reached the limit of saved designs');
-    record = { id: uid(), ownerId: user.id };
-    db.designs.unshift(record);
-  }
-  record.name = text(body.name, 60) || 'Untitled piece';
-  record.design = normalize(body.design);
-  record.updatedAt = now();
+  const existing = body.id ? ownDesign(db, user, body.id) : null;
+  if (!existing && db.designs.filter((d) => d.ownerId === user.id).length >= LIMITS.designs) fail(409, 'You have reached the limit of saved designs');
+  // Built in full before anything stored is touched.
+  const fields = { name: text(body.name, 60) || 'Untitled piece', design: normalize(body.design), updatedAt: now() };
+  if (existing) return designView(Object.assign(existing, fields));
+  const record = { id: uid(), ownerId: user.id, ...fields };
+  db.designs.unshift(record);
   return designView(record);
 }
 
@@ -122,29 +136,33 @@ export function addUpload(db, user, { id = uid(), mime, size, url }) {
   return { id, url: uploadUrl(record) };
 }
 
-/** An image is private: its owner, or a watchmaker who can see a commission that shows it. */
+/** An image is private: its owner, or a verified watchmaker while the commission is open, then only the chosen one. */
 export function getUpload(db, user, id) {
   signedIn(user);
   const upload = db.uploads.find((u) => u.id === id);
   const allowed = upload && (upload.ownerId === user.id
-    || (user.role === 'maker' && db.commissions.some((c) => c.referenceId === upload.id && canSee(c, user))));
+    || (user.role === 'maker' && db.commissions.some((c) => c.referenceId === upload.id && keepsAccess(db, c, user))));
   return allowed ? upload : fail(404, 'Image not found');
 }
 
 // ---------- commissions ----------
 const myQuote = (c, user) => c.quotes.find((q) => q.makerId === user.id);
-function canSee(c, user) {
+const isChosen = (c, user) => Boolean(c.acceptedQuoteId) && myQuote(c, user)?.id === c.acceptedQuoteId;
+function canSee(db, c, user) {
   if (user.role === 'client') return c.clientId === user.id;
-  return c.status === 'open' || Boolean(myQuote(c, user));
+  return isVerified(db, user) && (c.status === 'open' || Boolean(myQuote(c, user)));
 }
+/** Photos and new messages: the client, and makers while it is open; after the award only the chosen maker. */
+const keepsAccess = (db, c, user) => canSee(db, c, user) && (user.role === 'client' || c.status === 'open' || isChosen(c, user));
 const findCommission = (db, user, id) => {
+  assertVerified(db, user);
   const c = db.commissions.find((x) => x.id === id);
-  if (!c || !canSee(c, user)) fail(404, 'Commission not found');
+  if (!c || !canSee(db, c, user)) fail(404, 'Commission not found');
   return c;
 };
 
 function view(db, c, user) {
-  const reference = db.uploads.find((u) => u.id === c.referenceId);
+  const reference = keepsAccess(db, c, user) ? db.uploads.find((u) => u.id === c.referenceId) : null;
   return copy({
     id: c.id, title: c.title, notes: c.notes, design: c.design, reference: reference ? uploadUrl(reference) : null,
     status: c.status, createdAt: c.createdAt, client: { name: db.users.find((u) => u.id === c.clientId)?.name ?? 'Client' },
@@ -178,7 +196,8 @@ export function createCommission(db, user, body) {
 
 export function listCommissions(db, user) {
   signedIn(user);
-  return db.commissions.filter((c) => canSee(c, user)).map((c) => view(db, c, user));
+  assertVerified(db, user);
+  return db.commissions.filter((c) => canSee(db, c, user)).map((c) => view(db, c, user));
 }
 
 export function getCommission(db, user, id) {
@@ -190,7 +209,8 @@ export function quoteCommission(db, user, id, body) {
   as(user, 'maker');
   const c = findCommission(db, user, id);
   if (c.status !== 'open') fail(409, 'This commission is closed');
-  const price = Number(body?.price), weeks = Number(body?.weeks);
+  const number = (v) => (typeof v === 'number' || typeof v === 'string' ? Number(v) : NaN);
+  const price = number(body?.price), weeks = number(body?.weeks);
   if (!(price > 0 && price < 1e7)) fail(400, 'Invalid price');
   if (!(Number.isInteger(weeks) && weeks > 0 && weeks <= 156)) fail(400, 'Lead time must be 1 to 156 weeks');
   if (!body.confirmed) fail(400, 'Please confirm you have reviewed the specification');
@@ -209,7 +229,9 @@ export function acceptQuote(db, user, id, quoteId) {
   as(user, 'client');
   const c = findCommission(db, user, id);
   if (c.status !== 'open') fail(409, 'An offer has already been accepted');
-  if (!c.quotes.some((q) => q.id === quoteId)) fail(404, 'Offer not found. It may have been revised');
+  const quote = c.quotes.find((q) => q.id === quoteId) ?? fail(404, 'Offer not found. It may have been revised');
+  const maker = db.users.find((u) => u.id === quote.makerId);
+  if (!isVerified(db, maker)) fail(409, 'This watchmaker is not yet verified, so the offer cannot be accepted');
   c.status = 'awarded';
   c.acceptedQuoteId = quoteId;
   return view(db, c, user);
@@ -218,7 +240,7 @@ export function acceptQuote(db, user, id, quoteId) {
 export function advanceCommission(db, user, id, stage) {
   signedIn(user);
   const c = findCommission(db, user, id);
-  if (!Object.hasOwn(STAGE_ACTOR, stage)) fail(400, 'Unknown stage');
+  if (typeof stage !== 'string' || !Object.hasOwn(STAGE_ACTOR, stage)) fail(400, 'Unknown stage');
   as(user, STAGE_ACTOR[stage]);
   if (user.role === 'maker' && c.quotes.find((q) => q.id === c.acceptedQuoteId)?.makerId !== user.id) {
     fail(403, 'Only the chosen watchmaker can do this');
@@ -249,10 +271,15 @@ export function listMessages(db, user, id, makerId) {
 export function sendMessage(db, user, id, body, makerId) {
   const { c, key, open } = thread(db, user, id, makerId);
   if (!open) fail(403, 'Send your offer first, then you can write to the client');
+  // Earlier messages stay readable; new ones pass only between the client and the chosen maker.
+  if (c.status !== 'open' && c.quotes.find((q) => q.id === c.acceptedQuoteId)?.makerId !== key) {
+    fail(403, 'This commission went to another watchmaker, so the conversation is closed');
+  }
   const words = text(body, 2000);
   if (!words) fail(400, 'Write a message first');
   const messages = Object.hasOwn(c.threads, key) ? c.threads[key] : (c.threads[key] = []);
   if (messages.length >= LIMITS.messages) fail(409, 'This conversation is full');
+  if (messages.filter((m) => m.from === user.role).length >= LIMITS.messagesPerSender) fail(409, 'You have reached the message limit for this conversation');
   const message = { id: uid(), from: user.role, text: words, createdAt: now() };
   messages.push(message);
   return copy(message);

@@ -1,10 +1,10 @@
 // The client's commissions: the list, and one order with offers, conversation and progress.
 import { OPTIONS } from '../catalog.js';
 import { normalize } from '../engine.js';
-import { renderTop, renderSide } from '../render.js';
+import { renderTop } from '../render.js';
 import { el, svg, loading, empty, failure, pageHead, statusLine, busyWhile, confirmButton, money, date } from './dom.js';
 import { backend, selection } from './session.js';
-import { specList, specLine, referenceFigure } from './spec.js';
+import { specList, specLine, referenceFigure, sectionView } from './spec.js';
 import { timeline, stageName } from './timeline.js';
 import { thread } from './thread.js';
 
@@ -40,7 +40,7 @@ const NEXT = {
 export async function drawOrder(ctx) {
   const id = selection.get().order;
   if (!id) return ctx.go('commissions');
-  const back = () => el('p', {}, el('a', { href: '#commissions' }, '← All commissions'));
+  const back = () => el('p', { class: 'back-links' }, el('a', { href: '#commissions' }, '← All commissions'));
   ctx.root.replaceChildren(back(), loading('Opening your order…'));
   let open = null; // the visible conversation
   async function load(problem = '') {
@@ -82,7 +82,7 @@ export async function drawOrder(ctx) {
     const drawing = r.status === 'drawing_sent' && el('section', { class: 'approval' },
       el('h3', {}, 'Approve the technical drawing'),
       el('p', {}, 'Your maker has marked the drawing as sent. Check every dimension with them in your conversation. Production starts after your approval.'),
-      svg(renderTop(design), 'portrait'), svg(renderSide(design), 'section-view'),
+      svg(renderTop(design), 'portrait'), sectionView(design),
       confirmButton('Approve the drawing', 'Confirm approval', () => act((c) => c.advance(r.id, 'drawing_approved')), 'btn gold'));
 
     ctx.root.replaceChildren(back(),
@@ -90,11 +90,14 @@ export async function drawOrder(ctx) {
       timeline(r.status),
       NEXT[r.status] ? el('p', { class: 'order-next', role: 'status' }, NEXT[r.status]) : '',
       drawing || '', status,
-      el('section', { class: 'offers' }, el('h3', {}, quotes.length ? 'Offers' : 'Awaiting offers'),
-        el('p', { class: 'meta no-payment' }, 'No payment is taken here. Accepting an offer chooses your watchmaker.'),
-        quotes.length ? quotes.map(offer) : empty('No offers yet. They will appear here as makers reply.', el('button', { type: 'button', class: 'btn small', onclick: () => load() }, 'Check again'))),
-      talk,
-      el('div', { class: 'sheet' }, el('div', {}, svg(renderTop(design), 'portrait'), referenceFigure(r.reference, 'Your reference photo')), el('div', {}, specList(design))));
+      el('div', { class: 'order-body' },
+        el('div', { class: 'sheet-art' }, svg(renderTop(design), 'portrait'), referenceFigure(r.reference, 'Your reference photo')),
+        el('div', { class: 'order-main' },
+          el('section', { class: 'offers' }, el('h3', {}, quotes.length ? 'Offers' : 'Awaiting offers'),
+            el('p', { class: 'meta no-payment' }, 'No payment is taken here. Accepting an offer chooses your watchmaker.'),
+            quotes.length ? quotes.map(offer) : empty('No offers yet. They will appear here as makers reply.', el('button', { type: 'button', class: 'btn small', onclick: () => load() }, 'Check again'))),
+          talk,
+          el('section', {}, el('h3', {}, 'Specification'), specList(design)))));
 
     const want = quotes.find((q) => q.makerId === selection.get().makerId) ?? chosen;
     if (want) talkTo(want);
