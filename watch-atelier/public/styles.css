@@ -24,8 +24,8 @@
   --r0: 0; --r1: 4px; --r2: 12px; --r3: 20px; --r-full: 50%;
   --fast: 89ms; --mid: 144ms; --slide: 233ms; --slow: 377ms;
   /* layout: the header, the menu and every page share one container, so their left and right edges agree */
-  --gutter: clamp(20px, 4vw, 52px); --page-max: 1597px;
-  --page-pad: max(var(--gutter), calc((100% - var(--page-max)) / 2));
+  --gutter: clamp(20px, 4vw, 52px); /* 52 at 1440, 41 at 1024, 20 on a phone */
+  --page-pad: var(--gutter); /* no maximum width: one for the header would need the same for every page */
   --target: 44px; /* smallest thing to press */
   --card-min: 232px; --card-art: 200px; /* every list of watches uses the same modest card */
   color-scheme: dark;
@@ -47,7 +47,6 @@ a { color: inherit; text-underline-offset: 4px; }
 .sub { color: var(--mist); margin: var(--s2) 0 var(--s5); max-width: 66ch; }
 .meta { color: var(--mist); font-size: 13px; margin: var(--s1) 0; }
 details > summary { cursor: pointer; min-height: 44px; padding: var(--s3) 0; line-height: 20px; }
-details p { font-size: 14px; color: var(--mist); }
 
 /* ---------- header ---------- */
 .top { min-height: 72px; display: flex; align-items: center; justify-content: space-between; gap: var(--s3); padding: 0 var(--page-pad); border-bottom: 1px solid var(--rule); }
@@ -61,7 +60,7 @@ nav a[aria-current] { color: var(--ivory); border-color: var(--gold); }
 .brand { margin-left: 0; }
 nav > :first-child { justify-content: flex-start; }
 nav > :last-child { padding-right: 0; justify-content: flex-end; }
-.nav-user { font: italic 400 18px var(--serif); color: var(--gold-2); max-width: 21ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding-left: var(--s4); border-left: 1px solid var(--rule); }
+nav a.nav-user { display: inline-block; line-height: var(--target); text-transform: none; letter-spacing: 0; font: italic 400 18px/var(--target) var(--serif); color: var(--gold-2); max-width: 21ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding-left: var(--s4); border-left: 1px solid var(--rule); }
 .notice { margin: 0; padding: var(--s2) var(--page-pad); text-align: center; font-size: 13px; color: var(--gold-2); border-bottom: 1px solid var(--rule); }
 
 /* ---------- controls ---------- */
@@ -105,6 +104,10 @@ input:disabled { opacity: .45; }
 
 /* ---------- watch cards: signatures, inspiration, gallery ---------- */
 .watch-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(var(--card-min), 1fr)); gap: var(--s4); }
+/* the home page's short lists fill whole rows: six across, three, or two */
+.watch-grid--six { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+@media (max-width: 1199px) { .watch-grid--six { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+@media (max-width: 610px) { .watch-grid--six { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 .watch-card { min-width: 0; display: flex; flex-direction: column; gap: var(--s1); padding: var(--s3) var(--s3) var(--s4); text-align: left; font: inherit; color: inherit; cursor: pointer; background: var(--card-fill); border: 1px solid var(--rule); border-radius: var(--r0); transition: border-color var(--slide), transform var(--slide); }
 .watch-card:hover, .watch-card:focus-visible { border-color: var(--gold); transform: translateY(calc(-1 * var(--s1))); }
 .watch-card-art { display: block; height: var(--card-art); margin-bottom: var(--s2); background: var(--glow-art); overflow: hidden; }
@@ -267,7 +270,7 @@ body.resizing { user-select: none; cursor: col-resize; }
 .issues li.error { color: var(--error); }
 .issues li.ok { color: var(--gold-2); }
 .photo-slot:empty, .photo-view:empty { display: none; }
-.photo-slot .photo-view { margin: 0 0 var(--s4); }
+.photo-slot .photo-view { margin: 0 0 var(--s4); padding-top: 0; border-top: 0; }
 
 /* ---------- pages ---------- */
 .page { max-width: none; margin: 0; padding: var(--s6) var(--page-pad) var(--s8); }
@@ -466,8 +469,10 @@ p.state--empty { margin-top: var(--s4); }
   .brand { font-size: 20px; align-self: flex-start; }
   nav { justify-content: space-between; flex-wrap: nowrap; gap: 0 var(--s2); width: 100%; }
   nav a { font-size: 12px; letter-spacing: .08em; }
-  .nav-user { display: none; }
-  .nav-signout { font-size: 13px; }
+  /* the name leads to the account page, where signing out lives too */
+  nav a.nav-user { max-width: 9ch; padding-left: var(--s2); font-size: 16px; }
+  .nav-signout { display: none; }
+  nav > .nav-user { text-align: right; }
   .canvas h2 { font-size: 26px; }
   .canvas .head { margin-bottom: var(--s3); }
   .canvas .eyebrow { margin-bottom: var(--s1); }

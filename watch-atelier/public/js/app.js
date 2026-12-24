@@ -41,7 +41,7 @@ function drawNav(view) {
     : user ? [['studio', 'Studio'], ['designs', 'My designs'], ['commissions', 'Commissions']]
       : [['studio', 'Studio'], ['commissions', 'Commissions'], ['makers', 'For makers'], ['signin', 'Sign in']];
   $('nav').replaceChildren(...links.map(([hash, label]) => el('a', { href: `#${hash}`, 'aria-current': (PARENT[view] ?? view) === hash ? 'page' : false }, label)),
-    ...(user ? [el('span', { class: 'nav-user' }, user.name), el('button', { type: 'button', class: 'quiet nav-signout', onclick: signOut }, 'Sign out')] : []));
+    ...(user ? [el('a', { class: 'nav-user', href: '#signin', title: 'Your account and details', 'aria-current': view === 'signin' ? 'page' : false }, user.name), el('button', { type: 'button', class: 'quiet nav-signout', onclick: signOut }, 'Sign out')] : []));
 }
 
 async function signOut() {

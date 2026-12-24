@@ -618,10 +618,14 @@ function cardArt(id, design) {
     const file = typeof entry === 'string' ? entry : entry?.file;
     if (typeof file !== 'string' || !/^[\w][\w.-]*\.(png|jpe?g|webp|avif)$/i.test(file)) return;
     const drawing = art.firstElementChild;
-    const image = el('img', { src: `img/watches/${file}`, alt: String(entry?.alt ?? ''), loading: 'lazy', decoding: 'async' });
+    const image = el('img', { alt: String(entry?.alt ?? ''), decoding: 'async' });
     image.addEventListener('load', () => { art.classList.add('watch-card-art--photo'); art.replaceChildren(image); });
-    image.addEventListener('error', () => art.replaceChildren(drawing));
-    if (image.complete && image.naturalWidth) image.dispatchEvent(new Event('load'));
+    image.addEventListener('error', () => { art.classList.remove('watch-card-art--photo'); art.replaceChildren(drawing); });
+    // Fetched only when the card comes near the screen; the drawing holds its place meanwhile.
+    const fetchIt = () => { image.src = `img/watches/${file}`; };
+    if (typeof IntersectionObserver !== 'function') return fetchIt();
+    const near = new IntersectionObserver((seen) => { if (seen.some((x) => x.isIntersecting)) { near.disconnect(); fetchIt(); } }, { rootMargin: '377px' });
+    near.observe(art);
   });
   return art;
 }
@@ -688,9 +692,13 @@ export function initStudio() {
     const design = autofix({ ...DEFAULT_DESIGN, ...p.patch }).design;
     return watchCard({ id, kind: 'Signature', name: p.label, story: p.line, design, start: () => { resetJourney(); keep(p.label, design, null, p.line); openStudio('studio'); } });
   }));
-  // One watch of each kind on the home page; the whole gallery is a tap away.
-  const teaser = Object.keys(MOODS).map((mood) => INSPIRATION.find((e) => e.mood === mood)).filter(Boolean);
-  $('inspiration-strip').replaceChildren(...teaser.map((entry) => watchCard({ id: entry.id, kind: MOODS[entry.mood], name: entry.name, story: entry.story, design: inspirationDesign(entry), start: () => { startFrom(entry); openStudio('studio'); } })));
+  // Twelve on the home page, those with a photograph first; the whole gallery is a tap away.
+  const teaser = () => {
+    const pictured = (e) => Boolean(photoIndex && Object.hasOwn(photoIndex, e.id));
+    const chosen = [...INSPIRATION.filter(pictured), ...INSPIRATION.filter((e) => !pictured(e))].slice(0, 12);
+    $('inspiration-strip').replaceChildren(...chosen.map((entry) => watchCard({ id: entry.id, kind: MOODS[entry.mood], name: entry.name, story: entry.story, design: inspirationDesign(entry), start: () => { startFrom(entry); openStudio('studio'); } })));
+  };
+  photosReady.then(teaser);
   $('inspiration-all').textContent = `See all ${INSPIRATION.length} watches`;
 
   $('restart').addEventListener('click', () => { resetJourney(); drawStudio(); $('brief').focus(); });
