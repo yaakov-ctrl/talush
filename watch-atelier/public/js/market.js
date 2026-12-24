@@ -1,74 +1,259 @@
-// Marketplace rules shared by the server and the offline (browser storage) mode.
-import { normalize, derive, validate } from './engine.js';
-
-const text = (v, max) => String(v ?? '').trim().slice(0, max);
-const uid = () => globalThis.crypto.randomUUID();
+// Marketplace rules shared by the server and the browser demo, so the two cannot drift.
+// Every function takes the data (db) and the signed-in user, checks what that user may do, and
+// returns a fresh copy of what they may see. Nothing here knows about HTTP, cookies or storage.
+import { normalize, validate } from './engine.js';
 
 export class MarketError extends Error {
   constructor(status, message) { super(message); this.status = status; }
 }
+const fail = (status, message) => { throw new MarketError(status, message); };
 
-export function createRequest(db, body) {
-  const design = normalize(body?.design);
-  const errors = validate(design).filter((i) => i.level === 'error');
-  if (errors.length) throw new MarketError(422, `This design cannot be made: ${errors[0].message}`);
-  const request = {
-    id: uid(), ownerToken: uid(), createdAt: new Date().toISOString(), status: 'open',
-    title: text(body.title, 60) || 'Untitled piece', notes: text(body.notes, 500), design, quotes: [],
-  };
-  db.requests.unshift(request);
-  return { id: request.id, ownerToken: request.ownerToken };
+/** A commission's life, in order. `open` and `awarded` are reached by creating and accepting. */
+export const STAGES = ['open', 'awarded', 'drawing_sent', 'drawing_approved', 'in_production', 'testing', 'delivered'];
+/** Who may move a commission into each later stage. */
+export const STAGE_ACTOR = { drawing_sent: 'maker', drawing_approved: 'client', in_production: 'maker', testing: 'maker', delivered: 'maker' };
+
+export const CURRENCIES = ['ILS', 'USD', 'EUR', 'CHF'];
+export const QUALITIES = ['standard', 'fine', 'haute'];
+export const MAX_IMAGE_BYTES = 2 * 1024 * 1024;
+const LIMITS = { designs: 100, commissions: 100, messages: 500, uploads: 100 };
+
+const text = (v, max) => (typeof v === 'string' || typeof v === 'number' ? String(v).trim().slice(0, max) : '');
+export const uid = () => (globalThis.crypto.randomUUID
+  ? globalThis.crypto.randomUUID()
+  : Array.from(globalThis.crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, '0')).join(''));
+const now = () => new Date().toISOString();
+const copy = (v) => JSON.parse(JSON.stringify(v));
+
+/** Add any missing collection to stored data. */
+export function prepare(db) {
+  const out = db && typeof db === 'object' ? db : {};
+  for (const key of ['users', 'sessions', 'designs', 'commissions', 'uploads']) if (!Array.isArray(out[key])) out[key] = [];
+  return out;
 }
 
-/** Public view: no owner token and no quotes (bids are sealed). */
-export function listRequests(db) {
-  return db.requests.map(({ ownerToken, quotes, ...r }) => {
-    const x = derive(r.design);
-    return { ...r, quoteCount: quotes.length, spec: { thickness: x.thickness, weight: x.weight, lugToLug: x.lugToLug, gemCount: x.gemCount } };
+// ---------- people ----------
+export function profile(body) {
+  const role = body?.role;
+  if (role !== 'client' && role !== 'maker') fail(400, 'Choose whether you are a client or a watchmaker');
+  const name = text(body.name, 60);
+  if (!name) fail(400, 'Name is required');
+  return { role, name, workshop: text(body.workshop, 60), country: text(body.country, 60), bio: text(body.bio, 600) };
+}
+
+/** The signed-in user's own record, without secrets. */
+export const publicUser = (u) => (u ? {
+  id: u.id, role: u.role, name: u.name, ...(u.email && { email: u.email }),
+  workshop: u.workshop ?? '', country: u.country ?? '', bio: u.bio ?? '', verified: Boolean(u.verified),
+} : null);
+
+const signedIn = (user) => user ?? fail(401, 'Please sign in');
+const as = (user, role) => {
+  signedIn(user);
+  if (user.role !== role) fail(403, role === 'maker' ? 'Only watchmakers can do this' : 'Only clients can do this');
+  return user;
+};
+
+// ---------- saved designs ----------
+const designView = ({ ownerId, ...d }) => copy(d);
+
+export function listDesigns(db, user) {
+  signedIn(user);
+  return db.designs.filter((d) => d.ownerId === user.id).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)).map(designView);
+}
+
+const ownDesign = (db, user, id) => db.designs.find((d) => d.id === id && d.ownerId === user.id) ?? fail(404, 'Design not found');
+
+export function saveDesign(db, user, body) {
+  signedIn(user);
+  if (!body?.design || typeof body.design !== 'object') fail(400, 'A design is required');
+  let record;
+  if (body.id) record = ownDesign(db, user, body.id);
+  else {
+    if (db.designs.filter((d) => d.ownerId === user.id).length >= LIMITS.designs) fail(409, 'You have reached the limit of saved designs');
+    record = { id: uid(), ownerId: user.id };
+    db.designs.unshift(record);
+  }
+  record.name = text(body.name, 60) || 'Untitled piece';
+  record.design = normalize(body.design);
+  record.updatedAt = now();
+  return designView(record);
+}
+
+export function removeDesign(db, user, id) {
+  signedIn(user);
+  db.designs.splice(db.designs.indexOf(ownDesign(db, user, id)), 1);
+  return { ok: true };
+}
+
+// ---------- images ----------
+/** Check a data URL: type, size and leading bytes. Returns {mime, size, base64}. */
+export function parseImage(dataUrl) {
+  const bad = () => fail(400, 'Please choose a JPEG, PNG or WebP image');
+  if (typeof dataUrl !== 'string') bad();
+  if (dataUrl.length > MAX_IMAGE_BYTES * 1.4 + 100) fail(413, 'Images must be 2 MB or smaller');
+  const comma = dataUrl.indexOf(',');
+  const head = /^data:(image\/(?:jpeg|png|webp));base64$/.exec(dataUrl.slice(0, Math.max(comma, 0)));
+  const base64 = dataUrl.slice(comma + 1);
+  if (!head || !base64 || base64.length % 4 || !/^[A-Za-z0-9+/]+={0,2}$/.test(base64)) bad();
+  const size = (base64.length / 4) * 3 - (base64.endsWith('==') ? 2 : base64.endsWith('=') ? 1 : 0);
+  if (size > MAX_IMAGE_BYTES) fail(413, 'Images must be 2 MB or smaller');
+  const magic = atob(base64.slice(0, 16));
+  const mime = head[1];
+  const matches = mime === 'image/jpeg' ? magic.startsWith('\xff\xd8\xff')
+    : mime === 'image/png' ? magic.startsWith('\x89PNG\r\n\x1a\n')
+      : magic.startsWith('RIFF') && magic.slice(8, 12) === 'WEBP';
+  if (!matches) fail(400, 'That file is not the image it claims to be');
+  return { mime, size, base64 };
+}
+
+const uploadUrl = (u) => u.url ?? `api/uploads/${u.id}`;
+
+export function assertCanUpload(db, user) {
+  signedIn(user);
+  if (db.uploads.filter((u) => u.ownerId === user.id).length >= LIMITS.uploads) fail(409, 'You have reached the upload limit');
+}
+
+/** Record an image already checked with parseImage. `url` is set only by the demo, which keeps the data itself. */
+export function addUpload(db, user, { id = uid(), mime, size, url }) {
+  assertCanUpload(db, user);
+  const record = { id, ownerId: user.id, mime, size, createdAt: now(), ...(url && { url }) };
+  db.uploads.push(record);
+  return { id, url: uploadUrl(record) };
+}
+
+/** An image is private: its owner, or a watchmaker who can see a commission that shows it. */
+export function getUpload(db, user, id) {
+  signedIn(user);
+  const upload = db.uploads.find((u) => u.id === id);
+  const allowed = upload && (upload.ownerId === user.id
+    || (user.role === 'maker' && db.commissions.some((c) => c.referenceId === upload.id && canSee(c, user))));
+  return allowed ? upload : fail(404, 'Image not found');
+}
+
+// ---------- commissions ----------
+const myQuote = (c, user) => c.quotes.find((q) => q.makerId === user.id);
+function canSee(c, user) {
+  if (user.role === 'client') return c.clientId === user.id;
+  return c.status === 'open' || Boolean(myQuote(c, user));
+}
+const findCommission = (db, user, id) => {
+  const c = db.commissions.find((x) => x.id === id);
+  if (!c || !canSee(c, user)) fail(404, 'Commission not found');
+  return c;
+};
+
+function view(db, c, user) {
+  const reference = db.uploads.find((u) => u.id === c.referenceId);
+  return copy({
+    id: c.id, title: c.title, notes: c.notes, design: c.design, reference: reference ? uploadUrl(reference) : null,
+    status: c.status, createdAt: c.createdAt, client: { name: db.users.find((u) => u.id === c.clientId)?.name ?? 'Client' },
+    // Offers are sealed: a watchmaker only ever sees their own.
+    ...(user.role === 'client' ? { quotes: c.quotes } : { myQuote: myQuote(c, user) ?? null }),
+    acceptedQuoteId: c.acceptedQuoteId ?? null,
   });
 }
 
-const find = (db, id) => {
-  const request = db.requests.find((r) => r.id === id);
-  if (!request) throw new MarketError(404, 'Commission not found');
-  return request;
-};
-
-export function addQuote(db, id, body) {
-  const request = find(db, id);
-  if (request.status !== 'open') throw new MarketError(409, 'This commission is closed');
-  const price = Number(body?.price), weeks = Number(body?.weeks);
-  const maker = text(body?.maker, 60);
-  if (!maker) throw new MarketError(400, 'Maker name is required');
-  if (!(price > 0 && price < 1e7)) throw new MarketError(400, 'Invalid price');
-  if (!(Number.isInteger(weeks) && weeks > 0 && weeks <= 156)) throw new MarketError(400, 'Lead time must be 1 to 156 weeks');
-  if (!body.confirmed) throw new MarketError(400, 'Please confirm you have reviewed the specification');
-  const quote = {
-    id: uid(), createdAt: new Date().toISOString(), maker, price, weeks,
-    currency: ['ILS', 'USD', 'EUR', 'CHF'].includes(body.currency) ? body.currency : 'USD',
-    quality: ['standard', 'fine', 'haute'].includes(body.quality) ? body.quality : 'standard',
-    notes: text(body.notes, 500),
+export function createCommission(db, user, body) {
+  as(user, 'client');
+  if (!body?.design || typeof body.design !== 'object') fail(400, 'A design is required');
+  const design = normalize(body.design);
+  const errors = validate(design).filter((i) => i.level === 'error');
+  if (errors.length) fail(422, `This design cannot be made: ${errors[0].message}`);
+  if (db.commissions.filter((c) => c.clientId === user.id).length >= LIMITS.commissions) fail(409, 'You have reached the limit of commissions');
+  let referenceId = null;
+  if (body.reference) {
+    // Accepts the id or the url returned by upload(), and only for the client's own image.
+    const upload = db.uploads.find((u) => u.ownerId === user.id && (u.id === body.reference || uploadUrl(u) === body.reference));
+    if (!upload) fail(400, 'Reference image not found');
+    referenceId = upload.id;
+  }
+  const c = {
+    id: uid(), clientId: user.id, createdAt: now(), status: 'open', title: text(body.title, 60) || 'Untitled piece',
+    notes: text(body.notes, 500), design, referenceId, quotes: [], acceptedQuoteId: null, threads: {},
   };
-  request.quotes.push(quote);
-  return { id: quote.id };
+  db.commissions.unshift(c);
+  return view(db, c, user);
 }
 
-function owned(db, id, ownerToken) {
-  const request = find(db, id);
-  if (!ownerToken || request.ownerToken !== ownerToken) throw new MarketError(403, 'Only the owner can see the offers');
-  return request;
+export function listCommissions(db, user) {
+  signedIn(user);
+  return db.commissions.filter((c) => canSee(c, user)).map((c) => view(db, c, user));
 }
 
-export function ownerView(db, id, ownerToken) {
-  const { ownerToken: _, ...request } = owned(db, id, ownerToken);
-  return request;
+export function getCommission(db, user, id) {
+  signedIn(user);
+  return view(db, findCommission(db, user, id), user);
 }
 
-export function acceptQuote(db, id, ownerToken, quoteId) {
-  const request = owned(db, id, ownerToken);
-  if (request.status !== 'open') throw new MarketError(409, 'An offer has already been accepted');
-  if (!request.quotes.some((q) => q.id === quoteId)) throw new MarketError(404, 'Offer not found');
-  request.status = 'awarded';
-  request.acceptedQuoteId = quoteId;
-  return { status: request.status };
+export function quoteCommission(db, user, id, body) {
+  as(user, 'maker');
+  const c = findCommission(db, user, id);
+  if (c.status !== 'open') fail(409, 'This commission is closed');
+  const price = Number(body?.price), weeks = Number(body?.weeks);
+  if (!(price > 0 && price < 1e7)) fail(400, 'Invalid price');
+  if (!(Number.isInteger(weeks) && weeks > 0 && weeks <= 156)) fail(400, 'Lead time must be 1 to 156 weeks');
+  if (!body.confirmed) fail(400, 'Please confirm you have reviewed the specification');
+  // A revised offer gets a new id, so a client can never accept terms they have not seen.
+  const quote = {
+    id: uid(), makerId: user.id, maker: user.workshop || user.name, price, weeks,
+    currency: CURRENCIES.includes(body.currency) ? body.currency : 'USD',
+    quality: QUALITIES.includes(body.quality) ? body.quality : 'standard',
+    notes: text(body.notes, 500), createdAt: now(),
+  };
+  c.quotes = [...c.quotes.filter((q) => q.makerId !== user.id), quote];
+  return copy(quote);
+}
+
+export function acceptQuote(db, user, id, quoteId) {
+  as(user, 'client');
+  const c = findCommission(db, user, id);
+  if (c.status !== 'open') fail(409, 'An offer has already been accepted');
+  if (!c.quotes.some((q) => q.id === quoteId)) fail(404, 'Offer not found. It may have been revised');
+  c.status = 'awarded';
+  c.acceptedQuoteId = quoteId;
+  return view(db, c, user);
+}
+
+export function advanceCommission(db, user, id, stage) {
+  signedIn(user);
+  const c = findCommission(db, user, id);
+  if (!Object.hasOwn(STAGE_ACTOR, stage)) fail(400, 'Unknown stage');
+  as(user, STAGE_ACTOR[stage]);
+  if (user.role === 'maker' && c.quotes.find((q) => q.id === c.acceptedQuoteId)?.makerId !== user.id) {
+    fail(403, 'Only the chosen watchmaker can do this');
+  }
+  if (STAGES.indexOf(stage) !== STAGES.indexOf(c.status) + 1) fail(409, 'That step is not next for this commission');
+  c.status = stage;
+  return view(db, c, user);
+}
+
+// ---------- private threads: one per commission and watchmaker ----------
+function thread(db, user, id, makerId) {
+  signedIn(user);
+  const c = findCommission(db, user, id);
+  if (user.role === 'maker') {
+    if (makerId && makerId !== user.id) fail(403, 'This conversation is private');
+    return { c, key: user.id, open: Boolean(myQuote(c, user)) };
+  }
+  if (!makerId) fail(400, 'Choose a watchmaker to write to');
+  if (!c.quotes.some((q) => q.makerId === makerId)) fail(404, 'That watchmaker has not made an offer');
+  return { c, key: makerId, open: true };
+}
+
+export function listMessages(db, user, id, makerId) {
+  const { c, key } = thread(db, user, id, makerId);
+  return copy(Object.hasOwn(c.threads, key) ? c.threads[key] : []);
+}
+
+export function sendMessage(db, user, id, body, makerId) {
+  const { c, key, open } = thread(db, user, id, makerId);
+  if (!open) fail(403, 'Send your offer first, then you can write to the client');
+  const words = text(body, 2000);
+  if (!words) fail(400, 'Write a message first');
+  const messages = Object.hasOwn(c.threads, key) ? c.threads[key] : (c.threads[key] = []);
+  if (messages.length >= LIMITS.messages) fail(409, 'This conversation is full');
+  const message = { id: uid(), from: user.role, text: words, createdAt: now() };
+  messages.push(message);
+  return copy(message);
 }

@@ -12,10 +12,8 @@
 <body>
   <header class="top">
     <a class="brand" href="#home">Atelier</a>
-    <nav>
+    <nav id="nav" aria-label="Main">
       <a href="#studio">Studio</a>
-      <a href="#commissions">Commissions</a>
-      <a href="#makers">For makers</a>
     </nav>
   </header>
   <p id="notice" class="notice" hidden></p>
@@ -44,21 +42,24 @@
         <div class="composer">
           <div id="suggestions" class="chips"></div>
           <form id="brief-form">
+            <div id="photo-preview" class="photo-preview" hidden></div>
+            <label id="photo-confirm" class="check photo-confirm" hidden><input type="checkbox" id="photo-ok">Inspiration only: no logos or copies, please.</label>
             <textarea id="brief" rows="3" maxlength="600" aria-label="Describe your watch" placeholder="Describe your watch…"></textarea>
             <div class="composer-row">
               <button type="button" class="quiet" id="restart">Start over</button>
+              <button type="button" class="quiet attach" id="attach" title="Or drag a photo here, or paste it">Add photo</button>
+              <input type="file" id="photo-input" accept="image/jpeg,image/png,image/webp,image/gif" multiple hidden>
               <button type="button" class="quiet" id="stop" hidden>Stop</button>
               <button class="btn gold" id="send">Compose</button>
             </div>
+            <p id="photo-status" class="photo-status" role="status"></p>
           </form>
         </div>
       </aside>
       <div id="canvas" class="canvas"></div>
     </section>
 
-    <section id="view-dossier" class="page" hidden></section>
-    <section id="view-commissions" class="page" hidden></section>
-    <section id="view-makers" class="page" hidden></section>
+    <section id="view-page" class="page" hidden></section>
   </main>
 
   <script type="module" src="js/app.js"></script>

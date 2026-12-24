@@ -34,3 +34,44 @@ So each design now carries a production route: existing case with a bespoke face
 - What real makers charge for one piece, and whether enough of them will quote. Interview 10 to 15 before building payments.
 - No solid research found on the ideal number of options, or on luxury configurator conversion.
 - No photoreal rendering yet. The drawings are to scale but schematic. A 3D renderer or image model is the next visual step, and an image model must never show what the engine did not approve.
+
+## Second pass: chat, makers, trust and presentation (24 December 2026)
+
+Again from web search summaries; pages were not read in full (direct fetches of legislation.gov.uk and nngroup.com were blocked by the research session's network settings). Tags: **[vendor]** = a seller's or tool maker's own claim; **[unverified]** = secondary, old or not checked against the primary source. Nothing here is legal advice.
+
+### Design chat and reference photos
+- AI jewellery tools accept a photo or sketch and refine it in conversation ([Tashvi](https://tashvi.ai/) [vendor]); one warns that generated redesigns can alter small construction details ([getimg](https://getimg.ai/use-cases/ai-jewelry-design) [vendor]).
+- NN/g: put upload controls with the other context controls near the input and follow standard error conventions ([prompt controls](https://www.nngroup.com/articles/prompt-controls-genai/)); tailored follow-up suggestions are useful ([suggestions](https://www.nngroup.com/articles/prompt-suggestions/)) and work better as buttons ([chatbot guidelines](https://www.nngroup.com/articles/ai-chatbots-design-guidelines/)); answer briefly first, then offer more ([less chat, more answer](https://www.nngroup.com/articles/less-chat-more-answer/)).
+- Uploads: OWASP advises re-encoding images, which also drops metadata such as location but is not a complete defence ([cheat sheet](https://cheatsheetseries.owasp.org/cheatsheets/File_Upload_Cheat_Sheet.html)).
+
+### Makers, quoting and milestones
+- CustomMade: makers are vetted by web footprint, reviews and interview ([2013-era article](https://retailtouchpoints.com/topics/customer-experience/custommade-makes-one-of-a-kind-products-more-accessible) [unverified]); deposit before renderings, photos before shipping ([how it works](https://www.custommade.com/how-it-works/) [vendor]).
+- Watch commissions run brief, drawing, technical choices, making, handover with full specification ([Augustin](https://augustinwatches.com/en/commission/) [vendor]); one maker requires deposit, written scope and agreement before building ([JG](https://www.jgwatchmaker.com/available-to-order/) [vendor]).
+- Sample commission terms cap revisions, stage cancellation fees and separate ownership of the object from the design files ([guide](https://sprintlaw.co.uk/articles/artist-commission-agreement/) [unverified, not watch-specific]). No source found for how long quotes should stay valid, or for standard warranty terms.
+- EU Digital Services Act art. 30: marketplaces must collect and check trader identity and contact details ([text](https://www.springlex.eu/en/packages/dsa/dsa-regulation/article-30/); size-based exemptions not checked).
+
+### Trust, payments and IP
+- Brand-modified watches are being litigated: Rolex has brought or won actions over altered watches and dials in France, Canada and the UK ([Canada](https://www.thehourmarkers.com/articles/rolex-lawsuit-against-bijoux-medusa), [France](https://www.everestbands.com/blogs/bezel-barrel/rolex-wins-lawsuit-against-custom-atelier-skeleton-concept), [UK](https://www.lexology.com/library/detail.aspx?g=6aa7ac00-1781-4901-b79e-fe60cb185348)) [unverified against court records]. These concern modified genuine watches, not look-alike new builds, but logos and origin confusion are the common thread.
+- Jewellers commonly say reference photos guide general traits only and that they will not copy protected designs, logos or signature motifs ([example policies and discussion](https://www.goodstoneinc.com/blogs/news/can-a-jeweler-recreate-a-ring-you-saw-online) [vendor]).
+- Stripe Connect can delay payouts per milestone, but Stripe says it does not provide escrow, so do not use that word ([overview](https://zeroic.in/blog/marketplace-escrow-payments-stripe-connect) [unverified]; hold limits vary by country).
+- Off-platform payment requests are a recognised marketplace risk; Etsy bans them ([policy](https://www.etsy.com/legal/policy/off-platform-transactions/1254654515806)).
+- EU/UK distance sales: goods made to the buyer's specification have no 14-day withdrawal right ([Directive art. 16(c)](https://www.legislation.gov.uk/eudr/2011/83/article/16)); this does not by itself remove rights for faulty goods [unverified here].
+- UK: gold and silver watch cases generally need hallmarking before sale ([Assay Office guidance](https://www.assayofficelondon.co.uk/media/3227/hallmarking-guidance-leaflet-2022.pdf); thresholds not checked). Exotic straps shipped abroad may need CITES permits ([50 CFR 23.70](https://www.law.cornell.edu/cfr/text/50/23.70); importing-country rules also apply).
+
+### Presentation
+- A student concept for Audemars Piguet found fewer, better framed choices felt more luxurious, with the preview filling most of the screen ([case study](https://dillonb.design/work/audemars-piguet-configurator) [unverified, no user testing]).
+- An open-source demo moves through reveal, dial, profile and studio views while parts change in place ([Meridian](https://github.com/melissamahfouf6-droid/meridian-watch)).
+- Macro views expose modelling errors, and dial and crystal need their own lighting ([CGI guide](https://www.artivoxa.com/luxury-watch-cgi/) [vendor]).
+- B.R.M says its configurator can now be driven by AI assistants ([announcement](https://brm-chronographes.com/en/blog-service-client-c6.html) [vendor]).
+
+### Ranked improvements (beyond the current plan and contract)
+1. **Photo read-back:** the chat lists what it took from the photo (shape, colour, finish) and what it will not copy; the client ticks what to keep.
+2. **IP guard:** fixed (not model-only) checks for brand names in briefs and commissions, a "no logos or copies" confirmation on upload and quote, and a report button.
+3. **Fuller quotes:** valid-until date, deposit share, revision rounds, cancellation and warranty terms, plus notices for made-to-order rights, hallmarking and exotic straps.
+4. **Maker verification:** application with trader details and portfolio, pending/verified states, and a plain statement of what "verified" checked.
+5. **Milestones with evidence:** a photo and note at each stage, expected date, and a visible timeline for the client.
+6. **Safe uploads:** re-encode and downscale in the browser to drop metadata; errors shown beside the attach button.
+7. **Frozen specification:** acceptance snapshots the design; later changes are a priced change request both sides approve.
+8. **Answer, then act:** short answers, two or three follow-up buttons, and "ask a watchmaker" that carries the design into a thread.
+9. **Honest money wording:** say no money is taken yet, never "escrow", and warn against paying off-platform.
+10. **Atelier presentation:** large watch that stays in view, with dial close-up and profile views and few choices at a time.

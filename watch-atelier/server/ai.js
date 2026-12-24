@@ -2,21 +2,25 @@
 import Anthropic from '@anthropic-ai/sdk';
 import { OPTIONS, CALIBERS, CASE_MATERIALS, BEZELS, GEMS, GEM_SIZES, LUG_WIDTHS, WR } from '../public/js/catalog.js';
 import { normalize } from '../public/js/engine.js';
-import { buildPrompt, readReply, applyLocks } from '../public/js/designer.js';
+import { instructions, requestText, readReply, applyLocks, undoReply, SUGGESTIONS } from '../public/js/designer.js';
 
-const choice = (values) => ({ type: typeof values[0] === 'number' ? 'integer' : 'string', enum: values });
-const object = (properties, required = Object.keys(properties)) => ({ type: 'object', additionalProperties: false, properties, required });
+const object = (properties) => ({ type: 'object', additionalProperties: false, properties, required: Object.keys(properties) });
+const string = { type: 'string' };
+const KEEP = 'keep'; // "leave this as it is"; 0 does the same for numbers and "" for colours
+const text = (values) => ({ type: 'string', enum: [...values, KEEP] });
+const number = (values, type = 'integer') => ({ type, enum: [0, ...values] });
 
+// Every design field is required, with a "keep" value, because optional properties are limited
+// and expensive to compile in structured outputs.
 export function replySchema() {
-  const string = { type: 'string' };
   const design = object({
-    ...Object.fromEntries(Object.entries(OPTIONS).map(([k, map]) => [k, choice(Object.keys(map))])),
-    caliber: choice(Object.keys(CALIBERS)), caseMaterial: choice(Object.keys(CASE_MATERIALS)),
-    bezel: choice(Object.keys(BEZELS)), gem: choice(Object.keys(GEMS)),
-    gemSize: { type: 'number', enum: GEM_SIZES }, lugWidth: choice(LUG_WIDTHS), waterResistance: choice(Object.keys(WR).map(Number)),
+    ...Object.fromEntries(Object.entries(OPTIONS).map(([k, map]) => [k, text(Object.keys(map))])),
+    caliber: text(Object.keys(CALIBERS)), caseMaterial: text(Object.keys(CASE_MATERIALS)),
+    bezel: text(Object.keys(BEZELS)), gem: text(Object.keys(GEMS)),
+    gemSize: number(GEM_SIZES, 'number'), lugWidth: number(LUG_WIDTHS), waterResistance: number(Object.keys(WR).map(Number)),
     dialColor: string, strapColor: string, engraving: string,
-    caseDiameter: { type: 'number' }, dateWindow: { type: 'boolean' },
-  }, []); // only changed fields are sent
+    caseDiameter: { type: 'number' }, dateWindow: text(['yes', 'no']),
+  });
   return object({
     message: string,
     options: { type: 'array', items: object({ name: string, story: string, design }) },
@@ -24,20 +28,55 @@ export function replySchema() {
   });
 }
 
+const REPLY_FORMAT = `Reply format. "message" is what you say to the client: 2-3 refined, concrete sentences with a design, a little longer if an explanation needs it. "options" is [] or three entries, each with an evocative 2-3 word name, a one-sentence story and a design. "suggestions" is three short next things the client might say.
+In each design give a value only for what differs from the current design (or, on a blank page, from a plain steel three-hand watch). Everywhere else use "keep" for names and dateWindow, 0 for numbers, "" for colours, and "keep" for engraving ("" removes an engraving).`;
+
+/** Drop the "leave as it is" values so that only real changes remain. */
+function changes(design = {}) {
+  const out = Object.fromEntries(Object.entries(design).filter(([k, v]) => v !== KEEP && v !== 0 && !(v === '' && k !== 'engraving')));
+  if (typeof out.dateWindow === 'string') out.dateWindow = out.dateWindow === 'yes';
+  return out;
+}
+
+const MAX_IMAGE_BYTES = 2 * 1024 * 1024;
+/** data: URLs to image blocks; anything that is not a small jpeg, png or webp is left out. */
+export function imageBlocks(images) {
+  return (Array.isArray(images) ? images : []).slice(0, 2).flatMap((url) => {
+    const match = typeof url === 'string' && /^data:(image\/(?:jpeg|png|webp));base64,([A-Za-z0-9+/]+={0,2})$/.exec(url);
+    if (!match || match[2].length * 0.75 > MAX_IMAGE_BYTES) return [];
+    return [{ type: 'image', source: { type: 'base64', media_type: match[1], data: match[2] } }];
+  });
+}
+
 export function createDesigner(client = new Anthropic()) {
-  return async function design(brief, current, history, locks) {
+  return async function design(brief, current, history, locks, images) {
     const held = Array.isArray(locks) ? locks.map(String).slice(0, 10) : [];
     const base = current ? normalize(current) : null;
-    const past = Array.isArray(history) ? history.slice(-8).map((h) => String(h).slice(0, 600)) : [];
-    const response = await client.beta.messages.create({
+    const photos = imageBlocks(images);
+    const unread = (Array.isArray(images) ? images.length : 0) - photos.length;
+    const undone = !photos.length && undoReply(brief, base);
+    if (undone) return undone;
+
+    const request = {
       model: 'claude-opus-5-6',
       max_tokens: 16000,
       betas: ['server-side-fallback-2026-07-01'],
       fallbacks: 'default',
       output_config: { effort: 'low', format: { type: 'json_schema', schema: replySchema() } },
-      messages: [{ role: 'user', content: buildPrompt({ brief, current: base, history: past, locks: held }) }],
-    });
+      system: [{ type: 'text', text: `${instructions()}\n\n${REPLY_FORMAT}`, cache_control: { type: 'ephemeral' } }],
+      messages: [{ role: 'user', content: [...photos, { type: 'text', text: requestText({ brief, current: base, history: Array.isArray(history) ? history : [], locks: held, imageCount: photos.length }) }] }],
+    };
+    let response = await client.beta.messages.create(request);
+    if (response.stop_reason === 'schema_enforcement_failed') response = await client.beta.messages.create(request);
+    if (response.stop_reason === 'refusal') {
+      return { message: 'I cannot help with that request. Tell me about the watch you have in mind and I will draw it.', options: [], suggestions: SUGGESTIONS.slice(0, 3) };
+    }
     if (response.stop_reason !== 'end_turn') throw new Error(`model stopped early: ${response.stop_reason}`);
-    return applyLocks(readReply(JSON.parse(response.content.find((b) => b.type === 'text')?.text), base ?? normalize()), base, held);
+
+    const reply = JSON.parse(response.content.filter((b) => b.type === 'text').at(-1)?.text);
+    if (Array.isArray(reply?.options)) reply.options = reply.options.map((o) => ({ ...o, design: changes(o?.design) }));
+    const out = applyLocks(readReply(reply, base ?? normalize()), base, held);
+    if (unread > 0) out.message += ' (A photo could not be read, so it was not used: please attach a JPEG, PNG or WebP under 2 MB, two at most.)';
+    return out;
   };
 }
