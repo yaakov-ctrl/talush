@@ -1,0 +1,64 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <title>אטלייה: עיצוב שעון שאפשר לייצר</title>
+  <meta name="claude:search" content="Watch configurator in Hebrew: design a wristwatch from real movements and materials, with engineering checks, a to-scale cross-section, and a demo marketplace for maker quotes.">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Frank+Ruhl+Libre:wght@400;500;700&family=Heebo:wght@300;400;500;600&display=swap">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="top">
+    <a class="brand" href="#design">אטלייה<i></i></a>
+    <nav>
+      <a href="#design" data-view="design">עיצוב</a>
+      <a href="#mine" data-view="mine">הבקשות שלי</a>
+      <a href="#makers" data-view="makers">ליצרנים</a>
+    </nav>
+  </header>
+
+  <p id="mode" class="mode" hidden></p>
+
+  <main>
+    <section id="view-design" class="studio">
+      <div class="stage">
+        <div id="top-view" class="watch"></div>
+        <div id="side-view" class="section-view"></div>
+        <dl id="facts" class="facts"></dl>
+      </div>
+
+      <div class="panel">
+        <h1>שעון משלכם.<br>כזה שאפשר לייצר.</h1>
+        <p class="lead">כל בחירה נבדקת מול מידות המנגנון וכללי הנדסה, בזמן אמת.</p>
+
+        <form id="ai" class="ai" hidden>
+          <label for="ai-prompt">תארו את השעון במילים</label>
+          <div class="row"><input id="ai-prompt" maxlength="600" placeholder="צולל וינטג׳ בברונזה עם לוח ירוק"><button class="btn">עיצוב</button></div>
+          <p id="ai-out" role="status"></p>
+        </form>
+
+        <div class="presets" id="presets" aria-label="נקודות פתיחה"></div>
+        <div id="health" class="health" role="status" aria-live="polite"></div>
+        <div class="tabs" id="tabs" role="tablist"></div>
+        <div id="controls" class="controls"></div>
+      </div>
+    </section>
+
+    <section id="view-mine" class="page" hidden>
+      <h2>הבקשות שלי</h2>
+      <p class="lead">ההצעות סגורות: רק אתם רואים אותן.</p>
+      <div id="mine" class="cards"></div>
+    </section>
+
+    <section id="view-makers" class="page" hidden>
+      <h2>בקשות פתוחות ליצרנים</h2>
+      <p class="lead">בדקו את המפרט והגישו הצעה. אב-טיפוס: עדיין בלי הרשמה ואימות יצרנים.</p>
+      <div id="open" class="cards"></div>
+    </section>
+  </main>
+
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>
