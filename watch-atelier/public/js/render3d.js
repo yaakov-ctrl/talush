@@ -70,7 +70,7 @@ function texture(bag, source, { repeat, srgb = false, wrap = true } = {}) {
   if (wrap) t.wrapS = t.wrapT = THREE.RepeatWrapping;
   if (repeat) t.repeat.set(...[].concat(repeat, repeat).slice(0, 2));
   if (srgb) t.colorSpace = THREE.SRGBColorSpace;
-  t.anisotropy = 8;
+  t.anisotropy = 16;
   bag.push(t);
   return t;
 }
@@ -120,38 +120,67 @@ function pebbleHeight(cells = 17, seed = 5) {
   for (let i = 0; i < 1500; i++) { x.fillStyle = 'rgba(20,20,20,.5)'; x.beginPath(); x.arc(r() * S, r() * S, 0.6 + r() * 1.4, 0, TAU); x.fill(); }
   return c;
 }
-/** Alligator: large squarish scales down the middle, small ones at the flanks. u = across, v = along. */
-function scaleHeight() {
-  const W = 512, H = 1024, c = canvas(W, H), x = c.getContext('2d'), r = noise(41);
-  x.fillStyle = '#101010'; x.fillRect(0, 0, W, H);
-  const pill = (x0, y0, w, h) => {
-    const m = Math.min(w, h), j = () => (r() - 0.5) * m * 0.16;
-    const c4 = [[x0 + j(), y0 + j()], [x0 + w + j(), y0 + j()], [x0 + w + j(), y0 + h + j()], [x0 + j(), y0 + h + j()]];
-    const cx = x0 + w / 2, cy = y0 + h / 2;
-    const path = (inset) => {
-      const q = c4.map(([px, py]) => [px - Math.sign(px - cx) * inset, py - Math.sign(py - cy) * inset]);
-      const mid = (p, o) => [(p[0] + o[0]) / 2, (p[1] + o[1]) / 2];
-      x.beginPath(); x.moveTo(...mid(q[3], q[0]));
-      for (let i = 0; i < 4; i++) x.arcTo(...q[i], ...mid(q[i], q[(i + 1) % 4]), Math.max(2, m * 0.3 - inset * 0.3));
-      x.closePath();
-    };
-    for (let k = 0; k < 9; k++) {
-      const v = Math.round(64 + 150 * Math.sin(((k + 1) / 9) * Math.PI * 0.5) ** 0.7);
-      x.fillStyle = `rgb(${v},${v},${v})`; path(2 + k * 1.5); x.fill();
+/**
+ * Reptile hide as a field of scales: each scale is a cell round a seed, measured with a squarish
+ * metric so big belly scales come out as rounded rectangles and small flank scales as pebbles.
+ * Returns height, colour and roughness; u runs across the strap, v along it (seamless).
+ */
+function hideMaps(kind, fine = false) {
+  return cached(`hide-${kind}-${fine}`, () => {
+    const K = fine ? 2 : 1, W = 384 * K, H = 1152 * K, r = noise(kind === 'alligator' ? 41 : 67);
+    const seeds = [];
+    // columns across the strap as [share of width, scale height in px, squareness]
+    const columns = kind === 'alligator'
+      ? [[0.075, 30, 0], [0.09, 40, 0.3], [0.115, 58, 0.7], [0.22, 104, 1], [0.22, 96, 1], [0.115, 60, 0.7], [0.09, 42, 0.3], [0.075, 30, 0]].map(([w, h, q]) => [w, h * K, q])
+      : Array.from({ length: 13 }, (_, i) => [1 / 13, (26 + (i % 2) * 3) * K, 0.15]);
+    let x0 = 0;
+    for (const [share, mean, square] of columns) {
+      const w = share * W, rows = Math.max(1, Math.round(H / mean)), hs = Array.from({ length: rows }, () => 0.72 + r() * 0.56), total = hs.reduce((a, b) => a + b, 0);
+      let y = r() * mean;
+      for (const part of hs) {
+        const h = (part / total) * H, j = (1 - square) * 0.3 + 0.05;
+        seeds.push({ x: x0 + w / 2 + (r() - 0.5) * w * j, y: y + h / 2 + (r() - 0.5) * h * j, ax: w / 2, ay: h / 2, p: square, tone: r() });
+        y += h;
+      }
+      x0 += w;
     }
-    for (let k = 0; k < (w * h) / 260; k++) { x.fillStyle = 'rgba(60,60,60,.35)'; x.beginPath(); x.arc(x0 + 6 + r() * (w - 12), y0 + 6 + r() * (h - 12), 0.8 + r() * 1.6, 0, TAU); x.fill(); }
-  };
-  const column = (x0, w, mean) => {
-    const rows = Math.max(1, Math.round(H / mean)), hs = Array.from({ length: rows }, () => 0.7 + r() * 0.6), total = hs.reduce((a, b) => a + b, 0);
-    let y = 0;
-    for (const share of hs) { const h = (share / total) * H; pill(x0 + (r() - 0.5) * 6, y, w, h); y += h; }
-  };
-  column(0, 48, 42); column(48, 66, 64); column(114, 142, 112); column(256, 142, 96); column(398, 66, 68); column(464, 48, 40);
-  // the fine pore grain of the skin over every scale
-  x.globalAlpha = 0.2; x.globalCompositeOperation = 'multiply';
-  for (let y = 0; y < H; y += 256) for (let px = 0; px < W; px += 256) x.drawImage(pebbleHeight(22, 9), px, y, 256, 256);
-  x.globalAlpha = 1; x.globalCompositeOperation = 'source-over';
-  return c;
+    for (const sd of [...seeds]) for (const dy of [-H, H]) seeds.push({ ...sd, y: sd.y + dy });
+    // seeds by band of rows, so each pixel meets only its neighbours
+    const BAND = 64 * K, bands = Array.from({ length: Math.ceil(H / BAND) }, () => []);
+    for (const sd of seeds) for (let b = Math.floor((sd.y - sd.ay * 2.4) / BAND); b <= Math.floor((sd.y + sd.ay * 2.4) / BAND); b++) if (b >= 0 && b < bands.length) bands[b].push(sd);
+    const make = () => { const c = canvas(W, H), g = c.getContext('2d'); return [c, g, g.createImageData(W, H)]; };
+    const [height, hx, hi] = make(), [tint, tx, ti] = make(), [rough, rx, ri] = make();
+    const grain = new Float32Array(W * H);
+    for (let i = 0; i < grain.length; i++) grain[i] = r();
+    for (let y = 0; y < H; y++) {
+      const near = bands[Math.floor(y / BAND)];
+      for (let px = 0; px < W; px++) {
+        let d1 = 1e9, d2 = 1e9, best = null;
+        for (const sd of near) {
+          const dx = Math.abs(px - sd.x) / sd.ax, dy = Math.abs(y - sd.y) / sd.ay;
+          // between a circle and a square, by how rectangular this kind of scale is
+          const round = dx * dx + dy * dy, sq = Math.sqrt(dx * dx * dx * dx + dy * dy * dy * dy);
+          const d = Math.sqrt(lerp(round, sq, sd.p));
+          if (d < d1) { d2 = d1; d1 = d; best = sd; } else if (d < d2) d2 = d;
+        }
+        const gap = d2 - d1, i = (y * W + px) * 4;
+        // a domed crown falling into a soft crease, with a wrinkle or two across the big scales
+        const crown = smooth(clamp(gap / 0.34, 0, 1)) ** 0.75;
+        const dome = 1 - 0.3 * Math.min(1, d1 * d1);
+        const fold = best.p > 0.6 ? 0.05 * Math.sin((y - best.y) / best.ay * 5.2 + best.tone * 9) * Math.exp(-(((px - best.x) / best.ax) ** 2) * 2) : 0;
+        const pore = (grain[y * W + px] - 0.5) * 0.07 + (grain[(y >> 1) * W + (px >> 1)] - 0.5) * 0.06 + (fine ? (grain[(y >> 2) * W + (px >> 2)] - 0.5) * 0.05 : 0);
+        const v = clamp(0.1 + 0.8 * crown * dome + (fold + pore) * crown, 0, 1);
+        hi.data[i] = hi.data[i + 1] = hi.data[i + 2] = v * 255; hi.data[i + 3] = 255;
+        // dye pools dark in the creases; the crowns are burnished a shade lighter, each scale its own
+        const c = lerp(0.36, 0.86 + best.tone * 0.14 + (dome - 0.85) * 0.5, crown) * 255;
+        ti.data[i] = ti.data[i + 1] = ti.data[i + 2] = clamp(c, 0, 255); ti.data[i + 3] = 255;
+        const q = lerp(0.78, 0.5 + pore * 1.2, crown) * 255;
+        ri.data[i] = ri.data[i + 1] = ri.data[i + 2] = q; ri.data[i + 3] = 255;
+      }
+    }
+    hx.putImageData(hi, 0, 0); tx.putImageData(ti, 0, 0); rx.putImageData(ri, 0, 0);
+    return { height, tint, rough };
+  });
 }
 function ostrichHeight() {
   const S = 512, c = canvas(S), x = c.getContext('2d'), r = noise(71);
@@ -178,21 +207,15 @@ function weaveHeight() {
   }
   return c;
 }
+/** Milanese mesh: rows of flattened wire coils, each row leaning against the next. */
 function meshHeight() {
   const S = 256, c = canvas(S), x = c.getContext('2d');
-  x.fillStyle = '#000'; x.fillRect(0, 0, S, S);
-  const n = 8, w = S / n;
-  x.lineCap = 'round';
-  for (let pass = 0; pass < 3; pass++) {
-    x.lineWidth = w * [0.62, 0.42, 0.2][pass]; x.strokeStyle = ['#555', '#aaa', '#f4f4f4'][pass];
-    for (let j = -1; j <= n; j++) {
-      x.beginPath();
-      for (let i = -2; i <= n * 2 + 2; i++) {
-        const px = (i * w) / 2, py = j * w + (((i % 4) + 4) % 4 < 2 ? 0 : w * 0.5);
-        if (i === -2) x.moveTo(px, py); else x.lineTo(px, py);
-      }
-      x.stroke();
-    }
+  x.fillStyle = '#080808'; x.fillRect(0, 0, S, S);
+  const tool = reliefTool(x, S, S, true, true), n = 8, w = S / n;
+  for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
+    const lean = j % 2 ? 1 : -1, cx = (i + 0.5 + (j % 2) * 0.5) * w, cy = (j + 0.5) * w, loop = [];
+    for (let k = 0; k <= 8; k++) { const t = k / 8 - 0.5; loop.push([cx + lean * t * w * 0.62, cy + t * w * 1.25, w * (0.2 + 0.08 * Math.cos(t * Math.PI))]); }
+    tool.tube(loop, 'dome');
   }
   return c;
 }
@@ -224,104 +247,243 @@ const perlageCanvas = () => cached('perlage', () => {
   return c;
 });
 
-/** Hand engraving: cut lines and shaded leaves on a seamless tile. White is the untouched surface. */
-const engraveHeight = (motif) => cached(`engrave-${motif}`, () => {
-  const S = 1024, c = canvas(S), x = c.getContext('2d'), r = noise(motif.length * 977 + 3);
-  x.fillStyle = '#b8b8b8'; x.fillRect(0, 0, S, S);
-  x.lineCap = 'round'; x.lineJoin = 'round';
-  const cut = (path, width) => {
-    x.strokeStyle = 'rgba(40,40,40,.55)'; x.lineWidth = width * 1.9; path(); x.stroke();
-    x.strokeStyle = '#161616'; x.lineWidth = width; path(); x.stroke();
-    x.save(); x.translate(width * 0.9, width * 0.9); x.strokeStyle = 'rgba(255,255,255,.75)'; x.lineWidth = width * 0.7; path(); x.stroke(); x.restore();
+/* ───────────────────────── relief engraving ───────────────────────── */
+
+const GROUND = 58;
+/**
+ * A chaser's tools for a grey height canvas. Raised work is laid with `lighten`, so overlapping
+ * strokes merge into one modelled surface instead of piling up; cuts are struck into it afterwards.
+ */
+function reliefTool(x, W, H, wrapX, wrapY) {
+  const sprite = (stops) => {
+    const c = canvas(64), g = c.getContext('2d'), grad = g.createRadialGradient(32, 32, 0, 32, 32, 32);
+    for (const [at, v] of stops) grad.addColorStop(at, `rgb(${v},${v},${v})`);
+    g.fillStyle = grad; g.beginPath(); g.arc(32, 32, 32, 0, TAU); g.fill();
+    return c;
   };
+  const sprites = cached('relief-sprites', () => ({
+    dome: sprite([[0, 250], [0.45, 236], [0.75, 196], [0.92, 128], [1, GROUND]]),
+    flat: sprite([[0, 226], [0.6, 214], [0.78, 172], [0.92, 112], [1, GROUND]]),
+    low: sprite([[0, 178], [0.6, 168], [0.82, 132], [1, GROUND]]),
+  }));
+  const each = (px, py, reach, paint) => {
+    for (const dx of wrapX ? [-W, 0, W] : [0]) for (const dy of wrapY ? [-H, 0, H] : [0]) {
+      if (px + dx < -reach || px + dx > W + reach || py + dy < -reach || py + dy > H + reach) continue;
+      paint(px + dx, py + dy);
+    }
+  };
+  const tool = {
+    /** Raised stroke through [x, y, radius] stations. */
+    tube(pts, profile = 'flat') {
+      const img = sprites[profile];
+      x.globalCompositeOperation = 'lighten';
+      for (let i = 0; i < pts.length - 1; i++) {
+        const [x0, y0, r0] = pts[i], [x1, y1, r1] = pts[i + 1];
+        const n = Math.max(1, Math.ceil(Math.hypot(x1 - x0, y1 - y0) / Math.max(0.7, Math.min(r0, r1) * 0.16)));
+        for (let k = 0; k < n; k++) {
+          const t = k / n, r = lerp(r0, r1, t);
+          if (r > 0.4) each(lerp(x0, x1, t), lerp(y0, y1, t), r, (u, v) => x.drawImage(img, u - r, v - r, r * 2, r * 2));
+        }
+      }
+      x.globalCompositeOperation = 'source-over';
+    },
+    /** A graver's cut: a dark V with the bright burr it throws up on one side. */
+    cut(pts, w, burr = 1) {
+      x.lineCap = 'round'; x.lineJoin = 'round';
+      each(pts[0][0], pts[0][1], Math.max(W, H), (u, v) => {
+        const path = (ox, oy) => { x.beginPath(); pts.forEach(([px, py], i) => (i ? x.lineTo(px - pts[0][0] + u + ox, py - pts[0][1] + v + oy) : x.moveTo(u + ox, v + oy))); };
+        x.strokeStyle = 'rgba(30,30,30,.5)'; x.lineWidth = w * 1.8; path(0, 0); x.stroke();
+        x.strokeStyle = '#141414'; x.lineWidth = w; path(0, 0); x.stroke();
+        if (burr) { x.strokeStyle = `rgba(255,255,255,${0.75 * burr})`; x.lineWidth = w * 0.55; path(w * 0.75, w * 0.75); x.stroke(); }
+      });
+    },
+    /** A leaf: a swelling blade on a curved midrib, veined and nicked along its back. */
+    leaf(px, py, dir, len, wide, curl = 0.5, profile = 'flat') {
+      const mid = [], blade = [];
+      for (let i = 0; i <= 14; i++) {
+        const t = i / 14, a = dir + curl * t * t * 1.4;
+        const q = i ? mid[i - 1] : [px, py];
+        mid.push(i ? [q[0] + Math.cos(a) * len / 14, q[1] + Math.sin(a) * len / 14] : [px, py]);
+        blade.push([...mid[i], wide * (0.25 + 0.75 * Math.sin(Math.PI * Math.min(1, t * 1.08)) ** 0.75) * (1 - 0.55 * t)]);
+      }
+      tool.tube(blade, profile);
+      tool.cut(mid.slice(1, 11), Math.max(1.1, wide * 0.14), 0.8);
+      for (const k of [4, 7, 10]) {
+        const [ax, ay] = mid[k], a = dir + curl * (k / 14) ** 2 * 1.4 - Math.sign(curl || 1) * 1.05;
+        tool.cut([[ax, ay], [ax + Math.cos(a) * wide * 0.62, ay + Math.sin(a) * wide * 0.62]], Math.max(0.9, wide * 0.09), 0.6);
+      }
+      return mid;
+    },
+    /** A volute: a stem that winds in on itself, throwing leaves from its back, closed by a bead. */
+    volute(cx, cy, R, from, spin, fat, r, { turns = 1.5, leaves = 3, profile = 'flat' } = {}) {
+      const stem = [], line = [];
+      const N = 80;
+      for (let i = 0; i <= N; i++) {
+        const t = i / N, a = from + spin * t * turns * TAU, rr = R * (1 - 0.82 * t ** 0.85);
+        stem.push([cx + rr * Math.cos(a), cy + rr * Math.sin(a), fat * (1 - 0.6 * t)]);
+        if (i > 4 && t < 0.93) line.push([stem[i][0], stem[i][1]]);
+      }
+      for (let k = 0; k < leaves; k++) {
+        const t = 0.1 + (k / leaves) * 0.52 + r() * 0.03, i = Math.round(t * N), a = from + spin * t * turns * TAU;
+        const rr = R * (1 - 0.82 * t ** 0.85);
+        tool.leaf(cx + (rr + fat * 0.3) * Math.cos(a), cy + (rr + fat * 0.3) * Math.sin(a), a + spin * (Math.PI / 2 - 0.8), R * (0.72 - 0.4 * t), fat * (1.55 - 0.6 * t), spin * 1.0, profile);
+        void i;
+      }
+      tool.tube(stem, profile);
+      tool.cut(line, Math.max(1.2, fat * 0.16), 0.9);
+      const last = stem.at(-1);
+      tool.tube([[last[0], last[1], fat * 0.72], [last[0] + 0.01, last[1], fat * 0.72]], 'dome');
+    },
+    /** The matted ground between the raised work: punched all over, darker than any metal above it. */
+    ground(r, density = 0.11) {
+      x.fillStyle = `rgb(${GROUND},${GROUND},${GROUND})`; x.fillRect(0, 0, W, H);
+      for (let i = 0; i < W * H * density; i++) {
+        const v = 26 + Math.floor(r() * 78), px = r() * W, py = r() * H, rr = 0.9 + r() * 1.3;
+        x.fillStyle = `rgba(${v},${v},${v},.8)`; x.beginPath(); x.arc(px, py, rr, 0, TAU); x.fill();
+      }
+    },
+    /** A flat pyramid-cut facet: a polygon whose height falls from its apex to its far edge. */
+    facet(poly, apex, far, top = 236, bottom = 84) {
+      const g = x.createLinearGradient(...apex, ...far);
+      g.addColorStop(0, `rgb(${top},${top},${top})`); g.addColorStop(1, `rgb(${bottom},${bottom},${bottom})`);
+      x.fillStyle = g; x.beginPath(); poly.forEach(([px, py], i) => (i ? x.lineTo(px, py) : x.moveTo(px, py))); x.closePath(); x.fill();
+    },
+    rails(inset, w) {
+      // the polished margins of a band and the bright-cut line that fences the pattern in
+      x.fillStyle = 'rgb(214,214,214)'; x.fillRect(0, 0, W, inset); x.fillRect(0, H - inset, W, inset);
+      for (const y of [inset, H - inset]) { x.fillStyle = '#161616'; x.fillRect(0, y - w / 2, W, w); x.fillStyle = 'rgba(255,255,255,.85)'; x.fillRect(0, y + (y < H / 2 ? w / 2 : -w), W, w / 2); }
+    },
+  };
+  return tool;
+}
+
+/**
+ * The pattern composed for the part it will sit on.
+ *   strip: a running border, six times as long as it is wide, repeating along its length
+ *   panel: a single composition inside its own frame, three times as long as wide (lugs)
+ *   tile:  an all-over field for flat plates and bridges
+ */
+const reliefHeight = (motif, layout) => cached(`relief-${motif}-${layout}`, () => {
+  const H = layout === 'tile' ? 1024 : 256, W = layout === 'strip' ? 1536 : layout === 'panel' ? 768 : 1024;
+  const c = canvas(W, H), x = c.getContext('2d'), r = noise(motif.length * 977 + layout.length * 31 + 3);
+  const tool = reliefTool(x, W, H, layout !== 'panel', layout === 'tile');
+  const banded = layout !== 'tile';
+  // the size of one motif, and where each sits
+  const s = banded ? H : 256;
+  const cells = [];
+  if (layout === 'tile') for (let j = 0; j < 4; j++) for (let i = 0; i < 4; i++) cells.push([(i + 0.5) * s + (j % 2) * s * 0.5, (j + 0.5) * s, (i + j) % 2 ? 1 : -1]);
+  else { const n = W / s; for (let i = 0; i < n; i++) cells.push([(i + 0.5) * s, H / 2, i % 2 ? 1 : -1]); }
+  tool.ground(r);
   if (motif === 'geometric') {
-    const n = 8, s = S / n;
-    for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) {
-      for (const k of [1, 0.62, 0.26]) cut(() => { x.beginPath(); x.moveTo(i * s + s / 2, j * s + s / 2 - (s / 2) * k); x.lineTo(i * s + s / 2 + (s / 2) * k, j * s + s / 2); x.lineTo(i * s + s / 2, j * s + s / 2 + (s / 2) * k); x.lineTo(i * s + s / 2 - (s / 2) * k, j * s + s / 2); x.closePath(); }, 5);
+    // lozenges cut as low pyramids, with a bead between each pair
+    const w = s / 2;
+    for (const [cx, cy] of cells.flatMap(([px, py]) => [[px - w / 2, py], [px + w / 2, py]])) {
+      const a = w * 0.47, b = banded ? H * 0.34 : w * 0.47;
+      for (const k of [1, 0.52]) {
+        const top = [cx, cy - b * k], right = [cx + a * k, cy], bottom = [cx, cy + b * k], left = [cx - a * k, cy], mid = [cx, cy];
+        const hi = k === 1 ? 236 : 250, lo = k === 1 ? 120 : 150;
+        for (const [p, q] of [[top, right], [right, bottom], [bottom, left], [left, top]]) tool.facet([p, q, mid], mid, [(p[0] + q[0]) / 2, (p[1] + q[1]) / 2], hi, lo);
+      }
+      for (const sy of banded ? [-1, 1] : [0]) tool.tube([[cx + w / 2, cy + sy * H * 0.24, w * 0.1], [cx + w / 2 + 0.01, cy + sy * H * 0.24, w * 0.1]], 'dome');
+      if (!banded) tool.tube([[cx + w / 2, cy + w / 2, w * 0.12], [cx + w / 2 + 0.01, cy + w / 2, w * 0.12]], 'dome');
     }
   } else if (motif === 'waves') {
-    for (let j = 0; j < 20; j++) cut(() => { x.beginPath(); for (let i = 0; i <= 128; i++) { const px = (i / 128) * S, py = ((j + 0.5) / 20) * S + Math.sin((i / 128) * TAU * 4 + j * 0.45) * 24; if (i) x.lineTo(px, py); else x.moveTo(px, py); } }, 7);
-  } else if (motif === 'scroll') {
-    x.fillStyle = '#4a4a4a'; x.fillRect(0, 0, S, S);
-    for (let i = 0; i < 26000; i++) { x.fillStyle = r() > 0.5 ? 'rgba(20,20,20,.5)' : 'rgba(120,120,120,.5)'; x.beginPath(); x.arc(r() * S, r() * S, 1.8, 0, TAU); x.fill(); }
-    // a dab is a small domed bead; strings of them model stems and leaves in relief
-    const dab = canvas(64), dx = dab.getContext('2d'), grad = dx.createRadialGradient(32, 32, 0, 32, 32, 31);
-    for (const [at, v, o] of [[0, 244, 1], [0.55, 214, 1], [0.82, 160, 1], [0.93, 40, 1], [1, 30, 0]]) grad.addColorStop(at, `rgba(${v},${v},${v},${o})`);
-    dx.fillStyle = grad; dx.fillRect(0, 0, 64, 64);
-    const bead = (px, py, rr) => wrapped(x, S, px, py, rr, () => x.drawImage(dab, -rr, -rr, rr * 2, rr * 2));
-    const vein = (pts) => wrapped(x, S, pts[0][0], pts[0][1], S * 0.4, () => {
-      for (const [style, width, off] of [['rgba(25,25,25,.9)', 4.5, 0], ['rgba(255,255,255,.7)', 2.5, 3.5]]) {
-        x.strokeStyle = style; x.lineWidth = width; x.beginPath();
-        pts.forEach(([u, v], i) => (i ? x.lineTo(u - pts[0][0] + off, v - pts[0][1] + off) : x.moveTo(off, off)));
-        x.stroke();
+    // breaking waves running one after another over engraved swell lines
+    for (const [cx, cy] of cells) {
+      for (const off of [-s / 4, s / 4]) {
+        const px = cx + off, crest = [];
+        for (let i = 0; i <= 40; i++) { const t = i / 40; crest.push([px - s * 0.3 + t * s * 0.46, cy + s * 0.3 - Math.sin(t * Math.PI * 0.62) * s * 0.5, s * (0.035 + 0.06 * Math.sin(t * Math.PI) ** 0.7)]); }
+        tool.tube(crest, 'flat');
+        tool.volute(px + s * 0.1, cy - s * 0.02, s * 0.17, -Math.PI / 2, 1, s * 0.055, r, { turns: 1.15, leaves: 0 });
+        tool.cut(crest.slice(3, 34).map(([u, v]) => [u, v]), 2.2);
       }
-    });
-    const volute = (cx, cy, R, from, spin, fat) => {
-      const line = [];
-      for (let i = 0; i <= 90; i++) {
-        const t = i / 90, a = from + spin * t * TAU * 1.45, rr = R * (1 - 0.82 * t);
-        const px = cx + rr * Math.cos(a), py = cy + rr * Math.sin(a), w = fat * (1 - 0.62 * t);
-        bead(px, py, w);
-        // lobes of the leaf break out of the back of the stem
-        if (i % 13 === 4 && t < 0.62) for (let k = 0; k < 9; k++) { const u = k / 8, la = a + spin * u * 0.75; bead(cx + (rr + u * fat * 2.6) * Math.cos(la), cy + (rr + u * fat * 2.6) * Math.sin(la), w * (0.95 - u * 0.75)); }
-        if (t < 0.9) line.push([px, py]);
-      }
-      vein(line);
-      bead(cx + R * 0.16 * Math.cos(from), cy + R * 0.16 * Math.sin(from), fat * 0.75);
-    };
-    const n = 3, s = S / n;
-    for (let j = 0; j < n; j++) {
-      const y0 = (j + 0.5) * s, wave = [];
-      for (let i = 0; i <= 240; i++) { const px = (i / 240) * S, py = y0 + Math.sin((i / 240) * TAU * 3 + j * 2.1) * s * 0.2; bead(px, py, 17); wave.push([px, py]); }
-      vein(wave);
-      for (let i = 0; i < 6; i++) {
-        const px = (i + 0.5) * (S / 6), up = i % 2 ? 1 : -1;
-        const py = y0 + Math.sin((px / S) * TAU * 3 + j * 2.1) * s * 0.2;
-        volute(px + (r() - 0.5) * 20, py + up * s * 0.2, s * (0.24 + r() * 0.05), -up * Math.PI / 2, up * (j % 2 ? 1 : -1), 19 + r() * 5);
-      }
+      for (const k of [0.3, 0.38]) { const line = []; for (let i = 0; i <= 48; i++) { const u = cx - s / 2 + (i / 48) * s; line.push([u, cy + s * k + Math.sin((u / s) * TAU * 2) * s * 0.022]); } tool.cut(line, 2.4); }
     }
   } else {
     const floral = motif === 'floral';
-    const n = 4, s = S / n;
-    for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
-      const px = (i + 0.5) * s + (j % 2) * s * 0.5 + (r() - 0.5) * s * 0.15, py = (j + 0.5) * s + (r() - 0.5) * s * 0.15;
-      const spin = (i + j) % 2 ? 1 : -1, t0 = r() * TAU;
-      wrapped(x, S, px, py, s * 1.3, () => {
-        x.rotate(t0);
-        const spiral = (R, turns, from) => () => { x.beginPath(); for (let k = 0; k <= 90; k++) { const t = k / 90, a = from + spin * t * turns * TAU, rr = R * (1 - t * 0.86); if (k) x.lineTo(rr * Math.cos(a), rr * Math.sin(a)); else x.moveTo(rr * Math.cos(a), rr * Math.sin(a)); } };
-        if (floral) {
-          for (let k = 0; k < 6; k++) { const a = (k / 6) * TAU; cut(() => { x.beginPath(); x.moveTo(0, 0); x.quadraticCurveTo(Math.cos(a - 0.6) * s * 0.34, Math.sin(a - 0.6) * s * 0.34, Math.cos(a) * s * 0.4, Math.sin(a) * s * 0.4); x.quadraticCurveTo(Math.cos(a + 0.6) * s * 0.34, Math.sin(a + 0.6) * s * 0.34, 0, 0); }, 6); cut(() => { x.beginPath(); x.moveTo(0, 0); x.lineTo(Math.cos(a) * s * 0.27, Math.sin(a) * s * 0.27); }, 3); }
-          cut(() => { x.beginPath(); x.arc(0, 0, s * 0.08, 0, TAU); }, 6);
-        } else {
-          cut(spiral(s * 0.47, 1.9, 0), 8);
-        }
-        // leaves curling off the stem, each with its hatching
-        for (let k = 0; k < (floral ? 4 : 7); k++) {
-          const a = (k / (floral ? 4 : 7)) * TAU + 0.4, r0 = s * 0.45;
-          const bx = Math.cos(a) * r0, by = Math.sin(a) * r0, tx = Math.cos(a + 0.75 * spin) * r0 * 1.5, ty = Math.sin(a + 0.75 * spin) * r0 * 1.5;
-          cut(() => { x.beginPath(); x.moveTo(bx, by); x.quadraticCurveTo(Math.cos(a + 0.1 * spin) * r0 * 1.55, Math.sin(a + 0.1 * spin) * r0 * 1.55, tx, ty); x.quadraticCurveTo(Math.cos(a + 0.55 * spin) * r0 * 1.02, Math.sin(a + 0.55 * spin) * r0 * 1.02, bx, by); }, 4.5);
-          for (let h = 1; h < 4; h++) cut(() => { x.beginPath(); x.moveTo(lerp(bx, tx, h * 0.2), lerp(by, ty, h * 0.2)); x.lineTo(Math.cos(a + 0.28 * spin) * r0 * (1.14 + h * 0.07), Math.sin(a + 0.28 * spin) * r0 * (1.14 + h * 0.07)); }, 2);
-        }
-      });
+    // rows of a running stem: one on a band, four interlocking on an all-over field
+    const big = banded ? 1 : 1.24, q = s * big, swing = floral ? 0.2 : 0.29, rows = banded ? 1 : 4;
+    for (let j = 0; j < rows; j++) {
+      const cy = (j + 0.5) * s, shift = (j % 2) * s * 0.5, stem = [];
+      for (let i = 0; i <= W / 4; i++) { const u = i * 4; stem.push([u, cy + Math.sin(((u - shift) / s) * Math.PI) * q * swing, q * 0.058]); }
+      tool.tube(stem, 'flat');
+      tool.cut(stem.map(([u, v]) => [u, v]), 2.2, 0.8);
+      for (let i = 0; i < W / s; i++) {
+        const cx = (i + 0.5) * s + shift, R = q * 0.34, fat = q * 0.07;
+        // the stem's crest lies toward `crest`; the volute springs from it and winds into the hollow
+        const crest = i % 2 ? -1 : 1;
+        if (floral && i % 2 === 0) {
+          // a six-petalled flower with a beaded heart
+          const turn = r() * TAU, fy = cy - crest * q * 0.06;
+          for (let k = 0; k < 6; k++) {
+            const a = turn + (k / 6) * TAU, petal = [];
+            for (let q = 0; q <= 10; q++) { const t = q / 10; petal.push([cx + Math.cos(a) * R * 0.95 * t, fy + Math.sin(a) * R * 0.95 * t, R * (0.1 + 0.3 * Math.sin(Math.PI * t ** 0.8))]); }
+            tool.tube(petal, 'dome');
+            tool.cut([[cx + Math.cos(a) * R * 0.3, fy + Math.sin(a) * R * 0.3], [cx + Math.cos(a) * R * 0.8, fy + Math.sin(a) * R * 0.8]], 1.6, 0.7);
+          }
+          tool.tube([[cx, fy, R * 0.26], [cx + 0.01, fy, R * 0.26]], 'dome');
+          for (let k = 0; k < 8; k++) tool.cut([[cx + Math.cos(k * 0.785) * R * 0.14, fy + Math.sin(k * 0.785) * R * 0.14], [cx + Math.cos(k * 0.785) * R * 0.15, fy + Math.sin(k * 0.785) * R * 0.15]], 2.2, 0);
+        } else tool.volute(cx, cy - crest * q * 0.045, R, crest * Math.PI / 2, -crest, fat, r, { turns: 1.5 + r() * 0.12, leaves: floral ? 2 : 3 });
+        // where the stem crosses the middle, a pair of leaves reaches into the two empty corners
+        const bx = cx + s * 0.5, slope = -crest;
+        tool.leaf(bx - s * 0.04, cy - slope * s * 0.02, slope > 0 ? -2.2 : 2.2, q * 0.4, fat * 1.75, slope * 1.0);
+        tool.leaf(bx + s * 0.04, cy + slope * s * 0.02, slope > 0 ? 0.95 : -0.95, q * 0.4, fat * 1.75, slope * 1.0);
+        for (const [dx, dy] of [[-0.3, -0.33], [0.3, 0.33]]) tool.tube([[bx + dx * s, cy + dy * q * slope, q * 0.03], [bx + dx * s + 0.01, cy + dy * q * slope, q * 0.03]], 'dome');
+      }
     }
-    // stippled ground
-    for (let i = 0; i < 9000; i++) { x.fillStyle = 'rgba(30,30,30,.35)'; x.beginPath(); x.arc(r() * S, r() * S, 1.6, 0, TAU); x.fill(); }
+  }
+  if (layout === 'strip') tool.rails(H * 0.055, 3);
+  if (layout === 'panel') {
+    tool.rails(H * 0.08, 3.2);
+    const m = H * 0.08;
+    x.fillStyle = 'rgb(214,214,214)'; x.fillRect(0, 0, m, H); x.fillRect(W - m, 0, m, H);
+    for (const u of [m, W - m]) { x.fillStyle = '#161616'; x.fillRect(u - 1.6, m, 3.2, H - 2 * m); }
   }
   return c;
 });
-const engraveNormal = (motif) => cached(`engrave-n-${motif}`, () => normalsFrom(engraveHeight(motif), 4.2));
-const engraveTint = (motif) => cached(`engrave-c-${motif}`, () => {
-  const c = canvas(1024), x = c.getContext('2d');
-  x.drawImage(engraveHeight(motif), 0, 0); x.globalCompositeOperation = 'screen'; x.fillStyle = '#767676'; x.fillRect(0, 0, 1024, 1024);
-  return c;
+
+/** Normal, colour and roughness of a relief: polished high metal, a dark matted ground. */
+const reliefMaps = (motif, layout) => cached(`relief-maps-${motif}-${layout}`, () => {
+  const src = reliefHeight(motif, layout), { width: w, height: h } = src;
+  const data = src.getContext('2d').getImageData(0, 0, w, h).data;
+  const make = () => { const c = canvas(w, h), g = c.getContext('2d'); return [c, g, g.createImageData(w, h)]; };
+  const [normal, nx, ni] = make(), [tint, tx, ti] = make(), [rough, rx, ri] = make();
+  const wrapY = layout === 'tile', strength = layout === 'tile' ? 5.5 : 4.6;
+  const at = (px, py) => data[((wrapY ? (py + h) % h : clamp(py, 0, h - 1)) * w + ((px + w) % w)) * 4] / 255;
+  for (let y = 0; y < h; y++) {
+    for (let px = 0; px < w; px++) {
+      const i = (y * w + px) * 4, v = data[i] / 255;
+      const dx = (at(px - 1, y) - at(px + 1, y)) * strength, dy = (at(px, y + 1) - at(px, y - 1)) * strength, l = Math.hypot(dx, dy, 1);
+      ni.data[i] = ((dx / l) * 0.5 + 0.5) * 255; ni.data[i + 1] = ((dy / l) * 0.5 + 0.5) * 255; ni.data[i + 2] = ((1 / l) * 0.5 + 0.5) * 255; ni.data[i + 3] = 255;
+      const up = smooth(clamp((v - 0.3) / 0.34, 0, 1));
+      // the ground sits in shadow and keeps the dulled colour metal has at the bottom of a cut
+      const shade = lerp(0.62, 1, up) * (0.9 + 0.1 * v) * 255;
+      ti.data[i] = shade; ti.data[i + 1] = shade * lerp(0.95, 1, up); ti.data[i + 2] = shade * lerp(0.88, 1, up); ti.data[i + 3] = 255;
+      const q = lerp(0.55, 0.14, up) * 255;
+      ri.data[i] = q; ri.data[i + 1] = q; ri.data[i + 2] = q; ri.data[i + 3] = 255;
+    }
+  }
+  nx.putImageData(ni, 0, 0); tx.putImageData(ti, 0, 0); rx.putImageData(ri, 0, 0);
+  return { normal, tint, rough };
 });
-/** Turns a metal into its engraved version. UVs are in centimetres; one tile covers `tile` mm. */
-function engrave(bag, material, motif, tile = 9) {
-  const m = material.clone(); bag.push(m);
-  m.map = texture(bag, engraveTint(motif), { repeat: 10 / tile, srgb: true });
-  m.normalMap = texture(bag, engraveNormal(motif), { repeat: 10 / tile });
-  m.normalScale = new Vector2(1.15, 1.15);
-  m.roughnessMap = null; m.anisotropy = 0; m.roughness = Math.max(0.2, material.roughness * 0.6);
+
+/**
+ * Turns a metal into its engraved version. `layout` says how the part is unwrapped: strips and
+ * panels carry their own 0..1 coordinates; a tile covers `tile` mm of a surface mapped in centimetres.
+ */
+const engravedOnce = new WeakMap();
+function engrave(bag, material, motif, layout = 'tile', tile = 7, repeat) {
+  if (!engravedOnce.has(bag)) engravedOnce.set(bag, new Map());
+  const id = `${material.uuid}-${motif}-${layout}-${tile}-${repeat}`, seen = engravedOnce.get(bag);
+  if (seen.has(id)) return seen.get(id);
+  const maps = reliefMaps(motif, layout), m = material.clone(); bag.push(m);
+  seen.set(id, m);
+  const opts = (srgb) => ({ repeat: repeat ?? (layout === 'tile' ? 10 / tile : 1), srgb });
+  m.map = texture(bag, maps.tint, opts(true));
+  m.normalMap = texture(bag, maps.normal, opts(false));
+  m.roughnessMap = texture(bag, maps.rough, opts(false));
+  m.normalScale = new Vector2(1.25, 1.25);
+  m.anisotropy = 0; m.roughness = 1;
   return m;
 }
 
@@ -363,19 +525,25 @@ function outline(shape, a, b, corner) {
 }
 
 /** Rings of the outline joined into a surface: profile is [[inset, z], ...] from half sizes A, B. */
-function loft(shape, A, B, profile, { planar = true, corner } = {}) {
+function loft(shape, A, B, profile, { planar = true, corner, strip = false } = {}) {
   const rc = corner ?? A * ({ cushion: 0.42, square: 0.2, rectangular: 0.14 }[shape] ?? 0);
   const rings = profile.map(([inset, z]) => ({ z, pts: outline(shape, A - inset, B - inset, rc - inset) }));
   const n = rings[0].pts.length, pos = [], uv = [], idx = [];
   let v = 0;
+  // a strip is unwrapped for a running border: a whole number of repeats round, 0..1 across
+  const across = profile.reduce((sum, q, k) => sum + (k ? Math.hypot(q[0] - profile[k - 1][0], q[1] - profile[k - 1][1]) : 0), 0) || 1;
+  const round_ = rings[0].pts.reduce((sum, q, i) => sum + q.distanceTo(rings[0].pts[(i + 1) % n]), 0);
+  const repeats = Math.max(2, Math.round(round_ / (across * (across < 3 ? 9 : 6))));
   rings.forEach((ring, k) => {
     if (k) v += Math.hypot(profile[k][0] - profile[k - 1][0], profile[k][1] - profile[k - 1][1]);
+    const own = strip ? ring.pts.reduce((sum, q, i) => sum + q.distanceTo(ring.pts[(i + 1) % n]), 0) : 1;
     let u = 0;
     for (let i = 0; i <= n; i++) {
       const p = ring.pts[i % n];
       if (i) u += p.distanceTo(ring.pts[i - 1]);
       pos.push(p.x, p.y, ring.z);
-      uv.push(planar ? p.x * 0.1 : u * 0.1, planar ? p.y * 0.1 : v * 0.1);
+      if (strip) uv.push((u / own) * repeats, 1 - v / across);
+      else uv.push(planar ? p.x * 0.1 : u * 0.1, planar ? p.y * 0.1 : v * 0.1);
     }
   });
   for (let k = 0; k < rings.length - 1; k++) {
@@ -577,6 +745,49 @@ function ribbon(pts, width) {
 }
 
 /**
+ * A bridge worked like a leaf: a ribbon along `pts` with lobes swelling from the outside of its
+ * curve, a crowned face for the graver and a wide polished bevel down each edge.
+ * Returns the face, bevel and wall as separate surfaces so their edges stay crisp.
+ */
+function carvedRibbon(pts, widthAt, z, h, bevelMax = 0.28, lobes = 3) {
+  const n = pts.length, st = [];
+  let length = 0, bend = 0;
+  for (let i = 1; i < n - 1; i++) bend += (pts[i].x - pts[i - 1].x) * (pts[i + 1].y - pts[i].y) - (pts[i].y - pts[i - 1].y) * (pts[i + 1].x - pts[i].x);
+  const outer = bend > 0 ? -1 : 1; // the side away from the centre of the curl
+  for (let i = 0; i < n; i++) {
+    const p = pts[i], a = pts[Math.max(0, i - 1)], b = pts[Math.min(n - 1, i + 1)], t = i / (n - 1);
+    const tx = b.x - a.x, ty = b.y - a.y, l = Math.hypot(tx, ty) || 1, w = widthAt(t) / 2;
+    if (i) length += p.distanceTo(pts[i - 1]);
+    // scalloped lobes, each a little smaller than the last, dying out before the tip
+    const lobe = lobes ? Math.max(0, Math.sin(Math.PI * lobes * clamp((t - 0.1) / 0.66, 0, 1))) ** 0.7 * (1 - t) * 0.62 : 0;
+    st.push({ p, nx: ty / l, ny: -tx / l, w, grow: w * lobe, u: length });
+  }
+  const mean = st.reduce((sum, q) => sum + q.w * 2, 0) / n;
+  const face = { pos: [], uv: [], idx: [] }, edge = { pos: [], uv: [], idx: [] }, wall = { pos: [], uv: [], idx: [] };
+  const quad = (o, cols, i) => { if (!i) return; const k = i * cols; for (let c = 0; c < cols - 1; c++) o.idx.push(k - cols + c, k + c, k + c + 1, k - cols + c, k + c + 1, k - cols + c + 1); };
+  st.forEach((q, i) => {
+    const wr = q.w + (outer > 0 ? q.grow : 0), wl = q.w + (outer < 0 ? q.grow : 0), bev = Math.min(bevelMax, q.w * 0.42);
+    const at = (off, zz) => [q.p.x + q.nx * off, q.p.y + q.ny * off, zz];
+    const u = q.u / (mean * 6);
+    // face: from bevel line to bevel line over a low crown
+    [[-(wl - bev), 0, 0], [-(wl - bev) * 0.5, 0.05, 0.25], [0, 0.075, 0.5], [(wr - bev) * 0.5, 0.05, 0.75], [wr - bev, 0, 1]].forEach(([off, lift, v]) => { face.pos.push(...at(off, z + lift * Math.min(1, q.w))); face.uv.push(u, v); });
+    quad(face, 5, i);
+    for (const [sgn, wd] of [[-1, wl], [1, wr]]) {
+      edge.pos.push(...at(sgn * (wd - bev), z), ...at(sgn * wd, z - bev)); edge.uv.push(u, 0, u, 1);
+      wall.pos.push(...at(sgn * wd, z - bev), ...at(sgn * wd, z - h)); wall.uv.push(u, 0, u, 1);
+    }
+    if (i) for (const o of [edge, wall]) { const k = i * 4; o.idx.push(k - 4, k - 3, k + 1, k - 4, k + 1, k, k - 2, k + 2, k + 3, k - 2, k + 3, k - 1); }
+  });
+  return [face, edge, wall].map((o) => {
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(o.pos, 3));
+    g.setAttribute('uv', new THREE.Float32BufferAttribute(o.uv, 2));
+    g.setIndex(o.idx); g.computeVertexNormals();
+    return g;
+  });
+}
+
+/**
  * Acanthus scrollwork inside a disc: strong stems first, then volutes budding from metal already
  * there, each kept only if it finds open space. `keep` are circles that must stay clear.
  */
@@ -618,31 +829,63 @@ function scrollwork(r, stems, keep, seed, { clip } = {}) {
   return out;
 }
 
-/** Brilliant-cut stone of radius 1, flat facets, table up (+Z). */
+/**
+ * A cut stone is a convex solid, so it is fully described by the planes of its facets,
+ * [nx, ny, nz, distance]. From them come both the mesh and the list the shader traces light through.
+ */
+function cutStone(planes) {
+  const tris = [];
+  planes.forEach((P, i) => {
+    const n = new Vector3(P[0], P[1], P[2]), o = n.clone().multiplyScalar(P[3]);
+    const u = new Vector3().crossVectors(n, Math.abs(n.z) < 0.9 ? new Vector3(0, 0, 1) : new Vector3(1, 0, 0)).normalize(), v = new Vector3().crossVectors(n, u);
+    let poly = [[-4, -4], [4, -4], [4, 4], [-4, 4]].map(([a, b]) => o.clone().addScaledVector(u, a).addScaledVector(v, b));
+    planes.forEach((Q, j) => {
+      if (i === j || poly.length < 3) return;
+      const m = new Vector3(Q[0], Q[1], Q[2]), out = [];
+      poly.forEach((p, k) => {
+        const q = poly[(k + 1) % poly.length], dp = m.dot(p) - Q[3], dq = m.dot(q) - Q[3];
+        if (dp <= 0) out.push(p);
+        if (dp * dq < 0) out.push(p.clone().lerp(q, dp / (dp - dq)));
+      });
+      poly = out;
+    });
+    for (let k = 1; k < poly.length - 1; k++) tris.push([poly[0], poly[k], poly[k + 1]].map((p) => [p.x, p.y, p.z]));
+  });
+  const geometry = kept(facets(tris));
+  geometry.userData.planes = planes.map((P) => new THREE.Vector4(...P));
+  return geometry;
+}
+/** A facet tilted `incl` degrees from the table, facing azimuth `az`, passing through a point. */
+const facetPlane = (az, incl, through) => {
+  const n = [Math.sin(rad(incl)) * Math.cos(rad(az)), Math.sin(rad(incl)) * Math.sin(rad(az)), Math.cos(rad(incl))];
+  return [...n, n[0] * through[0] + n[1] * through[1] + n[2] * through[2]];
+};
+/** Round brilliant of girdle radius 1, table up (+Z): the classic 57 facets, at their proper angles. */
 function brilliant() {
   return cached('brilliant', () => {
-    const ring = (r, z, off) => Array.from({ length: 8 }, (_, i) => [r * Math.cos(((i + off) / 8) * TAU), r * Math.sin(((i + off) / 8) * TAU), z]);
-    const table = ring(0.54, 0.46, 0), star = ring(0.8, 0.3, 0.5), girdle = Array.from({ length: 16 }, (_, i) => [Math.cos((i / 16) * TAU), Math.sin((i / 16) * TAU), 0.08]);
-    const tris = [];
+    const planes = [[0, 0, 1, 0.33]], on = (az, k, z) => [k * Math.cos(rad(az)), k * Math.sin(rad(az)), z];
     for (let i = 0; i < 8; i++) {
-      const j = (i + 1) % 8, g0 = girdle[i * 2], g1 = girdle[i * 2 + 1], g2 = girdle[(i * 2 + 2) % 16];
-      tris.push([[0, 0, 0.46], table[i], table[j]], [table[i], star[i], table[j]], [table[i], g0, star[i]], [star[i], g0, g1], [star[i], g1, g2], [table[j], star[i], g2]);
-      for (const [p, q] of [[g0, g1], [g1, g2]]) tris.push([p, [0, 0, -0.75], q]);
+      planes.push(facetPlane(i * 45, 34.5, on(i * 45, 1, 0.025)));           // bezel mains
+      planes.push(facetPlane(i * 45 + 22.5, 21, on(i * 45 + 22.5, 0.535, 0.33))); // stars
+      planes.push(facetPlane(i * 45, 180 - 40.8, on(i * 45, 1, -0.025)));    // pavilion mains
     }
-    return kept(facets(tris));
+    for (let i = 0; i < 16; i++) {
+      planes.push(facetPlane(i * 22.5 + 11.25, 42, on(i * 22.5 + 11.25, 0.992, 0.025)));        // upper girdle
+      planes.push(facetPlane(i * 22.5 + 11.25, 180 - 42.6, on(i * 22.5 + 11.25, 0.992, -0.025))); // lower girdle
+    }
+    return cutStone(planes);
   });
 }
-/** Step-cut baguette spanning 1 x 1, table up. */
+/** Step-cut baguette spanning 1 x 1, table up: two steps on the crown, three below. */
 function baguette() {
   return cached('baguette', () => {
-    const rect = (w, h, z) => [[-w, -h, z], [w, -h, z], [w, h, z], [-w, h, z]];
-    const rings = [rect(0.5, 0.5, 0), rect(0.4, 0.43, 0.18), rect(0.28, 0.33, 0.3)];
-    const tris = [];
-    for (let k = 0; k < 2; k++) for (let i = 0; i < 4; i++) { const j = (i + 1) % 4; tris.push([rings[k][i], rings[k][j], rings[k + 1][j]], [rings[k][i], rings[k + 1][j], rings[k + 1][i]]); }
-    const [a, b, c, d] = rings[2];
-    tris.push([a, b, c], [a, c, d]);
-    for (let i = 0; i < 4; i++) tris.push([rings[0][(i + 1) % 4], rings[0][i], [0, 0, -0.35]]);
-    return kept(facets(tris));
+    const planes = [[0, 0, 1, 0.26]];
+    for (let i = 0; i < 4; i++) {
+      const az = i * 90, on = (k, z) => [k * Math.cos(rad(az)), k * Math.sin(rad(az)), z];
+      planes.push(facetPlane(az, 58, on(0.5, 0)), facetPlane(az, 36, on(0.44, 0.1)));
+      planes.push(facetPlane(az, 180 - 58, on(0.5, 0)), facetPlane(az, 180 - 44, on(0.4, -0.16)), facetPlane(az, 180 - 30, on(0.25, -0.3)));
+    }
+    return cutStone(planes);
   });
 }
 
@@ -657,11 +900,14 @@ function studio(renderer) {
     fragmentShader: `varying vec3 vP;
       void main(){
         vec3 d = normalize(vP);
-        float v = mix(0.045, 0.16, smoothstep(-0.8, 0.0, d.y));
-        v = mix(v, 0.4, smoothstep(0.0, 0.9, d.y));
-        // the sweep behind the camera: bright upper left, falling off to lower right
-        float front = smoothstep(0.35, 1.0, d.z);
-        v = mix(v, clamp(0.36 - 0.8 * d.x + 0.95 * d.y, 0.06, 0.95), front);
+        float v = mix(0.05, 0.2, smoothstep(-0.8, 0.0, d.y));
+        v = mix(v, 0.55, smoothstep(0.0, 0.9, d.y));
+        // the light tent behind the camera: a broad glow, brightest upper left, dying away lower right,
+        // so polished metal turned to the lens runs from white through its own colour into shadow
+        float front = smoothstep(0.2, 0.95, d.z);
+        float tent = clamp(0.8 - 1.15 * d.x + 1.35 * d.y, 0.07, 2.6);
+        tent *= 0.82 + 0.18 * sin(d.x * 9.0 + d.y * 4.0);
+        v = mix(v, tent, front);
         gl_FragColor = vec4(v * vec3(1.04, 0.99, 0.93), 1.0);
       }`,
   }));
@@ -705,7 +951,8 @@ const GOLD = /gold-yellow|gold-rose|gold-red|bronze/;
 const caseColor = (d) => {
   if (d.coating === 'dlc-black') return '#34363b';
   if (d.coating === 'pvd-gold') return '#e8be62';
-  return { 'steel-316l': '#cbcdd0', 'steel-904l': '#d8dadd', 'titanium-2': '#9d9b95', 'titanium-5': '#aaa8a2', bronze: '#c08a55', 'gold-yellow': '#f3bd5c', 'gold-rose': '#ebad8a', 'gold-red': '#d98f6c', 'gold-white': '#dedad0', platinum: '#e1e3e8', ceramic: '#1d1e22', 'forged-carbon': '#3b3d44' }[d.caseMaterial] ?? '#cbcdd0';
+  // measured normal-incidence reflectance of each metal, as sRGB
+  return { 'steel-316l': '#c8c9cb', 'steel-904l': '#d3d5d8', 'titanium-2': '#a39f98', 'titanium-5': '#b0aca5', bronze: '#c9905a', 'gold-yellow': '#ffd27d', 'gold-rose': '#f6bd9c', 'gold-red': '#ea9f7c', 'gold-white': '#e9e6dc', platinum: '#dcd8d0', ceramic: '#1d1e22', 'forged-carbon': '#3b3d44' }[d.caseMaterial] ?? '#c8c9cb';
 };
 
 function materialKit(d, bag) {
@@ -913,7 +1160,7 @@ function backMovement(kit, bag, { R, depth, gilt, auto, vph, engraved }) {
   geneva.rotation = 0.62;
   const tone = gilt ? '#e6c27a' : '#cdd0d6';
   let bridge = kit.physical({ color: tone, metalness: 1, roughness: 0.44, roughnessMap: geneva, anisotropy: 0.5, anisotropyRotation: 0.62 });
-  if (engraved) bridge = engrave(bag, bridge, engraved, 7);
+  if (engraved) bridge = engrave(bag, bridge, engraved, 'tile', 6.5);
   const plate = kit.physical({ color: tone, metalness: 1, roughness: 0.5, roughnessMap: texture(bag, perlageCanvas(), { repeat: 1.7 }) });
   const anglage = kit.metal(gilt ? '#ffe0a0' : '#eef0f4', 'polished');
   const brass = kit.metal('#e0b765', 'satin');
@@ -981,7 +1228,8 @@ function skeletonMovement(kit, bag, { R, d, vph, engraved, closed, seed = 11 }) 
     roughnessMap: d.bridgeFinish === 'grained' ? texture(bag, brushCanvas('h'), { repeat: 1.4 }) : null,
     normalMap: d.bridgeFinish === 'frosted' ? texture(bag, speckNormal(), { repeat: 3.4 }) : null,
   });
-  if (engraved || scroll) face = engrave(bag, face, engraved || 'scroll', 4.2);
+  const plain = face;
+  if (engraved || scroll) face = engrave(bag, face, engraved || 'scroll', 'tile', 5);
   const anglage = kit.metal(bright, 'polished', { roughness: 0.09 });
   const plate = kit.physical({ color: mixHex(tone, '#24262c', 0.62), metalness: 1, roughness: 0.45, roughnessMap: texture(bag, perlageCanvas(), { repeat: 1.9 }) });
   const plateEdge = kit.metal(mixHex(tone, '#50525a', 0.3), 'satin');
@@ -1025,15 +1273,16 @@ function skeletonMovement(kit, bag, { R, d, vph, engraved, closed, seed = 11 }) 
     ];
     const keep = [[balance[0], balance[1], R * 0.36], [bar[0], bar[1], R * 0.2]];
     const curls = scrollwork(R, stems, keep, seed);
+    const chased = engrave(bag, plain, engraved || 'scroll', 'strip');
+    const wallMat = kit.metal(mixHex(tone, '#3a2c18', 0.35), 'satin');
     curls.forEach(({ pts, w0, w1 }, i) => {
-      const z = -0.32 - (i % 4) * 0.09 - (i >= stems.length ? 0.14 : 0);
-      part(ribbon(pts, (t) => lerp(w0, w1, t)), z, 0.62, [face, anglage], Math.min(0.28, w1 * 0.42));
-      const eye = pts.at(-1);
-      part(circleShape(eye.x, eye.y, w1 * 0.95), z + 0.06, 0.6, [face, anglage], Math.min(0.2, w1 * 0.4));
-      // the raised bead an engraver leaves along the spine of each curl
-      const spine = new THREE.CatmullRomCurve3(pts.map((p) => new Vector3(p.x, p.y, z - 0.015)));
-      mesh(g, new THREE.TubeGeometry(spine, pts.length * 2, Math.max(0.07, w1 * 0.19), 8), anglage);
-      if (i >= stems.length && i % 5 === 0) jewels.jewel(g, eye.x, eye.y, z + 0.12, Math.max(0.3, w1 * 0.4));
+      const z = -0.32 - (i % 4) * 0.09 - (i >= stems.length ? 0.14 : 0), stem = i < stems.length;
+      const [top, bevel, wall] = carvedRibbon(pts, (t) => lerp(w0, w1, t), z, 0.62, 0.3, stem ? 0 : 3);
+      mesh(g, top, chased); mesh(g, bevel, anglage); mesh(g, wall, wallMat);
+      // each curl closes on a polished bead, as a chaser leaves it
+      const eye = pts.at(-1), er = w1 * (stem ? 0.75 : 0.98);
+      mesh(g, lathe([[er, z - 0.62], [er, z - 0.12], [er * 0.86, z + 0.06], [er * 0.5, z + 0.2], [0.01, z + 0.24]], 28), anglage, { position: [eye.x, eye.y, 0] });
+      if (i >= stems.length && i % 5 === 0) jewels.jewel(g, eye.x, eye.y, z + 0.2, Math.max(0.3, w1 * 0.4));
     });
     part(annulus(R * 0.93, R * 1.01), -0.3, 0.7);
   } else {
@@ -1415,7 +1664,7 @@ function buildIndices(o) {
     mesh(g, facets(tris), metalMat);
   };
   const roman = ['XII', 'I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X', 'XI'];
-  const gem = gemIndices ? gemMaterial(d, kit) : null;
+  const hourStones = [];
   for (let h = 0; h < 12; h++) {
     if (occupied.has(h || 12)) continue;
     const deg = h * 30;
@@ -1424,8 +1673,11 @@ function buildIndices(o) {
     if (gemIndices) {
       const size = Math.max(0.5, d.gemSize / 2);
       const [px, py] = clock(corner - (ring ? ring.width * 0.6 : 2.2), deg);
-      mesh(root, lathe([[size * 1.35, 0], [size * 1.25, 0.35], [size * 1.02, 0.42], [size * 0.95, 0.25]], 40), kit.metal(GOLD.test(d.caseMaterial) ? kit.color : '#e4e7ee', 'polished'), { position: [px, py, z] });
-      const s = mesh(root, brilliant().clone(), gem, { position: [px, py, z + 0.34] }); s.scale.setScalar(size);
+      // a polished collet with four claws over the girdle
+      const collet = kit.metal(GOLD.test(d.caseMaterial) ? kit.color : '#e4e7ee', 'polished');
+      mesh(root, lathe([[size * 1.3, 0], [size * 1.22, 0.3], [size * 1.04, 0.38], [size * 0.98, 0.2]], 40), collet, { position: [px, py, z] });
+      for (let k = 0; k < 4; k++) mesh(root, new THREE.SphereGeometry(size * 0.2, 12, 8), collet, { position: [px + size * 0.98 * Math.cos(k * Math.PI / 2 + rad(deg) + 0.785), py + size * 0.98 * Math.sin(k * Math.PI / 2 + rad(deg) + 0.785), z + 0.42] });
+      hourStones.push({ p: [px, py, z + 0.36], s: size });
       continue;
     }
     if (/arabic|breguet|roman|hebrew/.test(d.markers) || ring) {
@@ -1470,6 +1722,7 @@ function buildIndices(o) {
       if (lumeMat) { const [u, v] = clock(edge(deg) - 0.75, deg); mesh(root, new THREE.SphereGeometry(0.2, 12, 8), lumeMat, { position: [u, v, z] }); }
     }
   }
+  if (hourStones.length) setStones(root, brilliant(), gemMaterial(d, kit), hourStones);
 }
 
 /* ───────────────────────── hands ───────────────────────── */
@@ -1565,10 +1818,90 @@ function makeHand({ kit, mats, style, length: L, width: w, hour, lume, tail }) {
 
 /* ───────────────────────── bezel, stones ───────────────────────── */
 
-function gemMaterial(d, kit) {
+/**
+ * Light is followed through the stone itself: it bends in at the facet it meets, bounces inside
+ * off the pavilion wherever it strikes beyond the critical angle, and leaves split into colours.
+ * What it carries out is the studio it finally escapes toward, so each facet is its own small
+ * window, bright or black: the scintillation of a cut stone.
+ */
+function gemMaterial(d, kit, geometry = brilliant()) {
   const diamond = d.gem.includes('diamond');
-  const color = d.gem === 'sapphire' ? '#2b62e8' : d.gem === 'ruby' ? '#e0173f' : '#ffffff';
-  return kit.physical({ color, metalness: 1, roughness: 0.0, flatShading: true, envMapIntensity: diamond ? 1.9 : 2.2, iridescence: diamond ? 0.35 : 0, emissive: diamond ? new Color('#20242a') : new Color(color).multiplyScalar(0.12) });
+  const planes = geometry.userData.planes;
+  // absorption per unit of path, the colour the stone keeps back
+  const soak = d.gem === 'sapphire' ? new Vector3(2.6, 1.5, 0.12) : d.gem === 'ruby' ? new Vector3(0.1, 3.4, 2.6) : new Vector3(0.012, 0.008, 0.004);
+  const m = kit.physical({ color: '#ffffff', metalness: 1, roughness: 0, flatShading: true, side: THREE.FrontSide, envMapIntensity: diamond ? 3.8 : 3.4 });
+  m.defines = { ...m.defines, GEM_N: planes.length };
+  m.onBeforeCompile = (shader) => {
+    Object.assign(shader.uniforms, { uGemPlanes: { value: planes }, uGemSoak: { value: soak }, uGemSeat: { value: new Color(GOLD.test(kit.caseKey) ? kit.color : '#eceef2').multiplyScalar(0.85) }, uGemIor: { value: diamond ? 2.42 : 1.77 }, uGemFire: { value: diamond ? 0.05 : 0.02 } });
+    shader.vertexShader = `varying vec3 vGemP; varying vec3 vGemEye; varying mat3 vGemM;\n${shader.vertexShader}`.replace('#include <begin_vertex>', `#include <begin_vertex>
+      {
+        mat4 gm = modelMatrix;
+        #ifdef USE_INSTANCING
+          gm = modelMatrix * instanceMatrix;
+        #endif
+        vGemP = position; vGemEye = (inverse(gm) * vec4(cameraPosition, 1.0)).xyz; vGemM = mat3(gm);
+      }`);
+    shader.fragmentShader = shader.fragmentShader.replace('void main() {', `
+      uniform vec4 uGemPlanes[GEM_N]; uniform vec3 uGemSoak, uGemSeat; uniform float uGemIor, uGemFire;
+      varying vec3 vGemP; varying vec3 vGemEye; varying mat3 vGemM;
+      #ifdef ENVMAP_TYPE_PMREM
+      // light leaving through the underside meets the polished seat of the setting and is thrown back up
+      vec3 gemSky(vec3 dir) {
+        float under = smoothstep(0.05, -0.25, dir.z);
+        vec3 up = vec3(dir.xy, abs(dir.z));
+        vec3 sky = textureLod(envMap, envMapRotation * normalize(vGemM * up), roughnessToMip(mix(0.0, 0.35, under))).rgb;
+        return (sky * mix(vec3(1.0), uGemSeat, under) + 0.035) * envMapIntensity;
+      }
+      float gemFresnel(float c, float ior) { float r = (ior - 1.0) / (ior + 1.0); r *= r; return r + (1.0 - r) * pow(1.0 - clamp(c, 0.0, 1.0), 5.0); }
+      vec3 gemTrace() {
+        vec3 rd = normalize(vGemP - vGemEye), n = vec3(0.0, 0.0, 1.0);
+        float best = -1e9;
+        for (int i = 0; i < GEM_N; i++) { float h = dot(uGemPlanes[i].xyz, vGemP) - uGemPlanes[i].w; if (h > best) { best = h; n = uGemPlanes[i].xyz; } }
+        if (dot(n, rd) > 0.0) n = -n;
+        float F = gemFresnel(dot(-rd, n), uGemIor);
+        vec3 col = F * gemSky(reflect(rd, n));
+        vec3 dir = refract(rd, n, 1.0 / uGemIor), pos = vGemP;
+        float carry = 1.0 - F, path = 0.0;
+        for (int b = 0; b < 6; b++) {
+          float t = 1e9; vec3 m = n;
+          for (int i = 0; i < GEM_N; i++) {
+            float dn = dot(uGemPlanes[i].xyz, dir);
+            if (dn > 1e-4) { float ti = (uGemPlanes[i].w - dot(uGemPlanes[i].xyz, pos)) / dn; if (ti < t) { t = ti; m = uGemPlanes[i].xyz; } }
+          }
+          t = max(t, 0.0); pos += dir * t; path += t;
+          vec3 leave = refract(dir, -m, uGemIor);
+          if (dot(leave, leave) > 0.5) {
+            float Fb = gemFresnel(dot(leave, m), uGemIor);
+            vec3 red = refract(dir, -m, uGemIor - uGemFire), blue = refract(dir, -m, uGemIor + uGemFire);
+            vec3 sky = vec3(gemSky(dot(red, red) > 0.5 ? red : leave).r, gemSky(leave).g, gemSky(dot(blue, blue) > 0.5 ? blue : leave).b);
+            col += carry * (1.0 - Fb) * exp(-uGemSoak * path) * sky;
+            carry *= Fb;
+          }
+          if (carry < 0.02) break;
+          dir = reflect(dir, m);
+        }
+        return col + carry * exp(-uGemSoak * path) * gemSky(dir);
+      }
+      #endif
+      void main() {`).replace('#include <opaque_fragment>', `#include <opaque_fragment>
+      #ifdef ENVMAP_TYPE_PMREM
+        gl_FragColor.rgb = gemTrace();
+      #endif`);
+  };
+  m.customProgramCacheKey = () => `gem-${planes.length}`;
+  return m;
+}
+
+/** Stones as one instanced mesh, each set from { p: [x, y, z], s: scale or [sx, sy, sz], turn, tilt }. */
+function setStones(root, geometry, material, list, seed = 13) {
+  const stones = new THREE.InstancedMesh(geometry, material, list.length), o = new THREE.Object3D(), rr = noise(seed);
+  list.forEach(({ p, s, turn = rr() * TAU, tilt = 0.1 }, i) => {
+    o.position.set(...p); o.scale.set(...[].concat(s, s, s).slice(0, 3)); o.rotation.set((rr() - 0.5) * tilt, (rr() - 0.5) * tilt, turn);
+    o.updateMatrix(); stones.setMatrixAt(i, o.matrix);
+  });
+  stones.castShadow = true; stones.receiveShadow = true;
+  root.add(stones);
+  return stones;
 }
 
 /** Points by arc length round an outline. */
@@ -1589,8 +1922,8 @@ function trackOf(pts) {
 function buildBezel({ d, x, root, kit, bag, shape, shaped, a, b, bA, bB, zCase, zBezel, texSize, engraved }) {
   const W = bA - a, height = zBezel - zCase;
   const corner = shaped ? a * 0.13 + x.bezelWidth : undefined;
-  const carve = (m) => (engraved ? engrave(bag, m, engraved, 8) : m);
-  const lp = (profile, mat, planar = true) => mesh(root, loft(shape, bA, bB, profile, { planar, corner }), mat);
+  const carve = (m) => (engraved ? engrave(bag, m, engraved, 'strip') : m);
+  const lp = (profile, mat, planar = true) => mesh(root, loft(shape, bA, bB, profile, { planar, corner, strip: Boolean(engraved) && mat !== kit.polished && mat !== kit.bevel && mat !== kit.side && mat !== kit.top }), mat);
   const inner = Math.max(0.25, W - (shaped ? 0.35 : 0.3));
   const seatR = Math.min(a + 0.75, bA - 0.2);
   const bead = (inset, z, tube, mat = kit.polished) => mesh(root, new THREE.TubeGeometry(new THREE.CatmullRomCurve3(outline(shape, bA - inset, bB - inset, corner && corner - inset).map((p) => new Vector3(p.x, p.y, z)), true), 320, tube, 12, true), mat);
@@ -1624,7 +1957,7 @@ function buildBezel({ d, x, root, kit, bag, shape, shaped, a, b, bA, bB, zCase, 
     lp([[0, zCase], [0, zCase + height * 0.35], [0.18, zCase + height * 0.45]], kit.side, false);
     lp([[0.18, zCase + height * 0.45], [s, zCase + height * 0.5]], carve(kit.top));
     lp([[s, zCase + height * 0.5], [s + 0.05, zCase + height * 0.8], [s + 0.22, zCase + height * 0.88]], kit.polished, false);
-    lp([[s + 0.22, zCase + height * 0.88], [s * 2, zCase + height * 0.9]], carve(kit.polished));
+    lp([[s + 0.22, zCase + height * 0.88], [s * 2, zCase + height * 0.9]], carve(kit.bevel));
     lp([[s * 2, zCase + height * 0.9], [s * 2 + 0.05, zBezel + 0.15], [s * 2 + 0.25, zBezel + 0.28]], kit.polished, false);
     lp([[s * 2 + 0.25, zBezel + 0.28], [inner, zBezel + 0.2], [inner + 0.15, zBezel - 0.3]], kit.polished);
     return;
@@ -1682,24 +2015,27 @@ function buildBezel({ d, x, root, kit, bag, shape, shaped, a, b, bA, bB, zCase, 
     const baguettes = d.gemSetting === 'baguette';
     const n = baguettes ? Math.round(track.total / 1.55) : x.gemCount;
     const r = Math.min(d.gemSize, track.total / n - 0.04, W - 0.55) / 2;
-    const stones = new THREE.InstancedMesh(baguettes ? baguette() : brilliant(), gemMaterial(d, kit), n);
-    const prongs = baguettes ? null : new THREE.InstancedMesh(new THREE.SphereGeometry(1, 16, 10), kit.metal(GOLD.test(d.caseMaterial) ? kit.color : '#e4e7ee', 'polished'), n * 2);
-    const o = new THREE.Object3D(), rr = noise(61);
+    const cut = baguettes ? baguette() : brilliant(), list = [], beads = [];
+    const setting = kit.metal(GOLD.test(kit.caseKey) ? kit.color : '#eceef2', 'polished');
     for (let i = 0; i < n; i++) {
       const p = track.at((i + 0.5) / n), t = track.tangent((i + 0.5) / n);
-      o.position.set(p.x, p.y, zBezel - 0.08);
-      if (baguettes) { o.rotation.set(0, 0, Math.atan2(t.y, t.x)); o.scale.set(track.total / n - 0.09, W - 0.75, 1); }
-      else { o.scale.setScalar(r); o.rotation.set((rr() - 0.5) * 0.12, (rr() - 0.5) * 0.12, rr() * TAU); }
-      o.updateMatrix();
-      stones.setMatrixAt(i, o.matrix);
-      if (!prongs) continue;
-      const q = track.at((i + 1) / n), u = track.tangent((i + 1) / n);
-      [1, -1].forEach((s, j) => {
-        o.position.set(q.x - u.y * s * r * 0.72, q.y + u.x * s * r * 0.72, zBezel + r * 0.14); o.scale.setScalar(r * 0.27); o.rotation.set(0, 0, 0); o.updateMatrix();
-        prongs.setMatrixAt(i * 2 + j, o.matrix);
-      });
+      if (baguettes) list.push({ p: [p.x, p.y, zBezel - 0.3], s: [track.total / n - 0.07, W - 0.72, 0.95], turn: Math.atan2(t.y, t.x), tilt: 0.02 });
+      else {
+        list.push({ p: [p.x, p.y, zBezel - 0.05 - r * 0.33], s: r, tilt: 0.09 });
+        // two grains raised from the rail on each side hold neighbouring stones between them
+        const q = track.at((i + 1) / n), u = track.tangent((i + 1) / n);
+        for (const sgn of [1, -1]) beads.push({ p: [q.x - u.y * sgn * r * 0.74, q.y + u.x * sgn * r * 0.74, zBezel - 0.02], s: r * 0.3 });
+      }
     }
-    for (const m of [stones, prongs]) if (m) { m.castShadow = true; root.add(m); }
+    setStones(root, cut, gemMaterial(d, kit, cut), list, 61);
+    if (!baguettes) {
+      // millegrain: a row of tiny beads rolled along both edges of the setting
+      for (const inset of [0.3, inner - 0.02]) {
+        const edge = trackOf(outline(shape, bA - inset, bB - inset, corner && corner - inset)), count = Math.round(edge.total / 0.34);
+        for (let i = 0; i < count; i++) { const q = edge.at(i / count); beads.push({ p: [q.x, q.y, zBezel], s: 0.14 }); }
+      }
+      setStones(root, cached('bead', () => kept(new THREE.SphereGeometry(1, 12, 8))), setting, beads);
+    }
     return;
   }
   // smooth: stepped mouldings round a gently crowned, polished ring
@@ -1726,7 +2062,7 @@ function buildBezel({ d, x, root, kit, bag, shape, shaped, a, b, bA, bB, zCase, 
 /* ───────────────────────── crown ───────────────────────── */
 
 function buildCrown({ d, g, kit, bag, r, engraved }) {
-  const carve = (m) => (engraved ? engrave(bag, m, engraved, 5) : m);
+  const carve = (m) => (engraved ? engrave(bag, m, engraved, 'tile', 4.5) : m);
   const stem = (rr, len) => mesh(g, lathe([[rr, 0], [rr, len]], 48), kit.polished);
   if (d.crownStyle === 'onion') {
     // a ribbed bulb on a moulded neck
@@ -1790,7 +2126,7 @@ function buildWatch(design, { texSize = 2048, motion = true } = {}) {
     bezel: engraved && (d.engravingOn === 'bezel' || d.engravingOn === 'case-bezel'),
     movement: engraved && d.engravingOn === 'movement',
   };
-  const carved = (m) => (carveOn.case ? engrave(bag, m, engraved, 9) : m);
+  const carved = (m, layout = 'tile', repeat) => (carveOn.case ? engrave(bag, m, engraved, layout, 7, repeat) : m);
   const crownAt = Number(d.crownPosition) || 3;
 
   // bezel footprint
@@ -1803,10 +2139,10 @@ function buildWatch(design, { texSize = 2048, motion = true } = {}) {
   const flankTop = zCase - 0.62;
   band([[2.1, zLow - 1.0], [0.75, zLow - 0.35]], kit.top);
   band([[0.75, zLow - 0.35], [0.22, zLow + 0.3], [0.04, zLow + 0.9]], kit.bevel, { planar: false });
-  band([[0.04, zLow + 0.9], [-0.03, lerp(zLow, zCase, 0.45)], [0, flankTop]], carved(kit.side), { planar: false });
+  band([[0.04, zLow + 0.9], [-0.03, lerp(zLow, zCase, 0.45)], [0, flankTop]], carved(kit.side, 'strip'), { planar: false, strip: carveOn.case });
   band([[0, flankTop], [0.55, zCase - 0.04]], kit.bevel, { planar: false });
   const roundInSquare = !shaped && shape !== 'round';
-  band([[0.55, zCase - 0.04], [0.62, zCase], [roundInSquare ? 0.66 : Math.max(0.7, rimIn + 0.05), zCase + 0.02]], carved(kit.top));
+  band([[0.55, zCase - 0.04], [0.62, zCase], [roundInSquare ? 0.66 : Math.max(0.7, rimIn + 0.05), zCase + 0.02]], kit.top);
   if (roundInSquare) {
     const plate = shapeFrom(outline(shape, A - 0.65, B - 0.65, A * ({ cushion: 0.42, square: 0.2, rectangular: 0.14 }[shape] ?? 0) - 0.65));
     plate.holes.push(circlePath(0, 0, bA - 0.15));
@@ -1834,7 +2170,7 @@ function buildWatch(design, { texSize = 2048, motion = true } = {}) {
   const zStrap = zTipTop - 1.15;
   const onionLength = clamp(A * 0.3, 5.4, 6.8) / 2 * 1.1 * 1.4 + 2.1;
   const topExtra = crownAt === 12 ? Math.max(0, B + (d.crownStyle === 'onion' ? onionLength : 5.2) - lug + 1.2) : 0;
-  const wire = d.lugStyle === 'wire' || crownAt === 12;
+  const wire = d.lugStyle === 'wire';
   const bars = [];
   // on a shaped watch the bezel fills the case, so the lugs begin where it ends
   const yStart = shaped ? bB - 0.6 : shape === 'round' ? A * 0.5 : B * 0.55;
@@ -1863,7 +2199,7 @@ function buildWatch(design, { texSize = 2048, motion = true } = {}) {
     }
     return st;
   };
-  const faceMats = [kit.bevel, carved(kit.top), kit.bevel, carved(kit.side), kit.bevel, kit.top, kit.dark, kit.side];
+  const faceMats = [kit.bevel, carved(kit.top, 'panel'), kit.bevel, carved(kit.side, 'panel'), kit.bevel, kit.top, kit.dark, kit.side];
   for (const up of [1, -1]) {
     const end = lug + (up === 1 ? topExtra : 0);
     if (wire) {
@@ -1878,7 +2214,7 @@ function buildWatch(design, { texSize = 2048, motion = true } = {}) {
           new Vector3(side * (xs + 0.2), up * lerp(y0, barY, 0.55), lerp(zLow, zCase, 0.5)),
           new Vector3(side * xs, up * barY, zBar),
         ]);
-        mesh(root, new THREE.TubeGeometry(curve, 48, 1.55, 24), carved(kit.polished));
+        mesh(root, new THREE.TubeGeometry(curve, 48, 1.55, 24), carved(kit.polished, 'tile', [2, 1]));
         const cap = new THREE.Group(); cap.position.set(side * xs, up * barY, zBar); cap.rotation.y = side * Math.PI / 2; root.add(cap);
         mesh(cap, lathe([[1.2, -1.4], [1.7, -1.3], [1.85, -0.9], [1.85, 0.9], [1.6, 1.1]], 64), kit.polished);
         mesh(cap, lathe([[1.6, 1.1], [1.75, 1.35], [1.7, 1.7], [1.05, 1.95], [1.0, 2.15], [0.6, 2.4], [0.01, 2.46]], 64), kit.polished);
@@ -1893,10 +2229,6 @@ function buildWatch(design, { texSize = 2048, motion = true } = {}) {
         const w = lw * 0.62, yoke = shapeFrom([[-w, up * from], [w, up * from], [w * 0.92, up * (barY - 0.4)], [-w * 0.92, up * (barY - 0.4)]]);
         mesh(root, slab(yoke, 2.4, 0.6, 24, 3), carved(kit.polished), { position: [0, 0, zBar - 0.4] });
       }
-      if (up === 1 && crownAt === 12) {
-        // collar round the crown's neck
-        mesh(root, lathe([[2.5, 0], [2.9, 0.25], [2.9, 0.8], [2.3, 1.15], [1.6, 1.25]], 64), carved(kit.polished), { position: [0, B - 0.55, lerp(zMove, 0, 0.55)] }).rotation.x = -Math.PI / 2;
-      }
       bars.push({ y: barY, z: zBar });
       continue;
     }
@@ -1905,7 +2237,11 @@ function buildWatch(design, { texSize = 2048, motion = true } = {}) {
       for (let f = 0; f < 8; f++) {
         const pos = [], uv = [], idx = [];
         st.forEach((sec, i) => {
-          for (const p of [sec[f], sec[(f + 1) % 8]]) { pos.push(...p); uv.push(f === 3 ? p[1] * 0.1 : p[0] * 0.1, f === 3 ? p[2] * 0.1 : p[1] * 0.1); }
+          [sec[f], sec[(f + 1) % 8]].forEach((p, e) => {
+            pos.push(...p);
+            if (carveOn.case && (f === 1 || f === 3)) uv.push(lerp(0.04, 0.9, i / (st.length - 1)), e);
+            else uv.push(f === 3 ? p[1] * 0.1 : p[0] * 0.1, f === 3 ? p[2] * 0.1 : p[1] * 0.1);
+          });
           if (i) { const k = i * 2; idx.push(k - 2, k - 1, k + 1, k - 2, k + 1, k); }
         });
         const g = new THREE.BufferGeometry();
@@ -1918,6 +2254,9 @@ function buildWatch(design, { texSize = 2048, motion = true } = {}) {
       mesh(root, facets([1, 2, 3, 4, 5, 6].map((i) => [last[0], last[i], last[i + 1]])), kit.side);
     }
   }
+
+  // collar round the neck of a crown at twelve
+  if (crownAt === 12) mesh(root, lathe([[2.5, 0], [2.9, 0.25], [2.9, 0.8], [2.3, 1.15], [1.6, 1.25]], 64), kit.polished, { position: [0, B - 0.55, lerp(zMove, 0, 0.55)] }).rotation.x = -Math.PI / 2;
 
   /* bezel */
   buildBezel({ d, x, root, kit, bag, shape: dialShape, shaped, a, b, bA, bB, zCase, zBezel, texSize, engraved: carveOn.bezel ? engraved : null });
@@ -2065,7 +2404,7 @@ function buildWatch(design, { texSize = 2048, motion = true } = {}) {
     const arc = skeleton && style === 'arc' && !shaped;
     const z = skeleton ? (arc ? 0.75 : 0.12) : 0.42;
     const tone = d.chapterColor;
-    ring = { width, arc, z, ...chapterRing({ root, kit, bag, shape: dialShape, a, b, width, tone, z, thickness: arc ? 1.0 : skeleton ? 0.45 : 0.42, arc, texSize: Math.min(2048, texSize) }) };
+    ring = { width, arc, z, ...chapterRing({ root, kit, bag, shape: dialShape, a, b, width, tone, z, thickness: arc ? 1.0 : skeleton ? 0.45 : 0.42, arc, texSize }) };
   }
 
   /* subdials */
@@ -2131,7 +2470,7 @@ function buildWatch(design, { texSize = 2048, motion = true } = {}) {
     if (shaped) {
       const plate = shapeFrom(outline(dialShape, a + 0.1, b + 0.1, a * 0.13));
       plate.holes.push(circlePath(0, 0, open));
-      if (!ring) mesh(root, slab(plate, 0.6, 0.18), [engrave(bag, kit.top, engraved || 'geometric', 7), kit.polished], { position: [0, 0, -1.0] });
+      if (!ring) mesh(root, slab(plate, 0.6, 0.18), [engrave(bag, kit.top, engraved || 'geometric', 'tile', 7), kit.polished], { position: [0, 0, -1.0] });
     }
   }
 
@@ -2139,15 +2478,17 @@ function buildWatch(design, { texSize = 2048, motion = true } = {}) {
   buildIndices({ d, c, a, b, shaped, edge, root, kit, mats: handMat, subs, date, oh, ring, dark, z: ring ? ring.z : 0.02 });
   if (d.gemSetting === 'pave' && d.gem !== 'none' && !skeleton) {
     const step = d.gemSize + 0.08, spots = [];
-    for (let row = -Math.ceil(b / step) - 1; row <= b / step + 1; row++) for (let col = -Math.ceil(a / step) - 1; col <= a / step + 1; col++) {
+    for (let row = -Math.ceil(b / step / 0.87) - 1; row <= b / step / 0.87 + 1; row++) for (let col = -Math.ceil(a / step) - 1; col <= a / step + 1; col++) {
       const px = col * step + (row % 2 ? step / 2 : 0), py = row * step * 0.87;
       if (shaped ? Math.abs(px) > a - step * 0.7 || Math.abs(py) > b - step * 0.7 : Math.hypot(px, py) > a - step * 0.7) continue;
       if (Math.hypot(px, py) < 1.8) continue;
       spots.push([px, py]);
     }
-    const stones = new THREE.InstancedMesh(brilliant(), gemMaterial(d, kit), spots.length), o = new THREE.Object3D(), rr = noise(13);
-    spots.forEach(([px, py], i) => { o.position.set(px, py, -0.05); o.scale.setScalar(d.gemSize / 2); o.rotation.set((rr() - 0.5) * 0.3, (rr() - 0.5) * 0.3, rr() * TAU); o.updateMatrix(); stones.setMatrixAt(i, o.matrix); });
-    stones.receiveShadow = true; root.add(stones);
+    setStones(root, brilliant(), gemMaterial(d, kit), spots.map(([px, py]) => ({ p: [px, py, 0.04], s: d.gemSize / 2, tilt: 0.2 })));
+    // a grain of metal in every gap between three stones
+    const grains = [];
+    for (const [px, py] of spots) for (const sgn of [1, -1]) grains.push({ p: [px + step / 2, py + sgn * step * 0.29, 0.1], s: d.gemSize * 0.13 });
+    setStones(root, cached('bead', () => kept(new THREE.SphereGeometry(1, 12, 8))), kit.metal(GOLD.test(kit.caseKey) ? kit.color : '#eceef2', 'polished'), grains);
   }
 
   /* hands */
@@ -2225,7 +2566,7 @@ function buildWatch(design, { texSize = 2048, motion = true } = {}) {
   }
 
   /* strap or bracelet */
-  const strapPoints = buildStrap({ d, root, kit, bag, lw, B, lug, zStrap, bars });
+  const strapPoints = buildStrap({ d, root, kit, bag, lw, B, lug, zStrap, bars, extra: [topExtra, 0], fine: texSize > 2048 });
 
   // what the camera has to hold: the head's extremes, crown and pushers included
   const head = [];
@@ -2317,7 +2658,7 @@ function onStrap(path, s, x, n) {
 }
 const basis = (obj, f, p) => { obj.position.copy(p); obj.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(f.X, f.T, f.N)); return obj; };
 
-function buildStrap({ d, root, kit, bag, lw, B, lug, zStrap, bars }) {
+function buildStrap({ d, root, kit, bag, lw, B, lug, zStrap, bars, extra: reach = [0, 0], fine = false }) {
   const metalBand = d.strap === 'bracelet' || d.strap === 'milanese';
   const wire = bars.length === 2;
   const y0 = d.strap === 'bracelet' ? B - 1.6 : Math.min(B - 1.2, lug - 2.6);
@@ -2327,7 +2668,8 @@ function buildStrap({ d, root, kit, bag, lw, B, lug, zStrap, bars }) {
     { sign: -1, length: metalBand ? circumference / 2 : clamp(d.wrist * 4.9, 76, 94) },
   ];
   sides.forEach((side, i) => {
-    side.start = wire ? bars[i].y : y0;
+    side.start = wire ? bars[i].y : y0 + reach[i];
+    side.lug = lug + reach[i];
     side.path = wristPath(side.start, wire ? bars[i].z : zStrap, circumference * 0.75, side.sign, d.wrist);
     // a metal band closes exactly; a leather tail may run a little past the buckle side
     side.length = metalBand ? side.path.meets : Math.min(side.length, side.path.meets + (side.sign < 0 ? 14 : 0));
@@ -2344,30 +2686,39 @@ function buildStrap({ d, root, kit, bag, lw, B, lug, zStrap, bars }) {
     const linkGeo = (w, l, t) => {
       const id = `${w.toFixed(2)}-${l.toFixed(2)}-${t.toFixed(2)}`;
       if (shared.has(id)) return shared.get(id);
-      const s = new THREE.Shape(), r = Math.min(0.7, w * 0.2, l * 0.3), hw = w / 2, hl = l / 2;
-      s.moveTo(-hw + r, -hl); s.lineTo(hw - r, -hl); s.quadraticCurveTo(hw, -hl, hw, -hl + r); s.lineTo(hw, hl - r); s.quadraticCurveTo(hw, hl, hw - r, hl); s.lineTo(-hw + r, hl); s.quadraticCurveTo(-hw, hl, -hw, hl - r); s.lineTo(-hw, -hl + r); s.quadraticCurveTo(-hw, -hl, -hw + r, -hl);
-      const g = new THREE.ExtrudeGeometry(s, { depth: t - 1.24, bevelEnabled: true, bevelThickness: 0.62, bevelSize: 0.55, bevelOffset: -0.55, bevelSegments: 5, curveSegments: 8 });
-      g.translate(0, 0, -(t - 1.24) / 2);
-      const uv = g.attributes.uv;
-      for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * 0.1, uv.getY(i) * 0.1);
+      // a link is a rounded bar lying across the band: its section is a soft pillow, its ends chamfered
+      const sec = new THREE.Shape(), N = 28, ch = Math.min(0.5, w * 0.12);
+      for (let i = 0; i < N; i++) {
+        const a = (i / N) * TAU, cs = Math.cos(a), sn = Math.sin(a);
+        const px = Math.sign(cs) * Math.abs(cs) ** 0.62 * (l / 2), py = Math.sign(sn) * Math.abs(sn) ** (sn > 0 ? 0.8 : 0.5) * (t / 2);
+        if (i) sec.lineTo(px, py); else sec.moveTo(px, py);
+      }
+      sec.closePath();
+      const g = new THREE.ExtrudeGeometry(sec, { depth: w - 2 * ch, bevelEnabled: true, bevelThickness: ch, bevelSize: ch, bevelOffset: -ch, bevelSegments: 3, curveSegments: 8 });
+      // extruded along z: lay it across the band (x), section in (y along, z through)
+      g.translate(0, 0, -(w - 2 * ch) / 2);
+      g.applyMatrix4(new THREE.Matrix4().set(0, 0, 1, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 1));
+      const pos = g.attributes.position, uv = g.attributes.uv;
+      for (let i = 0; i < uv.count; i++) uv.setXY(i, pos.getX(i) * 0.1, pos.getY(i) * 0.1);
+      g.computeVertexNormals();
       shared.set(id, g);
       return g;
     };
-    const pitch = 3.9;
-    for (const { path, length, start } of sides) {
+    const pitch = 4.3, pins = kit.metal(mixHex(kit.color, '#000000', 0.55), 'satin');
+    for (const { path, length, start, lug: tip } of sides) {
       const add = (s, offsetX, w, l, t, lift, material) => {
         const { f, p } = onStrap(path, s, offsetX, lift);
         basis(mesh(root, linkGeo(w, l, t).clone(), material), f, p);
       };
       // solid end link that meets the case between the lugs
-      const end = wire ? 3.6 : Math.max(4.4, lug - start + 0.2);
+      const end = wire ? 3.6 : Math.max(4.4, tip - start + 0.2);
       for (let k = 0; k < 3; k++) add(end / 2, [-lw * 0.67, 0, lw * 0.67][k], k === 1 ? lw * 0.68 - 0.1 : lw * 0.66 - 0.06, end, 3.0, k === 1 ? 0.3 : 0.05, k === 1 ? polishedLink : kit.top);
       for (let s = end + pitch / 2 + 0.12; s < length - pitch * 0.4; s += pitch) {
         const w = width(s, length), t = lerp(2.9, 2.4, s / length);
         const centre = w * 0.38, outer = (w - centre) / 2;
-        for (const sx of [-1, 1]) add(s, sx * (centre / 2 + outer / 2), outer - 0.1, pitch - 0.16, t, 0, kit.top);
-        add(s + pitch * 0.42, 0, centre - 0.08, pitch - 0.22, t * 0.96, 0.32, polishedLink);
-        add(s, 0, centre * 0.6, pitch * 0.9, t * 0.55, -0.2, kit.side);
+        for (const sx of [-1, 1]) add(s, sx * (centre / 2 + outer / 2), outer - 0.14, pitch - 0.3, t, 0, kit.top);
+        add(s + pitch * 0.5, 0, centre - 0.14, pitch - 0.34, t * 0.98, 0.22, polishedLink);
+        add(s, 0, w * 0.86, pitch * 1.02, t * 0.5, -0.45, pins);
       }
     }
     for (const g of shared.values()) g.dispose();
@@ -2382,9 +2733,10 @@ function buildStrap({ d, root, kit, bag, lw, B, lug, zStrap, bars }) {
   const leather = ['calf', 'alligator', 'cordovan', 'lizard', 'ostrich', 'suede'].includes(kind);
   let mat, section, extra = {}, edgeMat = null;
   if (kind === 'milanese') {
-    const n = texture(bag, cached('mesh-n', () => normalsFrom(meshHeight(), 5)), { repeat: [lw * 2 / 6, 1 / 6] });
-    const ao = texture(bag, cached('mesh-c', () => { const c = canvas(256), g = c.getContext('2d'); g.drawImage(meshHeight(), 0, 0); g.globalCompositeOperation = 'screen'; g.fillStyle = '#4a4a4a'; g.fillRect(0, 0, 256, 256); return c; }), { repeat: [lw * 2 / 6, 1 / 6], srgb: true });
-    mat = kit.physical({ color: kit.color, map: ao, metalness: 1, roughness: 0.26, normalMap: n, normalScale: new Vector2(1.1, 1.1) });
+    const woven = cached('mesh-h', meshHeight);
+    const n = texture(bag, cached('mesh-n', () => normalsFrom(woven, 3.4)), { repeat: [lw * 2 / 6, 1 / 6] });
+    const ao = texture(bag, cached('mesh-c', () => { const c = canvas(256), g = c.getContext('2d'); g.drawImage(woven, 0, 0); g.globalCompositeOperation = 'screen'; g.fillStyle = '#2c2c2c'; g.fillRect(0, 0, 256, 256); return c; }), { repeat: [lw * 2 / 6, 1 / 6], srgb: true });
+    mat = kit.physical({ color: kit.color, map: ao, metalness: 1, roughness: 0.22, normalMap: n, normalScale: new Vector2(1.3, 1.3) });
     section = (s) => ({ w: width(s, sides[0].length), t: 2.0, pad: 0 });
   } else if (kind === 'rubber') {
     mat = kit.physical({ color, roughness: 0.62, metalness: 0, normalMap: texture(bag, speckNormal(), { repeat: [2, 0.12] }), normalScale: new Vector2(0.35, 0.35), sheen: 0.4, sheenRoughness: 0.6, sheenColor: color.clone().offsetHSL(0, 0, 0.18) });
@@ -2401,22 +2753,33 @@ function buildStrap({ d, root, kit, bag, lw, B, lug, zStrap, bars }) {
     section = () => ({ w: lw * 2 - 0.2, t: 1.35, pad: 0 });
   } else {
     const spec = {
-      alligator: { height: () => cached('scales', scaleHeight), repeat: [1, 1 / (lw * 4.2)], depth: 3.2, roughness: 0.47, clearcoat: 0.22, floor: '#909090' },
-      calf: { height: () => cached('pebble', () => pebbleHeight()), repeat: [lw / 5, 1 / 10], depth: 2.6, roughness: 0.52, clearcoat: 0.12, floor: '#8a8a8a' },
+      calf: { height: () => cached('pebble', () => pebbleHeight()), repeat: [lw / 5, 1 / 10], depth: 2.6, roughness: 0.56, clearcoat: 0.08, floor: '#8a8a8a' },
       cordovan: { height: () => cached('pebble', () => pebbleHeight()), repeat: [lw / 5, 1 / 10], depth: 0.6, roughness: 0.3, clearcoat: 0.8, floor: '#ddd' },
-      lizard: { height: () => cached('lizard', () => pebbleHeight(26, 31)), repeat: [lw / 5, 1 / 10], depth: 4, roughness: 0.3, clearcoat: 0.55, floor: '#707070' },
-      ostrich: { height: () => cached('ostrich', ostrichHeight), repeat: [lw / 8, 1 / 16], depth: 3.4, roughness: 0.46, clearcoat: 0.15, floor: '#909090' },
+      ostrich: { height: () => cached('ostrich', ostrichHeight), repeat: [lw / 8, 1 / 16], depth: 3.4, roughness: 0.5, clearcoat: 0.1, floor: '#909090' },
       suede: { height: speckCanvas, repeat: [lw / 3, 1 / 6], depth: 1.4, roughness: 0.95, clearcoat: 0, floor: '#999' },
     }[kind] ?? { height: () => cached('pebble', () => pebbleHeight()), repeat: [lw / 5, 1 / 10], depth: 2, roughness: 0.5, clearcoat: 0.1, floor: '#888' };
-    const height = spec.height();
-    const normal = texture(bag, cached(`${kind}-n`, () => normalsFrom(height, spec.depth)), { repeat: spec.repeat });
-    // creases are darker than the crowns of the grain
-    const tint = cached(`${kind}-c`, () => { const c = canvas(height.width, height.height), g = c.getContext('2d'); g.drawImage(height, 0, 0); g.globalCompositeOperation = 'screen'; g.fillStyle = spec.floor; g.fillRect(0, 0, c.width, c.height); return c; });
-    mat = kit.physical({
-      color, map: texture(bag, tint, { srgb: true, repeat: spec.repeat }), normalMap: normal, metalness: 0, envMapIntensity: 1.25,
-      roughness: spec.roughness, clearcoat: spec.clearcoat, clearcoatRoughness: 0.24,
-      ...(kind === 'suede' && { sheen: 1, sheenRoughness: 0.45, sheenColor: color.clone().offsetHSL(0, -0.05, 0.22) }),
-    });
+    const sheenTone = color.clone().lerp(new Color('#ffffff'), 0.35);
+    if (kind === 'alligator' || kind === 'lizard') {
+      // one hide, as long as three strap widths, so no scale repeats within sight
+      const hide = hideMaps(kind, fine), repeat = [1, 1 / (lw * 6)];
+      mat = kit.physical({
+        color, map: texture(bag, hide.tint, { srgb: true, repeat }), metalness: 0, envMapIntensity: 1.1,
+        normalMap: texture(bag, cached(`hide-n-${kind}-${fine}`, () => normalsFrom(hide.height, (kind === 'alligator' ? 4.2 : 3.2) * (fine ? 2 : 1))), { repeat }), normalScale: new Vector2(1.2, 1.2),
+        roughness: kind === 'alligator' ? 1 : 0.72, roughnessMap: texture(bag, hide.rough, { repeat }),
+        clearcoat: kind === 'alligator' ? 0.1 : 0.35, clearcoatRoughness: 0.4,
+        sheen: 0.55, sheenRoughness: 0.5, sheenColor: sheenTone,
+      });
+    } else {
+      const height = spec.height();
+      const normal = texture(bag, cached(`${kind}-n`, () => normalsFrom(height, spec.depth)), { repeat: spec.repeat });
+      // creases are darker than the crowns of the grain
+      const tint = cached(`${kind}-c`, () => { const c = canvas(height.width, height.height), g = c.getContext('2d'); g.drawImage(height, 0, 0); g.globalCompositeOperation = 'screen'; g.fillStyle = spec.floor; g.fillRect(0, 0, c.width, c.height); return c; });
+      mat = kit.physical({
+        color, map: texture(bag, tint, { srgb: true, repeat: spec.repeat }), normalMap: normal, metalness: 0, envMapIntensity: 1.1,
+        roughness: spec.roughness, clearcoat: spec.clearcoat, clearcoatRoughness: 0.3,
+        sheen: kind === 'suede' ? 1 : 0.4, sheenRoughness: kind === 'suede' ? 0.45 : 0.5, sheenColor: kind === 'suede' ? color.clone().offsetHSL(0, -0.05, 0.22) : sheenTone,
+      });
+    }
     section = (s) => ({ w: width(s, sides[0].length), t: lerp(3.2, 1.9, clamp(s / 40, 0, 1)), pad: lerp(1.25, 0.25, smooth(clamp(s / 40, 0, 1))) });
     edgeMat = kit.physical({ color: color.clone().multiplyScalar(0.45), roughness: 0.35, clearcoat: 0.6 });
   }
@@ -2466,8 +2829,8 @@ function buildStrap({ d, root, kit, bag, lw, B, lug, zStrap, bars }) {
   }
 
   // hardware: spring bars, buckle, keepers, holes
-  if (!wire) for (const { path, start } of sides) {
-    const f = path.at(Math.max(0, lug - 1.6 - start));
+  if (!wire) for (const { path, start, lug: tip } of sides) {
+    const f = path.at(Math.max(0, tip - 1.6 - start));
     mesh(root, new THREE.CylinderGeometry(0.75, 0.75, lw * 2 + 0.5, 20), kit.metal('#cfd2d8', 'satin'), { position: [0, f.p.y, f.p.z] }).rotation.z = Math.PI / 2;
   }
   const hardware = d.caseFinish === 'beadblast' ? kit.top : kit.polished;
@@ -2514,6 +2877,121 @@ function backdropShadow(meta) {
   return m;
 }
 
+/**
+ * The picture is rendered in linear light to a floating-point target, then finished like a
+ * photograph: ambient occlusion from the depth buffer darkens recesses and contact lines, the
+ * brightest glints bloom a little, and only then is the tone curve applied.
+ */
+function createPost(renderer) {
+  if (!renderer.extensions.has('EXT_color_buffer_float') && !renderer.extensions.has('EXT_color_buffer_half_float')) return null;
+  const depth = new THREE.DepthTexture(4, 4);
+  depth.type = THREE.UnsignedIntType;
+  const hdr = new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType, samples: 4, depthTexture: depth });
+  const small = (type = THREE.HalfFloatType) => new THREE.WebGLRenderTarget(4, 4, { type, depthBuffer: false });
+  const ao = small(THREE.UnsignedByteType), glowA = small(), glowB = small(), wideA = small(), wideB = small();
+  const vertexShader = 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }';
+  const pass = (fragmentShader, uniforms, extra = {}) => new THREE.ShaderMaterial({ vertexShader, fragmentShader, uniforms, depthTest: false, depthWrite: false, toneMapped: false, ...extra });
+  const occlusion = pass(`
+    uniform sampler2D tDepth; uniform vec2 uRes, uProj; uniform float uNear, uFar, uRadius;
+    varying vec2 vUv;
+    vec3 posAt(vec2 uv){ float d = texture2D(tDepth, uv).x; float z = (uNear * uFar) / ((uFar - uNear) * d - uFar); return vec3((uv * 2.0 - 1.0) * uProj * -z, z); }
+    void main(){
+      if (texture2D(tDepth, vUv).x >= 1.0) { gl_FragColor = vec4(1.0); return; }
+      vec2 px = 1.0 / uRes;
+      vec3 p = posAt(vUv);
+      vec3 l = posAt(vUv - vec2(px.x, 0.0)), r = posAt(vUv + vec2(px.x, 0.0)), u = posAt(vUv + vec2(0.0, px.y)), d = posAt(vUv - vec2(0.0, px.y));
+      vec3 dx = abs(r.z - p.z) < abs(p.z - l.z) ? r - p : p - l;
+      vec3 dy = abs(u.z - p.z) < abs(p.z - d.z) ? u - p : p - d;
+      vec3 n = normalize(cross(dx, dy));
+      float pixels = uRes.y / (2.0 * uProj.y * -p.z);
+      float spin = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) * 6.2831853;
+      float fine = 0.0, broad = 0.0;
+      for (int i = 0; i < 20; i++) {
+        float t = (float(i) + 0.5) / 20.0, a = spin + float(i) * 2.399963;
+        // two scales: creases a fraction of a millimetre wide, and the shade parts throw on each other
+        float reach = (i < 10 ? 0.28 : 1.0) * uRadius * sqrt(fract(t * 2.0) * 0.92 + 0.08);
+        vec3 v = posAt(vUv + vec2(cos(a), sin(a)) * reach * pixels * px) - p;
+        float vv = dot(v, v), lim = (i < 10 ? 0.28 : 1.0) * uRadius;
+        float o = max(0.0, dot(v, n) - 0.01 * lim - 0.00005 * -p.z) * inversesqrt(vv + 0.0004) * (1.0 - smoothstep(lim * lim * 0.1, lim * lim * 1.5, vv));
+        if (i < 10) fine += o; else broad += o;
+      }
+      gl_FragColor = vec4(clamp(1.0 - fine * 0.55, 0.0, 1.0), clamp(1.0 - broad * 0.5, 0.0, 1.0), 0.0, 1.0);
+    }`, { tDepth: { value: depth }, uRes: { value: new Vector2() }, uProj: { value: new Vector2() }, uNear: { value: 1 }, uFar: { value: 2 }, uRadius: { value: 3.2 } });
+  const bright = pass(`
+    uniform sampler2D tColor; uniform vec2 uPx; varying vec2 vUv;
+    void main(){
+      vec3 c = vec3(0.0);
+      for (int i = 0; i < 4; i++) { vec2 o = vec2(i == 0 || i == 2 ? -1.0 : 1.0, i < 2 ? -1.0 : 1.0) * uPx; vec3 s = min(texture2D(tColor, vUv + o).rgb, vec3(24.0)); c += s * smoothstep(5.0, 14.0, max(s.r, max(s.g, s.b))); }
+      gl_FragColor = vec4(c * 0.25, 1.0);
+    }`, { tColor: { value: hdr.texture }, uPx: { value: new Vector2() } });
+  const blur = pass(`
+    uniform sampler2D tColor; uniform vec2 uStep; varying vec2 vUv;
+    void main(){
+      vec3 c = texture2D(tColor, vUv).rgb * 0.19648;
+      c += (texture2D(tColor, vUv + uStep * 1.4117).rgb + texture2D(tColor, vUv - uStep * 1.4117).rgb) * 0.29690;
+      c += (texture2D(tColor, vUv + uStep * 3.2941).rgb + texture2D(tColor, vUv - uStep * 3.2941).rgb) * 0.09447;
+      c += (texture2D(tColor, vUv + uStep * 5.1765).rgb + texture2D(tColor, vUv - uStep * 5.1765).rgb) * 0.01038;
+      gl_FragColor = vec4(c, 1.0);
+    }`, { tColor: { value: null }, uStep: { value: new Vector2() } });
+  const finish = pass(`
+    uniform sampler2D tColor, tAO, tGlow, tWide; uniform vec2 uRes; varying vec2 vUv;
+    void main(){
+      vec4 c = texture2D(tColor, vUv);
+      vec2 px = 1.0 / uRes, o = vec2(0.0);
+      for (int i = 0; i < 16; i++) o += texture2D(tAO, vUv + (vec2(float(i - (i / 4) * 4), float(i / 4)) - 1.5) * px).rg;
+      o /= 16.0;
+      float shade = mix(0.35, 1.0, o.x) * mix(0.3, 1.0, o.y);
+      // bright metal keeps a little of its own bounce inside a crease
+      vec3 lit = c.rgb * mix(shade, 1.0, 0.12 * clamp(max(c.r, max(c.g, c.b)) - 1.0, 0.0, 1.0));
+      vec3 glow = texture2D(tGlow, vUv).rgb * 0.16 + texture2D(tWide, vUv).rgb * 0.1;
+      gl_FragColor = vec4(lit + glow, clamp(c.a + dot(glow, vec3(0.3)), 0.0, 1.0));
+      #include <tonemapping_fragment>
+      #include <colorspace_fragment>
+    }`, { tColor: { value: hdr.texture }, tAO: { value: ao.texture }, tGlow: { value: glowA.texture }, tWide: { value: wideA.texture }, uRes: { value: new Vector2() } }, { toneMapped: true, transparent: true, blending: THREE.NoBlending });
+  const quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), occlusion), flat = new THREE.Scene(), ortho = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+  quad.frustumCulled = false;
+  flat.add(quad);
+  const run = (material, target) => { quad.material = material; renderer.setRenderTarget(target); renderer.render(flat, ortho); };
+  const size = new Vector2();
+  return {
+    resize() {
+      renderer.getDrawingBufferSize(size);
+      const w = Math.max(4, size.x), h = Math.max(4, size.y);
+      hdr.setSize(w, h); ao.setSize(w, h);
+      for (const t of [glowA, glowB]) t.setSize(Math.ceil(w / 4), Math.ceil(h / 4));
+      for (const t of [wideA, wideB]) t.setSize(Math.ceil(w / 12), Math.ceil(h / 12));
+    },
+    render(scene, camera) {
+      const w = hdr.width, h = hdr.height, shadows = renderer.shadowMap.autoUpdate;
+      renderer.setRenderTarget(hdr);
+      renderer.setClearColor(0x000000, 0);
+      renderer.clear();
+      renderer.render(scene, camera);
+      renderer.shadowMap.autoUpdate = false;
+      const tan = Math.tan(rad(camera.fov) / 2);
+      occlusion.uniforms.uRes.value.set(w, h); occlusion.uniforms.uProj.value.set(tan * camera.aspect, tan);
+      occlusion.uniforms.uNear.value = camera.near; occlusion.uniforms.uFar.value = camera.far;
+      run(occlusion, ao);
+      bright.uniforms.uPx.value.set(1 / w, 1 / h);
+      run(bright, glowA);
+      const soften = (from, a, b, k) => {
+        blur.uniforms.tColor.value = from.texture; blur.uniforms.uStep.value.set(k / b.width, 0); run(blur, b);
+        blur.uniforms.tColor.value = b.texture; blur.uniforms.uStep.value.set(0, k / a.height); run(blur, a);
+      };
+      soften(glowA, glowA, glowB, 1);
+      soften(glowA, wideA, wideB, 1.2);
+      finish.uniforms.uRes.value.set(w, h);
+      run(finish, null);
+      renderer.shadowMap.autoUpdate = shadows;
+    },
+    dispose() {
+      for (const t of [hdr, ao, glowA, glowB, wideA, wideB]) t.dispose();
+      depth.dispose(); quad.geometry.dispose();
+      for (const m of [occlusion, bright, blur, finish]) m.dispose();
+    },
+  };
+}
+
 /** One renderer with its studio, lights and camera. */
 function createStage(target, { shadow = true } = {}) {
   const renderer = new THREE.WebGLRenderer({ canvas: target, antialias: true, alpha: true, powerPreference: 'high-performance' });
@@ -2523,6 +3001,8 @@ function createStage(target, { shadow = true } = {}) {
   renderer.shadowMap.type = THREE.PCFShadowMap;
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(16, 1, 20, 1500);
+  let post = null;
+  try { post = createPost(renderer); } catch { post = null; }
   let env = studio(renderer);
   scene.environment = env.texture;
   const key = new THREE.DirectionalLight('#ffedd4', 1.5);
@@ -2541,7 +3021,8 @@ function createStage(target, { shadow = true } = {}) {
   fill.position.set(18, -30, 60);
   scene.add(key, rim, fill, holder);
   let watch = null, backdrop = null;
-  const view = { yaw: 0, pitch: 0, roll: 0, zoom: 1 };
+  const view = { yaw: 0, pitch: 0, roll: 0, zoom: 1, panX: 0, panY: 0 };
+  const lens = { tan: Math.tan(rad(16) / 2), dist: 300, fit: 300, maxZoom: 3, reachX: 20, reachY: 25 };
   const dropBackdrop = () => { if (!backdrop) return; scene.remove(backdrop); backdrop.material.map.dispose(); backdrop.material.dispose(); backdrop.geometry.dispose(); backdrop = null; };
 
   return {
@@ -2560,6 +3041,7 @@ function createStage(target, { shadow = true } = {}) {
       renderer.setPixelRatio(ratio);
       renderer.setSize(w, h, false);
       camera.aspect = w / h;
+      post?.resize();
     },
     render(time) {
       if (!watch) return;
@@ -2576,10 +3058,21 @@ function createStage(target, { shadow = true } = {}) {
       const lookY = ((Math.min(...ys) + Math.max(...ys)) / 2) * (1 - side);
       let fit = 0;
       for (const [p, margin] of seen) fit = Math.max(fit, p.z + (margin * Math.abs(p.y - lookY)) / t, p.z + (margin * Math.abs(p.x)) / (t * camera.aspect));
+      // close-up: the lens may come down to a centimetre or so above the highest point of the watch
+      let nearest = 0;
+      for (let i = 0; i < head.length; i++) nearest = Math.max(nearest, seen[i][0].z);
+      lens.fit = fit; lens.tan = t;
+      lens.maxZoom = Math.max(3, Math.min(40, fit / (nearest + 11)));
+      view.zoom = clamp(view.zoom, 0.6, lens.maxZoom);
       const dist = fit / view.zoom;
-      camera.position.set(0, lookY, dist);
-      camera.lookAt(0, lookY, 0);
-      camera.updateProjectionMatrix();
+      lens.dist = dist;
+      // panning opens up as one moves in, and closes again on the way out
+      const free = clamp(1 - 1 / view.zoom, 0, 1);
+      const xs = seen.slice(0, head.length).map(([p]) => Math.abs(p.x));
+      lens.reachX = Math.max(...xs) * 1.15 * free; lens.reachY = (Math.max(...ys) - Math.min(...ys)) * 0.75 * free;
+      view.panX = clamp(view.panX, -lens.reachX, lens.reachX); view.panY = clamp(view.panY, -lens.reachY, lens.reachY);
+      camera.position.set(view.panX, lookY + view.panY, dist);
+      camera.lookAt(view.panX, lookY + view.panY, 0);
       if (backdrop) {
         const facing = Math.max(0, Math.cos(view.yaw) * Math.cos(view.pitch));
         backdrop.material.opacity = 0.48 * facing ** 3;
@@ -2588,13 +3081,32 @@ function createStage(target, { shadow = true } = {}) {
       // the sunray fans swing as the dial turns under the lamp
       watch.uniforms.sun.value = 2.15 + view.yaw * 1.5 - view.pitch * 1.1 - view.roll;
       if (time != null) for (const tick of watch.tickers) tick(time);
+      // hold the planes close round the watch: the depth buffer feeds the occlusion pass
+      camera.near = Math.max(2, dist - 160); camera.far = dist + 260;
+      camera.updateProjectionMatrix();
+      if (post) {
+        try { post.render(scene, camera); return; } catch (err) { console.warn('3D finishing pass unavailable', err); post.dispose(); post = null; renderer.setRenderTarget(null); }
+      }
       renderer.render(scene, camera);
+    },
+    lens,
+    /** Dolly by `factor`, holding still the point under (nx, ny) in -1..1 across the picture. */
+    zoomAt(factor, nx = 0, ny = 0) {
+      const before = lens.fit / view.zoom;
+      view.zoom = clamp(view.zoom * factor, 0.6, lens.maxZoom);
+      const moved = before - lens.fit / view.zoom;
+      view.panX += nx * lens.tan * camera.aspect * moved; view.panY += ny * lens.tan * moved;
+    },
+    /** Slide the picture by a share of its width and height. */
+    panBy(dx, dy) {
+      view.panX -= dx * 2 * lens.tan * camera.aspect * lens.dist; view.panY += dy * 2 * lens.tan * lens.dist;
     },
     rebuildEnvironment() { env.dispose(); env = studio(renderer); scene.environment = env.texture; },
     dispose(lose = true) {
       watch?.dispose();
       dropBackdrop();
       env.dispose();
+      post?.dispose();
       key.shadow.map?.dispose();
       renderer.dispose();
       if (lose) renderer.forceContextLoss();
@@ -2628,6 +3140,7 @@ export function mountWatch(container, design, { interactive = true, autoRotate =
     ready: Promise.resolve(),
     update(next) { current = next; flat(); },
     setView() {},
+    zoomBy() {}, resetView() {}, getZoom: () => 1,
     snapshot: () => fallbackUrl(current),
     dispose() { host.remove(); },
   });
@@ -2644,11 +3157,22 @@ export function mountWatch(container, design, { interactive = true, autoRotate =
   const still = () => Boolean(reduced?.matches);
   Object.assign(stage.view, { roll: 0 }, VIEWS[view] ?? VIEWS.angle);
   let goal = null, velocity = 0, dirty = true, visible = true, lost = false, raf = 0, last = 0, spinPaused = 0, lostTimer = 0;
+  // zooming is eased: `reach` is where the lens is heading, `anchor` the point it closes in on
+  let reach = null, anchor = [0, 0], fine = false, refine = 0;
   const started = performance.now();
   const now_ = () => (still() ? null : (performance.now() - started) / 1000);
 
   const texSize = () => (Math.max(host.clientWidth, host.clientHeight) * (window.devicePixelRatio || 1) > 700 ? 2048 : 1024);
-  const build = () => { stage.set(current, { texSize: texSize(), motion: !still() }); dirty = true; };
+  const build = () => { stage.set(current, { texSize: fine ? 4096 : texSize(), motion: !still() }); dirty = true; };
+  // close in, and the surfaces are drawn again at macro resolution; back out, and the lighter set returns
+  const detail = () => {
+    const want = stage.view.zoom > 2.6 ? true : stage.view.zoom < 1.6 ? false : fine;
+    if (want === fine || disposed || lost) return;
+    clearTimeout(refine);
+    refine = setTimeout(() => { if (disposed || lost) return; fine = want; build(); }, 260);
+  };
+  const zoomTo = (target, at = [0, 0]) => { reach = clamp(target, 0.6, stage.lens.maxZoom); anchor = at; goal = null; spinPaused = performance.now() + 6000; dirty = true; };
+  const pointAt = (e) => { const r = el.getBoundingClientRect(); return [((e.clientX - r.left) / r.width) * 2 - 1, 1 - ((e.clientY - r.top) / r.height) * 2]; };
   const size = () => {
     const w = host.clientWidth || container.clientWidth || 360, h = host.clientHeight || container.clientHeight || Math.round(w * 1.25);
     if (!host.clientHeight) host.style.height = `${h}px`;
@@ -2663,10 +3187,17 @@ export function mountWatch(container, design, { interactive = true, autoRotate =
     let moving_ = false;
     if (goal) {
       const k = still() ? 1 : 1 - Math.exp(-dt * 7);
-      for (const key of ['yaw', 'pitch', 'roll', 'zoom']) v[key] = lerp(v[key], goal[key], k);
-      if (['yaw', 'pitch', 'roll', 'zoom'].every((key) => Math.abs(v[key] - goal[key]) < 0.002)) { Object.assign(v, goal); goal = null; }
+      for (const key of ['yaw', 'pitch', 'roll', 'zoom', 'panX', 'panY']) v[key] = lerp(v[key], goal[key], k);
+      if (['yaw', 'pitch', 'roll', 'zoom', 'panX', 'panY'].every((key) => Math.abs(v[key] - goal[key]) < 0.002)) { Object.assign(v, goal); goal = null; }
       moving_ = true;
     }
+    if (reach) {
+      const k = still() ? 1 : 1 - Math.exp(-dt * 11);
+      stage.zoomAt((reach / v.zoom) ** k, anchor[0], anchor[1]);
+      if (Math.abs(Math.log(reach / v.zoom)) < 0.004 || v.zoom >= stage.lens.maxZoom && reach >= v.zoom) reach = null;
+      moving_ = true;
+    }
+    if (interactive) { detail(); el.style.touchAction = v.zoom > 1.05 ? 'none' : 'pan-y'; }
     if (Math.abs(velocity) > 0.001) { v.yaw += velocity * dt; velocity *= Math.exp(-dt * 4); moving_ = true; }
     if (autoRotate && !still() && !goal && now > spinPaused) { v.yaw += dt * 0.28; moving_ = true; }
     // at rest only the hands and balance move: half rate is enough
@@ -2681,7 +3212,8 @@ export function mountWatch(container, design, { interactive = true, autoRotate =
     const t = VIEWS[name];
     if (!t || disposed) return;
     stage.view.yaw = wrap(stage.view.yaw);
-    goal = { yaw: t.yaw, pitch: t.pitch, roll: t.roll ?? 0, zoom: 1 };
+    goal = { yaw: t.yaw, pitch: t.pitch, roll: t.roll ?? 0, zoom: 1, panX: 0, panY: 0 };
+    reach = null;
     velocity = 0; spinPaused = performance.now() + 6000; dirty = true;
   };
 
@@ -2690,40 +3222,48 @@ export function mountWatch(container, design, { interactive = true, autoRotate =
   if (interactive) {
     el.tabIndex = 0;
     const touches = new Map();
-    let pinch = 0;
-    on(el, 'pointerdown', (e) => { touches.set(e.pointerId, [e.clientX, e.clientY, e.timeStamp]); el.setPointerCapture?.(e.pointerId); el.style.cursor = 'grabbing'; goal = null; velocity = 0; });
+    let pinch = 0, middle = null;
+    on(el, 'pointerdown', (e) => { touches.set(e.pointerId, [e.clientX, e.clientY, e.timeStamp, e.button === 2 || e.button === 1 || e.shiftKey]); el.setPointerCapture?.(e.pointerId); el.style.cursor = 'grabbing'; goal = null; reach = null; velocity = 0; });
     on(el, 'pointermove', (e) => {
       const p = touches.get(e.pointerId);
       if (!p) return;
       const dx = e.clientX - p[0], dy = e.clientY - p[1], dt = Math.max(8, e.timeStamp - p[2]) / 1000;
-      touches.set(e.pointerId, [e.clientX, e.clientY, e.timeStamp]);
-      const v = stage.view;
+      touches.set(e.pointerId, [e.clientX, e.clientY, e.timeStamp, p[3]]);
+      const v = stage.view, w = Math.max(1, el.clientWidth), h = Math.max(1, el.clientHeight);
       if (touches.size === 2) {
-        const [a, b] = [...touches.values()], dist = Math.hypot(a[0] - b[0], a[1] - b[1]);
-        if (pinch) v.zoom = clamp(v.zoom * (dist / pinch), 0.6, 3);
-        pinch = dist;
+        // two fingers: spread to close in on the point between them, move together to slide the picture
+        const [a, b] = [...touches.values()], dist = Math.hypot(a[0] - b[0], a[1] - b[1]), mid = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+        if (pinch) stage.zoomAt(dist / pinch, ...pointAt({ clientX: mid[0], clientY: mid[1] }));
+        if (middle) stage.panBy((mid[0] - middle[0]) / w, (mid[1] - middle[1]) / h);
+        pinch = dist; middle = mid; velocity = 0;
+      } else if (p[3]) {
+        stage.panBy(dx / w, dy / h);
       } else {
-        const k = 4 / Math.max(240, el.clientWidth);
+        // the closer the lens, the finer the turn
+        const k = 4 / Math.max(240, w) / Math.max(1, v.zoom) ** 0.6;
         v.yaw += dx * k;
         v.pitch = clamp(v.pitch + dy * k, -1.4, 1.4);
         velocity = still() ? 0 : clamp((dx * k) / dt, -5, 5) * 0.6;
       }
       spinPaused = performance.now() + 4000; dirty = true;
     });
-    const up = (e) => { const p = touches.get(e.pointerId); if (p && e.timeStamp - p[2] > 90) velocity = 0; touches.delete(e.pointerId); pinch = 0; el.style.cursor = 'grab'; };
+    const up = (e) => { const p = touches.get(e.pointerId); if (p && e.timeStamp - p[2] > 90) velocity = 0; touches.delete(e.pointerId); pinch = 0; middle = null; el.style.cursor = 'grab'; };
     on(el, 'pointerup', up);
     on(el, 'pointercancel', up);
+    on(el, 'contextmenu', (e) => e.preventDefault());
     on(el, 'wheel', (e) => {
-      const z = clamp(stage.view.zoom * Math.exp(-e.deltaY * 0.0012), 0.6, 3);
-      if (z === stage.view.zoom) return;
-      e.preventDefault(); stage.view.zoom = z; dirty = true;
+      // a trackpad pinch arrives as a wheel with ctrl held, in much smaller steps
+      const from = reach ?? stage.view.zoom, z = clamp(from * Math.exp(-e.deltaY * (e.ctrlKey ? 0.012 : 0.0016) * (e.deltaMode === 1 ? 18 : 1)), 0.6, stage.lens.maxZoom);
+      if (Math.abs(z - from) < 1e-4) return;
+      e.preventDefault(); zoomTo(z, pointAt(e));
     }, { passive: false });
     on(el, 'dblclick', () => setView(view));
     on(el, 'keydown', (e) => {
       const step = { ArrowLeft: [-0.2, 0], ArrowRight: [0.2, 0], ArrowUp: [0, -0.15], ArrowDown: [0, 0.15] }[e.key];
       if (step) { stage.view.yaw += step[0]; stage.view.pitch = clamp(stage.view.pitch + step[1], -1.4, 1.4); }
-      else if (e.key === '+' || e.key === '=') stage.view.zoom = clamp(stage.view.zoom * 1.15, 0.6, 3);
-      else if (e.key === '-') stage.view.zoom = clamp(stage.view.zoom / 1.15, 0.6, 3);
+      else if (e.key === '+' || e.key === '=') { e.preventDefault(); zoomTo((reach ?? stage.view.zoom) * 1.3); return; }
+      else if (e.key === '-') { e.preventDefault(); zoomTo((reach ?? stage.view.zoom) / 1.3); return; }
+      else if (e.key === '0' || e.key === 'Home') { e.preventDefault(); setView(view); return; }
       else return;
       e.preventDefault(); goal = null; dirty = true; spinPaused = performance.now() + 4000;
     });
@@ -2771,10 +3311,17 @@ export function mountWatch(container, design, { interactive = true, autoRotate =
       if (!lost) { build(); stage.render(now_()); }
     },
     setView,
+    /** Move the lens in (factor > 1) or out, toward the middle of the picture. */
+    zoomBy(factor) { if (!disposed && !lost && factor > 0) zoomTo((reach ?? stage.view.zoom) * factor); },
+    /** Back to the opening view: distance, position and angle. */
+    resetView() { setView(view); },
+    /** 1 is the whole watch; the upper limit depends on the watch and the angle. */
+    getZoom() { return disposed ? 1 : stage.view.zoom; },
     snapshot() {
       if (disposed) return '';
       if (lost) return fallbackUrl(current);
       if (goal) { Object.assign(stage.view, goal); goal = null; }
+      if (reach) { stage.zoomAt(reach / stage.view.zoom, anchor[0], anchor[1]); reach = null; }
       stage.render(now_());
       return el.toDataURL('image/png');
     },
@@ -2782,7 +3329,7 @@ export function mountWatch(container, design, { interactive = true, autoRotate =
       if (disposed) return;
       disposed = true;
       cancelAnimationFrame(raf);
-      clearTimeout(lostTimer);
+      clearTimeout(lostTimer); clearTimeout(refine);
       listeners.forEach((off) => off());
       resizer.disconnect();
       watcher?.disconnect();
@@ -2814,7 +3361,7 @@ export function renderStill(design, { width = 600, height = 750, view = 'angle',
       stage.resize(width * scale, height * scale, 1);
       stage.set(design, { texSize: big > 500 ? 2048 : 1024, motion: false });
       const t = VIEWS[view] ?? VIEWS.angle;
-      Object.assign(stage.view, { yaw: t.yaw, pitch: t.pitch, roll: t.roll ?? 0, zoom: 1 });
+      Object.assign(stage.view, { yaw: t.yaw, pitch: t.pitch, roll: t.roll ?? 0, zoom: 1, panX: 0, panY: 0 });
       stage.render(null);
       const out = canvas(width, height), g = out.getContext('2d');
       if (background) { g.fillStyle = background; g.fillRect(0, 0, width, height); }
