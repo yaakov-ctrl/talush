@@ -1,0 +1,267 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Direction 3 · Tact</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="fonts.css">
+<style>
+/* TACT: the beat. Ivory, plum, one persimmon tick. Everything keeps time on a minute track. */
+:root{
+  --ivory:#FBF7F0; --white:#FFFFFF; --plum:#2A1436; --soft:#5B4867; --lilac:#EAE1F3; --lilac-2:#D9CBE8;
+  --beat:#C23D12; --beat-hi:#E4562A; --hair:#2A143624;
+  --disp:'Sofia Sans Extra Condensed','Arial Narrow','Helvetica Neue Condensed',sans-serif;
+  --sans:'Sofia Sans','Helvetica Neue',Arial,sans-serif;
+}
+*{box-sizing:border-box}
+html{background:#DAD3CB}
+body{margin:0;color:var(--plum);font:400 15px/1.5 var(--sans);-webkit-font-smoothing:antialiased}
+.screen{position:relative;width:1440px;height:900px;margin:0 auto;background:var(--ivory);overflow:hidden}
+.screen + .screen{margin-top:40px}
+a{color:inherit;text-decoration:none}
+button{font:inherit;color:inherit;cursor:pointer}
+[data-w] svg{display:block;height:100%;width:auto}
+.lab{font:600 11px/1.3 var(--sans);letter-spacing:.2em;text-transform:uppercase}
+.mark{display:block;height:30px;width:64px;color:var(--plum)}
+
+/* the device: a minute track. short tick every 12px, long tick every fifth */
+.track{background-image:repeating-linear-gradient(90deg,var(--plum) 0 1px,transparent 1px 60px),repeating-linear-gradient(90deg,var(--plum) 0 1px,transparent 1px 12px);
+  background-size:100% 100%,100% 50%;background-repeat:no-repeat;background-position:0 0,0 0}
+.track.up{background-position:0 100%,0 100%}
+.track i{position:absolute;top:0;left:0;width:3px;height:100%;background:var(--beat);animation:run 12s steps(96,end) infinite}
+@keyframes run{to{transform:translateX(1152px)}}
+
+.btn{display:inline-flex;align-items:center;justify-content:space-between;gap:18px;height:54px;padding:0 22px;border:0;border-radius:3px;background:var(--beat);color:#fff;font:600 13px var(--sans);letter-spacing:.14em;text-transform:uppercase}
+.btn.dark{background:var(--plum)}
+.arrow{width:22px;height:10px;flex:none}
+
+/* ---------- HOME ---------- */
+.top{position:absolute;left:56px;right:346px;top:0;height:92px;display:flex;align-items:center;gap:36px;z-index:3}
+.top nav{margin-left:auto;display:flex;gap:30px;font:500 12px var(--sans);letter-spacing:.16em;text-transform:uppercase;color:var(--soft)}
+.top nav .on{color:var(--plum);box-shadow:0 6px 0 -4px var(--beat)}
+h1{position:absolute;left:50px;top:116px;margin:0;font:200 236px/.83 var(--disp);letter-spacing:-.012em;text-transform:uppercase}
+h1 b{font-weight:200;color:var(--beat)}
+.lead{position:absolute;left:56px;top:724px;width:520px;margin:0;font:400 17px/1.55 var(--sans);color:var(--soft)}
+.lead b{color:var(--plum);font-weight:600}
+.plate{position:absolute;left:652px;top:116px;width:440px;height:590px;background:#000 url(img/photo.jpg) 50% 50%/cover no-repeat;border-radius:3px}
+.rule{position:absolute;left:626px;top:116px;width:14px;height:590px;
+  background-image:repeating-linear-gradient(0deg,var(--plum) 0 1px,transparent 1px 59px),repeating-linear-gradient(0deg,var(--plum) 0 1px,transparent 1px 11.8px);
+  background-size:100% 100%,50% 100%;background-repeat:no-repeat;background-position:100% 0,100% 0}
+.plate-cap{position:absolute;left:652px;top:722px;width:440px;display:flex;justify-content:space-between;align-items:baseline;color:var(--soft)}
+.plate-cap strong{white-space:nowrap;font:300 30px/1 var(--disp);letter-spacing:.03em;text-transform:uppercase;color:var(--plum)}
+.plate-cap span{font-size:13px;white-space:nowrap}
+.home-track{position:absolute;left:0;right:288px;bottom:0;height:28px}
+.home-track.track{background-position:0 100%,0 100%}
+
+.side{position:absolute;right:0;top:0;bottom:0;width:288px;background:var(--lilac);padding:0 32px;display:flex;flex-direction:column}
+.side .sign{height:92px;display:flex;align-items:center;justify-content:flex-end;font:600 12px var(--sans);letter-spacing:.16em;text-transform:uppercase}
+.side .lab{color:var(--soft);margin-top:24px}
+.beat{padding:20px 0 18px;border-top:1px solid var(--plum)}
+.beat:first-of-type{margin-top:14px}
+.beat em{float:right;font:200 64px/.8 var(--disp);font-style:normal;color:var(--beat)}
+.beat h3{margin:0 0 6px;font:300 34px/1 var(--disp);letter-spacing:.02em;text-transform:uppercase}
+.beat p{margin:0;font-size:13.5px;line-height:1.45;color:var(--soft);max-width:170px}
+.side .btn{margin-top:auto;width:100%}
+.side .alt{margin:14px 0 40px;font:500 13px var(--sans);color:var(--plum);display:flex;justify-content:space-between;border-bottom:1px solid var(--plum);padding-bottom:8px}
+
+/* ---------- STUDIO ---------- */
+.bar{position:absolute;inset:0 0 auto 0;height:56px;padding:0 24px;display:flex;align-items:center;gap:22px;border-bottom:1px solid var(--plum);z-index:3;background:var(--ivory)}
+.bar .mark{height:24px;width:51px}
+.bar .name{font:300 26px/1 var(--disp);letter-spacing:.04em;text-transform:uppercase;padding-left:22px;border-left:1px solid var(--hair);height:28px;display:flex;align-items:center}
+.vers{display:flex;align-items:flex-end;gap:7px;height:20px}
+.vers i{width:2px;height:10px;background:var(--plum);opacity:.35}
+.vers i.on{height:20px;width:3px;background:var(--beat);opacity:1}
+.bar .lab{color:var(--soft)}
+.bar .right{margin-left:auto;display:flex;align-items:center;gap:22px}
+.bar .me{width:30px;height:30px;border-radius:3px;background:var(--plum);color:#fff;display:grid;place-items:center;font:600 11px var(--sans);letter-spacing:.06em}
+.work{position:absolute;inset:56px 0 0 0;display:grid;grid-template-columns:320px 1fr 236px}
+.chat{background:var(--lilac);display:flex;flex-direction:column;position:relative}
+.chat-head{height:50px;padding:0 20px;display:flex;align-items:center;justify-content:space-between}
+.chat-head .lab{color:var(--plum)}
+.chat-head button{border:0;background:none;font:500 12.5px var(--sans);color:var(--soft)}
+.grip{position:absolute;right:0;top:50%;width:10px;height:60px;margin-top:-30px;z-index:4;
+  background-image:repeating-linear-gradient(0deg,var(--plum) 0 1px,transparent 1px 6px);background-size:100% 100%}
+.log{flex:1;padding:6px 20px;display:flex;flex-direction:column;gap:16px;overflow:hidden}
+.u{align-self:flex-end;max-width:238px;padding:11px 14px;border-radius:3px;background:var(--plum);color:#fff;font-size:14px;line-height:1.45}
+.d{font-size:14px;line-height:1.52}
+.d .who{display:flex;align-items:center;gap:8px;margin-bottom:5px;color:var(--soft)}
+.d .who:before{content:"";width:3px;height:12px;background:var(--beat)}
+.d strong{font:400 21px/1 var(--disp);letter-spacing:.04em;text-transform:uppercase;margin-right:4px}
+.d .why{margin-top:9px;padding:9px 12px;border-left:3px solid var(--plum);background:#fff8;font-size:12.5px;line-height:1.45;color:var(--soft)}
+.composer{padding:10px 16px 16px}
+.chips{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px}
+.chip{height:28px;padding:0 10px;border-radius:3px;border:1px solid var(--plum);background:none;font:500 12.5px var(--sans);color:var(--plum)}
+.field{background:#fff;border-radius:3px;padding:12px 12px 12px 14px;box-shadow:0 0 0 1px var(--plum)}
+.field p{margin:0 0 14px;font-size:14.5px;color:#6E5C7A}
+.field .row{display:flex;align-items:center;gap:14px;font-size:12.5px;color:var(--soft)}
+.send{margin-left:auto;width:36px;height:36px;border-radius:3px;border:0;background:var(--beat);display:grid;place-items:center;color:#fff}
+
+.stage{position:relative;overflow:hidden;border-left:1px solid var(--plum);border-right:1px solid var(--plum)}
+.ring{position:absolute;left:50%;top:44px;width:640px;height:640px;margin-left:-320px}
+.ring line{stroke:var(--plum);stroke-width:1}
+.ring .hand{transform-origin:0 0;animation:sweep 60s steps(480,end) infinite}
+@keyframes sweep{to{transform:rotate(360deg)}}
+.ring text{font:500 12px var(--sans);fill:var(--soft);text-anchor:middle;letter-spacing:.06em}
+.watch{position:absolute;left:50%;top:44px;height:640px;transform:translateX(-50%);filter:drop-shadow(0 28px 24px #2A143638)}
+.title{position:absolute;left:28px;top:24px;width:200px}
+.title .lab{color:var(--beat)}
+.title h2{margin:8px 0 0;font:200 52px/.88 var(--disp);letter-spacing:0;text-transform:uppercase}
+.changed{position:absolute;left:28px;top:598px;width:170px;font-size:12.5px;line-height:1.45;color:var(--soft)}
+.changed .lab{display:block;color:var(--plum);margin-bottom:4px}
+.tabs{position:absolute;right:26px;top:26px;display:flex;flex-direction:column;align-items:flex-end;gap:2px}
+.tabs button{height:28px;border:0;background:none;padding:0 0 0 12px;font:500 11.5px var(--sans);letter-spacing:.16em;text-transform:uppercase;color:var(--soft);display:flex;align-items:center;gap:10px}
+.tabs button:after{content:"";width:8px;height:1px;background:var(--plum)}
+.tabs .on{color:var(--plum)}
+.tabs .on:after{width:22px;height:3px;background:var(--beat)}
+.okk{position:absolute;right:26px;top:598px;width:170px;text-align:right;font-size:12.5px;line-height:1.45;color:var(--soft)}
+.okk .lab{display:block;color:var(--plum);margin-bottom:4px}
+.ribbon{position:absolute;left:0;right:0;bottom:0;height:112px;border-top:1px solid var(--plum);display:grid;grid-template-columns:repeat(4,1fr) 232px;background:var(--ivory)}
+.cell{padding:18px 16px 0 18px;border-right:1px solid var(--hair)}
+.cell .lab{color:var(--soft)}
+.cell strong{display:block;margin:7px 0 3px;font:300 29px/1 var(--disp);letter-spacing:.03em;text-transform:uppercase;white-space:nowrap}
+.cell span{font-size:12.5px;color:var(--soft);white-space:nowrap}
+.go{border:0;border-radius:0;background:var(--beat);color:#fff;text-align:left;padding:18px 18px 0;display:flex;flex-direction:column}
+.go .lab{color:#FFE3D6}
+.go strong{margin-top:7px;white-space:nowrap;font:400 25px/1 var(--disp);letter-spacing:.03em;text-transform:uppercase}
+.go .arrow{margin-top:12px;align-self:flex-start;width:34px;height:10px}
+
+.ideas{padding:0 18px;display:flex;flex-direction:column}
+.ideas header{height:50px;display:flex;align-items:center;justify-content:space-between}
+.ideas header span:last-child{color:var(--soft)}
+.ideas .hint{margin:0 0 6px;font-size:12px;line-height:1.4;color:var(--soft)}
+.idea{position:relative;display:grid;grid-template-columns:1fr 92px;gap:8px;align-items:end;padding:14px 0 14px;border-top:1px solid var(--plum)}
+.idea em{display:block;font:200 50px/.8 var(--disp);font-style:normal;color:var(--beat)}
+.idea strong{display:block;margin:10px 0 3px;font:400 23px/1 var(--disp);letter-spacing:.03em;text-transform:uppercase}
+.idea span{display:block;font-size:12px;line-height:1.35;color:var(--soft)}
+.idea [data-w]{height:128px;justify-self:end}
+.more{margin-top:auto;margin-bottom:20px;height:44px;border-radius:3px;border:1px solid var(--plum);background:none;font:600 11.5px var(--sans);letter-spacing:.16em;text-transform:uppercase;color:var(--plum)}
+</style>
+</head>
+<body>
+<!-- wordmark: four hairline letters standing on a minute track; one tick is the beat -->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="tact-mark" viewBox="-2 -2 128 60">
+    <g fill="none" stroke="currentColor" stroke-width="2.3">
+      <path d="M0 1H24M12 1V42"/>
+      <path d="M33 42 45 1 57 42"/>
+      <path d="M90 11V9a8 8 0 0 0-8-8h-6a8 8 0 0 0-8 8v25a8 8 0 0 0 8 8h6a8 8 0 0 0 8-8v-2"/>
+      <path d="M100 1H124M112 1V42"/>
+    </g>
+    <g stroke="currentColor" stroke-width="1.2">
+      <path d="M0 50v6M6 52v4M12 52v4M18 52v4M24 52v4M30 50v6M36 52v4M42 52v4M48 52v4M54 52v4M60 50v6M66 52v4M72 52v4M84 52v4M90 50v6M96 52v4M102 52v4M108 52v4M114 52v4M120 50v6"/>
+    </g>
+    <path d="M78 48v8" stroke="#C23D12" stroke-width="2.6"/>
+  </symbol>
+  <symbol id="arrow" viewBox="0 0 34 10"><path d="M0 5h32M28 1l4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.4"/></symbol>
+</svg>
+
+<!-- ================= HOME ================= -->
+<section class="screen" id="home">
+  <header class="top">
+    <a href="#home" aria-label="Tact"><svg class="mark"><use href="#tact-mark"/></svg></a>
+    <nav><a class="on" href="#home">House</a><a href="#studio">Studio</a><a href="#">Signatures</a><a href="#">Watchmakers</a><a href="#">Catalogue</a></nav>
+  </header>
+
+  <h1>Say it.<br><b>See it.</b><br>Wear it.</h1>
+  <p class="lead"><b>Describe the watch you imagine.</b> It appears as you speak and changes with every sentence. When it is right, independent watchmakers bid to build it for you.</p>
+
+  <div class="rule" aria-hidden="true"></div>
+  <div class="plate" role="img" aria-label="Photograph of an engraved gold skeleton watch on a burgundy strap"></div>
+  <div class="plate-cap"><strong>Engraved gold, openworked</strong><span>Designed in one conversation</span></div>
+
+  <div class="home-track track" aria-hidden="true"><i></i></div>
+
+  <aside class="side">
+    <a class="sign" href="#">Sign in</a>
+    <span class="lab">A watch in three beats</span>
+    <div class="beat"><em>1</em><h3>Describe</h3><p>Your words, a photograph, or one of six signatures.</p></div>
+    <div class="beat"><em>2</em><h3>Refine</h3><p>Each request redraws the watch in place. Always buildable.</p></div>
+    <div class="beat"><em>3</em><h3>Commission</h3><p>Watchmakers bid with price and finish. You choose.</p></div>
+    <button class="btn">Start a watch <svg class="arrow"><use href="#arrow"/></svg></button>
+    <a class="alt" href="#"><span>Browse the gallery</span><span>40 watches</span></a>
+  </aside>
+</section>
+
+<!-- ================= STUDIO ================= -->
+<section class="screen" id="studio">
+  <div class="bar">
+    <a href="#home" aria-label="Tact"><svg class="mark"><use href="#tact-mark"/></svg></a>
+    <span class="name">The Aleph skeleton</span>
+    <span class="vers" title="Four versions"><i></i><i></i><i></i><i class="on"></i></span>
+    <span class="lab">Version 4 · kept in your catalogue</span>
+    <span class="right"><span class="lab">Catalogue</span><span class="me">TW</span></span>
+  </div>
+  <div class="work">
+    <aside class="chat">
+      <div class="chat-head"><span class="lab">Your designer</span><button>Hide chat</button></div>
+      <div class="grip" title="Drag to resize"></div>
+      <div class="log">
+        <div class="u">A gold skeleton watch with Hebrew numerals, blued hands and a burgundy alligator strap.</div>
+        <div class="d"><div class="who lab">Version 3</div><strong>Drawn.</strong> The dial is opened onto a hand-wound 6497 with scroll-engraved gilt bridges. Aleph to Yod-Bet sit on a gilt chapter ring; the leaf hands are heat-blued to read against the gold.</div>
+        <div class="u">Make the crown an onion and engrave the bezel too.</div>
+        <div class="d"><div class="who lab">Version 4</div><strong>Done, both.</strong> Ribbed onion crown at three. The scrollwork now runs round the bezel and down the lugs.
+          <div class="why">Engraving takes 0.2 mm from the bezel. Still inside tolerance for 30 m.</div></div>
+      </div>
+      <div class="composer">
+        <div class="chips"><button class="chip">Thinner bezel</button><button class="chip">Try rose gold</button><button class="chip">Show the caseback</button></div>
+        <div class="field"><p>Tell me what to change…</p>
+          <div class="row"><span>＋ Add a photo</span><span>Start over</span><button class="send" aria-label="Send"><svg class="arrow" style="width:18px"><use href="#arrow"/></svg></button></div></div>
+      </div>
+    </aside>
+
+    <main class="stage">
+      <svg class="ring" viewBox="-320 -320 640 640" id="ring" aria-hidden="true"></svg>
+      <div class="watch" data-w="hero"></div>
+      <div class="title"><span class="lab">Version 4 of 4</span><h2>The<br>Aleph<br>skeleton</h2></div>
+      <div class="tabs"><button class="on">Drawing</button><button>Photograph</button><button>In 3D</button><button>Side</button></div>
+      <div class="changed"><span class="lab">Changed just now</span>Onion crown. Scrollwork on the bezel and lugs.</div>
+      <div class="okk"><span class="lab">Buildable as drawn</span>The 6497 fits a 42 mm case with 2.1 mm to spare.</div>
+      <div class="ribbon">
+        <div class="cell"><span class="lab">Case</span><strong>Yellow gold</strong><span>42 mm, engraved</span></div>
+        <div class="cell"><span class="lab">Dial</span><strong>Openworked</strong><span>Gilt scroll bridges</span></div>
+        <div class="cell"><span class="lab">Hours</span><strong>Aleph to Yod-Bet</strong><span>Gilt chapter ring</span></div>
+        <div class="cell"><span class="lab">Strap</span><strong>Alligator</strong><span>Burgundy, 20 mm</span></div>
+        <button class="go"><span class="lab">When it is right</span><strong>Offer to watchmakers</strong><svg class="arrow"><use href="#arrow"/></svg></button>
+      </div>
+    </main>
+
+    <aside class="ideas">
+      <header><span class="lab">Other ideas</span><span class="lab">Optional</span></header>
+      <p class="hint">Three different readings of your brief. Tap one to try it; your version is kept.</p>
+      <div class="idea"><div><em>A</em><strong>Night blue</strong><span>White gold, Breguet numerals</span></div><div data-w="ideaA" data-crop></div></div>
+      <div class="idea"><div><em>B</em><strong>Closed in enamel</strong><span>Green dial, gilt hours</span></div><div data-w="ideaB" data-crop></div></div>
+      <div class="idea"><div><em>C</em><strong>Rose cushion</strong><span>Cushion case, black ring</span></div><div data-w="ideaC" data-crop></div></div>
+      <button class="more">Three more ideas</button>
+    </aside>
+  </div>
+</section>
+
+<script type="module">
+import { renderTop } from '../public/js/render.js';
+import { PRESETS, DEFAULT_DESIGN } from '../public/js/catalog.js';
+import { normalize } from '../public/js/engine.js';
+const H = { purpose:'dress', caseMaterial:'gold-yellow', caseFinish:'polished', caliber:'eta-6497-1', caseDiameter:42, waterResistance:30, crown:'push-pull',
+  dialFinish:'skeleton', bridgeStyle:'scroll', bridgeColor:'gilt', bridgeFinish:'polished', chapterRing:'full', chapterColor:'gilt', markers:'hebrew',
+  handStyle:'leaf', handColor:'blued', strap:'alligator', strapColor:'#6b2430', engravingMotif:'scroll', engravingOn:'case-bezel', crownStyle:'onion',
+  dateWindow:false, dialColor:'#20452f', lugStyle:'teardrop' };
+const D = { hero:H,
+  ideaA:{ ...H, markers:'breguet', chapterColor:'blue', bridgeColor:'rhodium', caseMaterial:'gold-white', strapColor:'#1f3150' },
+  ideaB:{ ...H, dialFinish:'enamel', dialArt:'flinque', handColor:'gold', markerColor:'gilt', lugStyle:'classic' },
+  ideaC:{ ...H, caseShape:'cushion', caseMaterial:'gold-rose', bridgeColor:'rose', chapterColor:'black', strapColor:'#1b1b1d', lugStyle:'classic' } };
+for (const k in PRESETS) D[k] = PRESETS[k].patch;
+for (const el of document.querySelectorAll('[data-w]'))
+  el.innerHTML = renderTop(normalize({ ...DEFAULT_DESIGN, ...D[el.dataset.w] }), { crop:'crop' in el.dataset, detail:'thumb' in el.dataset ? 'thumb' : 'full' });
+
+// minute track round the watch: 300 ticks, every fifth longer, numerals every five minutes
+let g = '';
+for (let i = 0; i < 300; i++) {
+  const a = i * 1.2 * Math.PI / 180, s = Math.sin(a), c = -Math.cos(a), long = i % 5 === 0, r0 = long ? 276 : 286, r1 = 296;
+  g += `<line x1="${(r0 * s).toFixed(1)}" y1="${(r0 * c).toFixed(1)}" x2="${(r1 * s).toFixed(1)}" y2="${(r1 * c).toFixed(1)}" opacity="${long ? .9 : .4}"/>`;
+}
+for (let m = 5; m <= 60; m += 5) { const a = m * 6 * Math.PI / 180; g += `<text x="${(312 * Math.sin(a)).toFixed(1)}" y="${(-312 * Math.cos(a) + 4).toFixed(1)}">${m}</text>`; }
+g += `<g class="hand"><line x1="0" y1="-266" x2="0" y2="-300" style="stroke:#C23D12;stroke-width:3.5"/></g>`;
+document.getElementById('ring').innerHTML = g;
+document.documentElement.dataset.ready = '1';
+</script>
+</body>
+</html>

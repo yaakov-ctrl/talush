@@ -3,11 +3,12 @@
 <head>
   <meta charset="utf-8">
   <title>Atelier · Design your own watch</title>
-  <meta name="claude:search" content="Bespoke watch design studio: describe the watch you imagine, compare three proposals, refine them and finalise a buildable specification to offer to watchmakers.">
+  <meta name="claude:search" content="Bespoke watch design studio: describe the watch you imagine, watch it change as you talk, and finalise a buildable specification to offer to watchmakers.">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,300;0,400;0,500;0,600;1,300;1,400&family=Jost:wght@300;400;500&display=swap">
   <link rel="stylesheet" href="styles.css">
+  <link rel="stylesheet" href="pages.css">
 </head>
 <body>
   <header class="top">
@@ -23,39 +24,53 @@
       <div class="hero">
         <p class="eyebrow">Bespoke horology</p>
         <h1>A watch that exists<br><em>because you described it.</em></h1>
-        <p class="lead">Speak it into being. Choose between proposals, refine every detail, and hand a buildable specification to independent watchmakers.</p>
+        <p class="lead">Speak it into being. The watch changes on the page as you talk; refine every detail, then hand a buildable specification to independent watchmakers.</p>
         <div class="actions">
-          <button class="btn gold" id="blank">Begin with a blank page</button>
+          <button type="button" class="btn gold" id="blank">Begin with a blank page</button>
           <a class="btn line" href="#home" id="to-signatures">Begin from a signature</a>
+          <a class="btn line" href="#inspiration">Browse the inspiration gallery</a>
         </div>
       </div>
       <div class="signatures" id="signatures">
         <h2>Signatures</h2>
         <p class="sub">Starting points, not finished products. Everything can change.</p>
-        <div id="templates" class="templates"></div>
+        <div id="templates" class="watch-grid"></div>
+      </div>
+      <div class="signatures" id="home-inspiration">
+        <h2>Inspiration</h2>
+        <p class="sub">A gallery of very different watches, one of each kind shown here. Tap any of them to open it in the studio and make it yours.</p>
+        <div id="inspiration-strip" class="watch-grid"></div>
+        <div class="actions"><a class="btn line" href="#inspiration" id="inspiration-all">See the whole gallery</a></div>
       </div>
     </section>
 
     <section id="view-studio" class="studio" hidden>
-      <aside class="dialogue">
+      <aside class="dialogue" id="chat" aria-label="Conversation with your designer">
+        <div class="chat-head">
+          <span class="eyebrow">Your designer</span>
+          <div id="chat-grip" class="grip" role="separator" tabindex="0" aria-label="Resize the chat: drag, or use the arrow keys" title="Drag to resize the chat. Double-click to reset."></div>
+          <button type="button" class="quiet" id="chat-close" title="Hide the chat to give the watch the whole screen">Hide chat</button>
+        </div>
         <div id="log" class="log" aria-live="polite"></div>
         <div class="composer">
+          <p id="suggestions-label" class="composer-label">Tap an example, or write your own:</p>
           <div id="suggestions" class="chips"></div>
           <form id="brief-form">
             <div id="photo-preview" class="photo-preview" hidden></div>
             <label id="photo-confirm" class="check photo-confirm" hidden><input type="checkbox" id="photo-ok">Inspiration only: no logos or copies, please.</label>
-            <textarea id="brief" rows="3" maxlength="600" aria-label="Describe your watch" placeholder="Describe your watch…"></textarea>
+            <textarea id="brief" rows="2" maxlength="600" aria-label="Your message to the designer" placeholder="Describe your watch…"></textarea>
             <div class="composer-row">
-              <button type="button" class="quiet" id="restart">Start over</button>
-              <button type="button" class="quiet attach" id="attach" title="Or drag a photo here, or paste it">Add photo</button>
+              <button type="button" class="quiet" id="restart" title="Clear this conversation and begin a new watch. Your earlier versions are kept.">Start over</button>
+              <button type="button" class="quiet attach" id="attach" title="Choose a photo for inspiration. You can also drag one onto the page, or paste it.">Add photo</button>
               <input type="file" id="photo-input" accept="image/jpeg,image/png,image/webp,image/gif" multiple hidden>
-              <button type="button" class="quiet" id="stop" hidden>Stop</button>
-              <button class="btn gold" id="send">Compose</button>
+              <button type="button" class="quiet" id="stop" title="Stop this request. Your watch stays as it was." hidden>Stop</button>
+              <button class="btn gold" id="send" title="Send your message (or press Enter)">Send</button>
             </div>
             <p id="photo-status" class="photo-status" role="status"></p>
           </form>
         </div>
       </aside>
+      <button type="button" id="chat-open" class="chat-open" title="Show the conversation again" hidden>Open chat</button>
       <div id="canvas" class="canvas"></div>
     </section>
 

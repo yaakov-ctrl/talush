@@ -1,41 +1,57 @@
 // Reference photos: resized in the browser to at most 1024 px JPEG before anything else sees them.
 const ACCEPT = /^image\/(jpeg|png|webp|gif)$/;
+const BY_NAME = /\.(jpe?g|png|webp|gif)$/i; // some drags and pastes arrive without a type
+export const PHOTO_TYPES = 'JPEG, PNG, WebP or GIF';
 
-export const imageFiles = (list) => [...(list ?? [])].filter((f) => ACCEPT.test(f.type));
+export const isPhoto = (file) => Boolean(file) && (ACCEPT.test(file.type) || (!file.type && BY_NAME.test(file.name ?? '')));
+export const imageFiles = (list) => [...(list ?? [])].filter(isPhoto);
 
+async function viaImage(file) {
+  const url = URL.createObjectURL(file);
+  try {
+    const image = new Image();
+    image.src = url;
+    await image.decode();
+    return image;
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
 async function decode(file) {
-  if (window.createImageBitmap) return createImageBitmap(file);
-  const url = await new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(reader.result);
-    reader.onerror = () => reject(new Error('unreadable'));
-    reader.readAsDataURL(file);
-  });
-  const image = new Image();
-  image.src = url;
-  await image.decode();
-  return image;
+  if (window.createImageBitmap) try { return await createImageBitmap(file); } catch { /* try the other way */ }
+  return viaImage(file);
 }
 
 function draw(source, max, quality) {
-  const scale = Math.min(1, max / Math.max(source.width, source.height));
+  const width = source.naturalWidth || source.width, height = source.naturalHeight || source.height;
+  if (!width || !height) throw new Error('empty');
+  const scale = Math.min(1, max / Math.max(width, height));
   const canvas = document.createElement('canvas');
-  canvas.width = Math.max(1, Math.round(source.width * scale));
-  canvas.height = Math.max(1, Math.round(source.height * scale));
+  canvas.width = Math.max(1, Math.round(width * scale));
+  canvas.height = Math.max(1, Math.round(height * scale));
   const context = canvas.getContext('2d');
   context.fillStyle = '#fff'; // transparent areas would otherwise turn black in JPEG
   context.fillRect(0, 0, canvas.width, canvas.height);
   context.drawImage(source, 0, 0, canvas.width, canvas.height);
-  return canvas.toDataURL('image/jpeg', quality);
+  const url = canvas.toDataURL('image/jpeg', quality);
+  if (!url.startsWith('data:image/jpeg')) throw new Error('not drawn');
+  return url;
 }
 
 /** @returns {Promise<{full:string, thumb:string, name:string}>} data URLs */
 export async function preparePhoto(file) {
-  if (!ACCEPT.test(file.type)) throw new Error('Please use a JPEG, PNG, WebP or GIF photo.');
+  if (!isPhoto(file)) throw new Error(`Please use a ${PHOTO_TYPES} photo.`);
+  if (!file.size) throw new Error('That file is empty.');
   if (file.size > 25_000_000) throw new Error('That photo is too large (25 MB at most).');
   let source;
-  try { source = await decode(file); } catch { throw new Error('That photo could not be read.'); }
-  return { full: draw(source, 1024, 0.85), thumb: draw(source, 144, 0.7), name: file.name || 'Pasted photo' };
+  try { source = await decode(file); } catch { throw new Error('That photo could not be read. It may be damaged; please try another.'); }
+  try {
+    return { full: draw(source, 1024, 0.85), thumb: draw(source, 168, 0.7), name: file.name || 'Pasted photo' };
+  } catch {
+    throw new Error('That photo could not be prepared. Please try another.');
+  } finally {
+    source.close?.();
+  }
 }
 
 export function toBlob(dataUrl) {

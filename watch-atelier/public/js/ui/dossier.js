@@ -1,25 +1,37 @@
 // Finalise a design and commission it. Signing in on the way never loses the design.
 import { OPTIONS } from '../catalog.js';
-import { normalize, validate } from '../engine.js';
+import { normalize, validate, OTHER_HOUSES } from '../engine.js';
 import { renderTop } from '../render.js';
 import { productionRoute } from '../designer.js';
 import { el, svg, empty, statusLine, busyWhile } from './dom.js';
 import { session, backend, selection, signIn } from './session.js';
-import { specList, checks, referenceFigure, sectionView } from './spec.js';
-import { journey, save, currentVersion, saveButton, autoSave } from './studio.js';
+import { specList, checks, referenceFigure, sectionView, techSheet } from './spec.js';
+import { journey, save, currentVersion, autoSave } from './studio.js';
 import { preparePhoto } from './photos.js';
+import { mountPhotoView } from './photoview.js';
+
+const STEPS = [
+  ['Watchmakers send sealed offers', 'Each offer states price, lead time, finishing grade, deposit and warranty. Only you see them.'],
+  ['You choose one offer', 'Choosing closes the others. No payment is taken here.'],
+  ['You approve the technical drawing', 'Nothing is cut before you approve it.'],
+  ['Your watch is made', 'You can follow each milestone and write to your watchmaker.'],
+  ['Testing and delivery', 'Rate and water resistance are tested before the watch leaves the bench.'],
+];
+
+/** Why the engraving box is empty, when we emptied it. Kept per design name so a redraw still says it. */
+let cleared = null;
 
 export function drawDossier(ctx) {
   const version = currentVersion();
   if (!version) {
-    ctx.root.replaceChildren(empty('There is no design to finalise yet.', el('a', { class: 'btn gold', href: '#studio' }, 'Open the studio')));
+    ctx.root.replaceChildren(empty('There is no design to finalise yet. Describe a watch in the studio first.', el('a', { class: 'btn gold', href: '#studio' }, 'Open the studio')));
     return;
   }
-  const d = version.design;
+  const d = version.design = normalize(version.design);
   const redraw = () => { save(); drawDossier(ctx); };
   const set = (patch) => { version.design = normalize({ ...version.design, ...patch }); autoSave(version); redraw(); };
   const status = statusLine();
-  const field = (label, node, wide) => el('label', { class: wide ? 'wide' : '' }, el('span', { class: 'eyebrow' }, label), node);
+  const field = (label, node, wide, hint) => el('label', { class: wide ? 'wide' : '' }, el('span', { class: 'eyebrow' }, label), node, hint && el('span', { class: 'field-hint' }, hint));
   const pick = (key, map) => { const n = el('select', { onchange: (e) => set({ [key]: e.target.value }) }, Object.entries(map).map(([v, t]) => el('option', { value: v }, t))); n.value = d[key]; return n; };
 
   const share = el('input', { type: 'checkbox', checked: journey.shareReference !== false, onchange: (e) => { journey.shareReference = e.target.checked; save(); } });
@@ -34,14 +46,31 @@ export function drawDossier(ctx) {
   const agree = el('input', { type: 'checkbox', onchange: (e) => { file.disabled = !e.target.checked; } });
   const reference = el('div', { class: 'dossier-reference wide' }, journey.reference
     ? [referenceFigure(journey.reference, 'Your reference photo'),
-      el('label', { class: 'check' }, share, 'Show this photo to makers who view the commission'),
+      el('label', { class: 'check' }, share, 'Show this photo to watchmakers who view the commission'),
       el('button', { type: 'button', class: 'quiet', onclick: () => { journey.reference = null; redraw(); } }, 'Remove photo')]
-    : [el('label', { class: 'check' }, agree, 'My photo is inspiration only: no logos or copies.'), field('Reference photo, optional', file)],
+    : [el('p', { class: 'eyebrow' }, 'Reference photo, optional'),
+      el('label', { class: 'check' }, agree, 'My photo is inspiration only: no logos or copies.'),
+      el('label', { class: 'file-field' }, el('span', { class: 'field-hint' }, 'Tick the box above, then choose a photo.'), file)],
   photoStatus);
 
+  // An engraving that names another watch house is never carried: say so instead of silently emptying the box.
+  const engraving = el('input', {
+    maxlength: 40, value: d.engraving, placeholder: 'Initials, a date, a few words', onchange: (e) => {
+      const asked = e.target.value.trim();
+      cleared = asked && OTHER_HOUSES.test(asked) ? { version, asked } : null;
+      set({ engraving: e.target.value });
+    },
+  });
+  const engravingNote = cleared?.version === version && !d.engraving
+    ? el('p', { class: 'wide form-status form-status--error engraving-cleared', role: 'alert' },
+      `Your engraving “${cleared.asked}” was left empty because it names another watch house. A bespoke watch cannot carry another brand’s name: it would pass the piece off as theirs. Write initials, a date or your own words instead.`)
+    : '';
+  if (cleared?.version !== version || d.engraving) cleared = null;
+
   const maker = session.user?.role === 'maker';
-  const submit = el('button', { class: 'btn gold wide', disabled: maker || validate(d).some((i) => i.level === 'error') },
-    session.user ? 'Invite makers to quote' : 'Sign in and commission');
+  const blocked = validate(d).some((i) => i.level === 'error');
+  const submit = el('button', { class: 'btn gold wide', disabled: maker || blocked },
+    session.user ? 'Invite watchmakers to quote' : 'Sign in and invite watchmakers');
   const form = el('form', {
     class: 'form commission-form', onsubmit: (e) => {
       e.preventDefault();
@@ -58,25 +87,42 @@ export function drawDossier(ctx) {
       });
     },
   },
-  field('Your wrist, cm', el('input', { type: 'number', min: 13, max: 23, step: 0.5, value: d.wrist, onchange: (e) => set({ wrist: e.target.value }) })),
-  field('Finishing grade', pick('quality', OPTIONS.quality)),
-  field('Caseback engraving', el('input', { maxlength: 40, value: d.engraving, onchange: (e) => set({ engraving: e.target.value }) }), true),
-  field('Note to the maker (no personal details)', el('input', { maxlength: 500, value: journey.notes ?? '', oninput: (e) => { journey.notes = e.target.value; save(); } }), true),
-  reference, submit,
-  el('p', { class: 'wide meta no-payment' }, 'No payment is taken here. Commissioning invites offers only.'),
+  el('h3', { class: 'wide form-title' }, 'Last details'),
+  field('Your wrist, cm', el('input', { type: 'number', min: 13, max: 23, step: 0.5, value: d.wrist, onchange: (e) => set({ wrist: e.target.value }) }), false, 'Measured around the wrist bone.'),
+  field('Finishing grade', pick('quality', OPTIONS.quality), false, 'How much hand finishing you ask for.'),
+  field('Caseback engraving, optional', engraving, true),
+  engravingNote,
+  field('Note to the watchmaker, optional', el('textarea', { class: 'plain-text', rows: 3, maxlength: 500, placeholder: 'Anything the drawing does not say. No personal details, please.', oninput: (e) => { journey.notes = e.target.value; save(); } }, journey.notes ?? ''), true),
+  reference,
+  blocked && el('p', { class: 'wide form-status form-status--error' }, 'This design has a contradiction (marked above). Fix it first, then it can be sent to watchmakers.'),
+  submit,
+  el('p', { class: 'wide meta no-payment' }, 'No payment is taken here. Inviting offers costs nothing and commits you to nothing. The design is frozen as it stands when you send it.'),
   maker && el('p', { class: 'wide sub' }, 'You are signed in as a watchmaker. Commissions are placed from a client account.'),
   status);
 
+  // The catalogue keeps this design by itself: there is no save button to press.
+  if (session.user?.role === 'client') autoSave(version);
+  const kept = session.user?.role === 'client' ? el('a', { class: 'save-done', href: '#designs' }, '✓ Kept in My designs')
+    : !session.user ? el('p', { class: 'meta kept-note' }, 'Sign in and this design joins your own catalogue.') : '';
+
+  const art = el('div', { class: 'sheet-art' }, svg(renderTop(d), 'portrait'));
+  mountPhotoView(art, d, { returnTo: 'dossier' });
+  const route = productionRoute(d);
+  const notes = validate(d).filter((i) => i.level === 'info');
+
   ctx.root.replaceChildren(
     el('p', { class: 'back-links' }, el('a', { href: '#studio' }, '← Return to the studio')),
-    el('div', { class: 'head' }, el('div', {}, el('p', { class: 'eyebrow' }, 'The dossier'), el('h2', {}, version.name)), saveButton(version, 'dossier') ?? ''),
+    el('div', { class: 'head' }, el('div', {}, el('p', { class: 'eyebrow' }, 'The dossier'), el('h2', {}, version.name),
+      el('p', { class: 'sub dossier-sub' }, 'Your finished design, set out for a watchmaker. Check it, add the last details, and invite offers.')), kept),
     el('div', { class: 'sheet' },
-      el('div', { class: 'sheet-art' }, svg(renderTop(d), 'portrait')),
-      el('div', {}, specList(d), checks(d, set),
-        el('p', { class: 'eyebrow' }, `Route to production: ${productionRoute(d).name}`), el('p', { class: 'sub' }, productionRoute(d).note),
-        el('ol', { class: 'steps' }, ['Makers send sealed offers', 'You choose an offer', 'You approve the technical drawing', 'Your watch is made', 'Pressure test and delivery'].map((t) => el('li', {}, t))),
-        el('details', {}, el('summary', {}, 'Manufacturing notes'), validate(d).filter((i) => i.level === 'info').map((i) => el('p', {}, i.message)),
-          el('p', {}, 'Dimensions are compiled from catalogue and secondary sources; the maker verifies them against current drawings before production.')),
-        form)),
-    sectionView(d));
+      art,
+      el('div', { class: 'dossier-main' },
+        el('h3', {}, 'Specification'), specList(d), checks(d, set),
+        el('section', { class: 'route-card' }, el('p', { class: 'eyebrow' }, 'How it will be made'), el('p', { class: 'route-name' }, route.name), el('p', { class: 'meta' }, route.note),
+          notes.length > 0 && el('details', {}, el('summary', {}, `Manufacturing notes (${notes.length})`), notes.map((i) => el('p', {}, i.message)))),
+        form,
+        el('section', { class: 'what-next' }, el('h3', {}, 'What happens next'),
+          el('ol', { class: 'steps' }, STEPS.map(([title, about]) => el('li', {}, el('strong', {}, title), el('span', {}, about))))))),
+    sectionView(d),
+    techSheet(d, { title: version.name, notes: journey.notes ?? '', intro: 'Made for you from this design: every part, dimension, tolerance, finishing step, test and four technical drawings. Watchmakers receive exactly this with your commission.' }));
 }

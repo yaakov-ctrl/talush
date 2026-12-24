@@ -1,0 +1,125 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Three identity directions</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="fonts.css">
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#F4F3F0;color:#17171A;font:400 14px/1.5 'Hanken Grotesk','Helvetica Neue',Arial,sans-serif;-webkit-font-smoothing:antialiased}
+.wrap{width:1440px;margin:0 auto;padding:44px 40px 56px}
+header.h{display:flex;justify-content:space-between;align-items:flex-end;gap:40px;padding-bottom:22px;border-bottom:1px solid #17171A}
+header.h h1{margin:0;font:300 40px/1.05 'Hanken Grotesk',sans-serif;letter-spacing:-.02em}
+header.h p{margin:0;max-width:640px;color:#4A4A52;font-size:14px}
+.k{font:500 10.5px/1.4 'Hanken Grotesk',sans-serif;letter-spacing:.16em;text-transform:uppercase;color:#63636C}
+.cols{display:grid;grid-template-columns:repeat(3,1fr);gap:24px;margin-top:26px}
+.col{background:#fff;border-radius:6px;overflow:hidden;display:flex;flex-direction:column}
+.head{height:190px;display:flex;flex-direction:column;justify-content:space-between;padding:22px 24px}
+.head svg{display:block}
+.head .k{color:inherit;opacity:.8}
+.body{padding:20px 24px 24px;display:flex;flex-direction:column;gap:18px;flex:1}
+.body h2{margin:0;font-size:21px;font-weight:500;letter-spacing:-.01em}
+.body h2 small{display:block;margin-top:4px;font-size:14px;font-weight:400;color:#4A4A52;letter-spacing:0;line-height:1.45}
+.sw{display:flex;gap:6px}
+.sw div{flex:1;height:58px;border-radius:4px;padding:6px 7px;font:500 9.5px/1.3 'DM Mono',monospace;display:flex;flex-direction:column;justify-content:flex-end;box-shadow:inset 0 0 0 1px #0000001a}
+.spec{min-height:128px}
+.row{display:grid;grid-template-columns:74px 1fr;gap:10px;font-size:13px;line-height:1.45;color:#33333A}
+.row + .row{margin-top:8px}
+.shots a{display:block;border-radius:4px;overflow:hidden;box-shadow:0 0 0 1px #0000001f}
+.shots a + a{margin-top:10px}
+.shots img{display:block;width:100%;height:auto}
+.open{font-weight:500;color:#17171A;border-bottom:1px solid #17171A;align-self:flex-start;text-decoration:none}
+.rec{margin-top:26px;display:grid;grid-template-columns:1fr 1fr;gap:24px}
+.rec div{background:#fff;border-radius:6px;padding:22px 24px}
+.rec h3{margin:6px 0 8px;font-size:19px;font-weight:500}
+.rec p,.rec li{margin:0 0 6px;color:#33333A;font-size:13.5px}
+.rec ul{margin:0;padding-left:18px}
+</style></head><body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><symbol id="trait-mark" viewBox="-2 -4 176 50">
+    <g fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="butt" stroke-linejoin="miter">
+      <path d="M0 0H172"/>
+      <path d="M14 0V42"/>
+      <path d="M44 0V42M44 0H56a10.5 10.5 0 0 1 0 21H44M55 21 67 42"/>
+      <path d="M79 42 94 0 109 42"/>
+      <path d="M128 9V42"/>
+      <path d="M158 0V42"/>
+    </g>
+    <circle cx="94" cy="30" r="3.1" fill="#B0123C"/>
+  </symbol>  <symbol id="paillon-mark" viewBox="0 -1530 9788 1560"><g fill="currentColor"><path d="M656 -1500Q839 -1500 956 -1448Q1072 -1396 1128 -1301Q1183 -1206 1183 -1076Q1183 -946 1128 -855Q1072 -764 956 -716Q839 -667 656 -667H441V-16H620V0H44V-16H224V-1484H44V-1500ZM441 -684H647Q717 -684 771 -720Q825 -755 862 -813Q898 -872 917 -940Q936 -1009 936 -1076Q936 -1143 917 -1214Q898 -1286 862 -1347Q825 -1408 771 -1446Q718 -1484 647 -1484H441Z"/><path d="M1831 -480V-496H2459V-480ZM2223 -1530 2747 -16H2894V0H2291V-16H2497L2101 -1240L1673 -16H1905V0H1465V-16H1655L2185 -1530Z"/><path d="M3131 0V-16H3351V-1484H3131V-1500H3808V-1484H3568V-16H3808V0Z"/><path d="M4045 0V-16H4225V-1484H4045V-1500H4621V-1484H4442V-16H4727Q4844 -16 4918 -48Q4993 -80 5035 -138Q5077 -196 5094 -275Q5112 -355 5114 -450H5131V0Z"/><path d="M5374 0V-16H5554V-1484H5374V-1500H5950V-1484H5771V-16H6056Q6173 -16 6247 -48Q6322 -80 6364 -138Q6406 -196 6423 -275Q6441 -355 6443 -450H6460V0Z"/><path d="M8551 -1500V-16H8789V0H8333V-16H8534V-1484H8333V-1500ZM9744 -1500V-1484H9534V20H9512L8539 -1500H8800L9517 -352V-1484H9282V-1500Z"/></g><circle cx="7399" cy="-750" r="740" fill="var(--disc,#7B1E2B)"/><path transform="translate(7399 -750) scale(32)" d="M0-9C1-3 3-1 9 0 3 1 1 3 0 9-1 3-3 1-9 0-3-1-1-3 0-9Z" fill="var(--star,#D9B95C)"/></symbol><symbol id="tact-mark" viewBox="-2 -2 128 60">
+    <g fill="none" stroke="currentColor" stroke-width="2.3">
+      <path d="M0 1H24M12 1V42"/>
+      <path d="M33 42 45 1 57 42"/>
+      <path d="M90 11V9a8 8 0 0 0-8-8h-6a8 8 0 0 0-8 8v25a8 8 0 0 0 8 8h6a8 8 0 0 0 8-8v-2"/>
+      <path d="M100 1H124M112 1V42"/>
+    </g>
+    <g stroke="currentColor" stroke-width="1.2">
+      <path d="M0 50v6M6 52v4M12 52v4M18 52v4M24 52v4M30 50v6M36 52v4M42 52v4M48 52v4M54 52v4M60 50v6M66 52v4M72 52v4M84 52v4M90 50v6M96 52v4M102 52v4M108 52v4M114 52v4M120 50v6"/>
+    </g>
+    <path d="M78 48v8" stroke="#C23D12" stroke-width="2.6"/>
+  </symbol></svg>
+<div class="wrap">
+<header class="h">
+  <div><span class="k">Identity directions · for review</span><h1>Three houses, not one more black-and-gold atelier</h1></div>
+  <p>All three are light-first, use type that is free on Google Fonts, and take their signature from the watch itself rather than from "luxury" as a style. Every watch drawing is the live renderer; the two photographs are the ones already generated. Names need a trademark search before anything is printed.</p>
+</header>
+
+<div class="cols">
+ <section class="col">
+  <div class="head" style="background:#F3F2EE;color:#0E1A3C"><span class="k">Direction 1</span><svg width="232" height="66" style="color:#0E1A3C"><use href="#trait-mark"/></svg><span class="k">Blued steel and one ruby, on German silver</span></div>
+  <div class="body">
+   <h2>Trait<small>French for a drawn line, and a feature of character. One hairline runs from the client's sentence to the watch.</small></h2>
+   <div class="sw"><div style="background:#F3F2EE">paper</div><div style="background:#0E1A3C;color:#fff">ink 15.2</div><div style="background:#2342C4;color:#fff">blued 7.1</div><div style="background:#47527A;color:#fff">soft 6.8</div><div style="background:#B0123C;color:#fff">ruby 6.3</div></div>
+   <div class="spec"><div style="font:200 46px/1 Newsreader,serif;letter-spacing:-.02em;color:#0E1A3C">A watch begins <em style="color:#2342C4">as a sentence.</em></div>
+     <div style="margin-top:10px;font:300 14px 'Hanken Grotesk';color:#47527A">Hanken Grotesk for interface text</div><div style="margin-top:4px;font:400 11px 'DM Mono';letter-spacing:.08em;color:#182E8F">DM MONO · Ø 42.0 MM · DRAFT 4</div></div>
+   <div><div class="row"><span class="k">Type</span><span>Newsreader ExtraLight for display: a hairline serif with a true italic, light without being fashion-thin. Hanken Grotesk for UI. DM Mono only for measurements.</span></div>
+   <div class="row"><span class="k">Device</span><span>The single line: it underlines what the client writes, rings the watch, becomes leader lines on the drawing. In the wordmark every letter hangs from it; the A carries a ruby jewel.</span></div>
+   <div class="row"><span class="k">Motion</span><span>The line draws itself once (3 s). When the watch changes, only the changed part is redrawn stroke by stroke.</span></div>
+   <div class="row"><span class="k">Interface</span><span>Designer speaks beside a blue hairline, no bubble. Pill buttons with a ruby dot. Stage is a drafting sheet with labelled parts.</span></div></div>
+   <div class="shots"><a href="01-trait.html#home"><img src="shots/01-trait-home.png" alt="Trait home"></a><a href="01-trait.html#studio"><img src="shots/01-trait-studio.png" alt="Trait studio"></a></div>
+   <a class="open" href="01-trait.html">Open the live mock-up</a>
+  </div>
+ </section>
+
+ <section class="col">
+  <div class="head" style="background:#0F4C3A;color:#F7F5EA"><span class="k">Direction 2</span><svg width="300" height="48" style="color:#F7F5EA;--disc:#D9B95C;--star:#0F4C3A"><use href="#paillon-mark"/></svg><span class="k">Malachite and oxblood, on celadon</span></div>
+  <div class="body">
+   <h2>Paillon<small>The speck of gold foil an enameller seals under glass. A house of colour and hand finishing.</small></h2>
+   <div class="sw"><div style="background:#E7EDDC">paper</div><div style="background:#12251E;color:#fff">ink 13.4</div><div style="background:#0F4C3A;color:#fff">green 8.3</div><div style="background:#7B1E2B;color:#fff">oxblood 8.5</div><div style="background:#D9B95C">foil, décor</div></div>
+   <div class="spec"><div style="font:400 40px/1.02 'Bodoni Moda',serif;letter-spacing:-.02em;color:#12251E">Describe a watch. <em style="color:#0F4C3A">Watch it take colour.</em></div>
+     <div style="margin-top:10px;font:400 14px 'Albert Sans';color:#41524A">Albert Sans for interface text</div><div style="margin-top:4px;font:500 11px 'Albert Sans';letter-spacing:.16em;color:#7B1E2B">CHAPTER RING · STRAP · CASE METAL</div></div>
+   <div><div class="row"><span class="k">Type</span><span>Bodoni Moda: a didone with optical sizes, so the italic stays crisp large and sturdy small. The contrast of thick and thin echoes an engraver's cut. Albert Sans keeps the UI calm.</span></div>
+   <div class="row"><span class="k">Device</span><span>A rose-engine (guilloché) rosette, drawn by formula, only as a tone-on-tone ground. Arched "niche" frames. In the wordmark the O is an enamel cabochon with a foil star.</span></div>
+   <div class="row"><span class="k">Motion</span><span>The rosette turns one lobe when a version is saved; colour chips fill like enamel flooding a cell.</span></div>
+   <div class="row"><span class="k">Interface</span><span>Client speaks in malachite bubbles, designer answers with an oxblood italic lead-in. Materials are chosen from round enamel chips beside the watch.</span></div></div>
+   <div class="shots"><a href="02-paillon.html#home"><img src="shots/02-paillon-home.png" alt="Paillon home"></a><a href="02-paillon.html#studio"><img src="shots/02-paillon-studio.png" alt="Paillon studio"></a></div>
+   <a class="open" href="02-paillon.html">Open the live mock-up</a>
+  </div>
+ </section>
+
+ <section class="col">
+  <div class="head" style="background:#EAE1F3;color:#2A1436"><span class="k">Direction 3</span><svg width="150" height="70" style="color:#2A1436"><use href="#tact-mark"/></svg><span class="k">Plum and one persimmon tick, on ivory</span></div>
+  <div class="body">
+   <h2>Tact<small>The beat of the escapement (Takt), and the fine touch of a maker. Everything keeps time on a minute track.</small></h2>
+   <div class="sw"><div style="background:#FBF7F0">ivory</div><div style="background:#2A1436;color:#fff">plum 15.7</div><div style="background:#5B4867;color:#fff">soft 7.7</div><div style="background:#C23D12;color:#fff">beat 5.0</div><div style="background:#EAE1F3">lilac</div></div>
+   <div class="spec"><div style="font:200 76px/.84 'Sofia Sans Extra Condensed',sans-serif;text-transform:uppercase;color:#2A1436">Say it. <span style="color:#C23D12">See it.</span> Wear it.</div>
+     <div style="margin-top:10px;font:400 14px 'Sofia Sans';color:#5B4867">Sofia Sans for interface text</div><div style="margin-top:4px;font:600 11px 'Sofia Sans';letter-spacing:.2em;color:#2A1436">VERSION 4 · BUILDABLE AS DRAWN</div></div>
+   <div><div class="row"><span class="k">Type</span><span>Sofia Sans Extra Condensed, ExtraLight, set very large: tall hairline capitals whose stems read like the ticks of a dial. Sofia Sans for text, one family throughout.</span></div>
+   <div class="row"><span class="k">Device</span><span>The minute track: short ticks, every fifth long, one tick in persimmon. It is the rule, the ring round the watch, the version counter, the resize grip, and the base of the wordmark.</span></div>
+   <div class="row"><span class="k">Motion</span><span>Nothing glides. The persimmon tick advances eight steps a second, the rate of a 28,800 movement.</span></div>
+   <div class="row"><span class="k">Interface</span><span>Square corners, plum blocks for the client, version-stamped answers. Specification runs as a ribbon under the watch and ends in the one persimmon action.</span></div></div>
+   <div class="shots"><a href="03-tact.html#home"><img src="shots/03-tact-home.png" alt="Tact home"></a><a href="03-tact.html#studio"><img src="shots/03-tact-studio.png" alt="Tact studio"></a></div>
+   <a class="open" href="03-tact.html">Open the live mock-up</a>
+  </div>
+ </section>
+</div>
+
+<div class="rec">
+ <div><span class="k">Recommendation</span><h3>Paillon, with Trait's sentence line as the opening gesture</h3>
+  <p>Paillon answers the brief most directly: it is the lightest and most colourful of the three, and its greens and oxblood are the colours already in the client's own watches, so photographs and drawings look at home instead of pasted on. It reads as a watch house within a second, without black or gold as a ground.</p>
+  <p>Trait is the most distinctive idea (the product is literally "a sentence becomes a watch") and the safest for long studio sessions. Tact is the boldest and most fashion-led; it will divide opinion.</p></div>
+ <div><span class="k">Honest notes</span><h3>What is not settled</h3>
+  <ul><li>Names are proposals. None has had a trademark or domain search.</li>
+  <li>Contrast figures on the swatches are WCAG ratios against that direction's paper colour, computed from the hex values. Foil gold is decoration only (2.9:1), never text.</li>
+  <li>Fonts are the real Google Fonts files, stored beside these pages so the mock-ups do not depend on the network.</li>
+  <li>Both photographs sit on dark backdrops. Each direction crops them into a shape (disc, arch, plate); a light-ground photo shoot would suit all three better.</li>
+  <li>Mock-ups are fixed at 1440 × 900. Small screens are not designed yet.</li></ul></div>
+</div>
+</div></body></html>

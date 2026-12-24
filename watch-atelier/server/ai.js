@@ -23,12 +23,13 @@ export function replySchema() {
   });
   return object({
     message: string,
+    applied: string,
     options: { type: 'array', items: object({ name: string, story: string, concept: string, why: { type: 'array', items: string }, design }) },
     suggestions: { type: 'array', items: string },
   });
 }
 
-const REPLY_FORMAT = `Reply format. "message" is your consultation, as described above. "options" is [] or three entries, each with an evocative 2-3 word name, a one-sentence story, a "concept" (the idea and the motif that carries it), "why" (three or four concrete reasons for its choices) and a design. "suggestions" is three short next things the client might say, ideally answers to your question.
+const REPLY_FORMAT = `Reply format. "message" is your consultation, as described above. "applied" says in plain words what you changed in options[0] of the client's own watch, and is "" when you changed nothing on it (a question, a blank page, or ideas only). "options" is [] or one to three entries (on a change, options[0] is their watch with exactly that change; on a first brief, three different directions), each with an evocative 2-3 word name, a one-sentence story, a "concept" (the idea and the motif that carries it), "why" (three or four concrete reasons for its choices) and a design. "suggestions" is three short next things the client might say, ideally answers to your question.
 In each design give a value only for what differs from the current design (or, on a blank page, from a plain steel three-hand watch). Everywhere else use "keep" for names and dateWindow, 0 for numbers, "" for colours, and "keep" for engraving and customWork ("" removes one).`;
 
 /** Drop the "leave as it is" values so that only real changes remain. */
@@ -76,7 +77,7 @@ export function createDesigner(client = new Anthropic()) {
 
     const reply = JSON.parse(response.content.filter((b) => b.type === 'text').at(-1)?.text);
     if (Array.isArray(reply?.options)) reply.options = reply.options.map((o) => ({ ...o, design: changes(o?.design) }));
-    const out = withFeasibility(applyLocks(readReply(reply, base ?? normalize(), ''), base, held), checked);
+    const out = withFeasibility(applyLocks(readReply(reply, base ?? normalize(), '', { words: brief, iterating: Boolean(base) }), base, held), checked);
     if (unread > 0) out.message += ' (A photo could not be read, so it was not used: please attach a JPEG, PNG or WebP under 2 MB, two at most.)';
     return out;
   };

@@ -1,41 +1,86 @@
-// The client's commissions: the list, and one order with offers, conversation and progress.
-import { OPTIONS } from '../catalog.js';
+// The client's commissions: the list, and one order with offers, conversation, milestones and the frozen specification.
+import { CASE_MATERIALS, OPTIONS } from '../catalog.js';
 import { normalize } from '../engine.js';
 import { renderTop } from '../render.js';
 import { el, svg, loading, empty, failure, pageHead, statusLine, busyWhile, confirmButton, money, date } from './dom.js';
 import { backend, selection } from './session.js';
-import { specList, specLine, referenceFigure, sectionView } from './spec.js';
-import { timeline, stageName } from './timeline.js';
+import { specList, specLine, referenceFigure, sectionView, techSheet } from './spec.js';
+import { milestones, stageName } from './timeline.js';
 import { thread } from './thread.js';
 
+// ---------- offer terms ----------
+// The offer record has one free-text field. The terms a client needs to compare are written on its first line
+// in a fixed form, so both sides read the same words and the page can lay them out.
+const TERMS = /^Terms: deposit (\d{1,3})% · (\d{1,2}) drawing revisions? · (\d{1,3})-month warranty · valid until (\d{4}-\d{2}-\d{2})(?:\n|$)/;
+
+/** @returns {string} the text stored as the offer's notes (500 characters at most) */
+export function writeTerms({ deposit, revisions, warranty, validUntil, notes = '' }) {
+  const line = `Terms: deposit ${deposit}% · ${revisions} drawing revision${Number(revisions) === 1 ? '' : 's'} · ${warranty}-month warranty · valid until ${validUntil}`;
+  return `${line}\n${notes.trim()}`.trim().slice(0, 500);
+}
+/** @returns {{deposit:number, revisions:number, warranty:number, validUntil:string, notes:string}|{notes:string}} */
+export function readTerms(text = '') {
+  const m = TERMS.exec(text);
+  if (!m) return { notes: text };
+  return { deposit: Number(m[1]), revisions: Number(m[2]), warranty: Number(m[3]), validUntil: m[4], notes: text.slice(m[0].length).trim() };
+}
+const expired = (day) => Boolean(day) && new Date(`${day}T23:59:59`).getTime() < Date.now();
+
+/** An offer set out as facts: price, lead time, finishing, deposit, revisions, warranty, validity, reservations. */
+export function offerFacts(q) {
+  const t = readTerms(q.notes);
+  const weeks = `${q.weeks} week${q.weeks === 1 ? '' : 's'}`;
+  const rows = [
+    ['Price', money(q.price, q.currency)],
+    ['Lead time', weeks],
+    ['Finishing', `${OPTIONS.quality[q.quality] ?? q.quality} grade`],
+    ...(t.validUntil ? [
+      ['Deposit', t.deposit ? `${t.deposit}% (${money(Math.round(q.price * t.deposit / 100), q.currency)}), agreed with the watchmaker` : 'None asked'],
+      ['Drawing revisions', t.revisions ? `${t.revisions} included` : 'None included'],
+      ['Warranty', t.warranty ? `${t.warranty} months` : 'Not stated'],
+      ['Offer valid until', `${date(t.validUntil)}${expired(t.validUntil) ? ' (passed: ask the watchmaker to confirm it)' : ''}`],
+    ] : []),
+    ['Sent', date(q.createdAt)],
+  ];
+  return el('div', { class: 'offer-facts' },
+    el('dl', { class: 'offer-terms' }, rows.map(([k, v]) => el('div', {}, el('dt', {}, k), el('dd', {}, v)))),
+    t.notes && el('p', { class: 'offer-notes' }, el('span', { class: 'eyebrow' }, 'Reservations and confirmations'), t.notes));
+}
+
+/** Things a client should know before choosing, said once and plainly. Nothing here is legal advice. */
+function beforeYouAccept(design) {
+  const precious = CASE_MATERIALS[design.caseMaterial]?.precious;
+  const exotic = ['alligator', 'lizard', 'ostrich'].includes(design.strap);
+  return el('details', { class: 'order-notices' }, el('summary', {}, 'Before you accept an offer'),
+    el('ul', {},
+      el('li', {}, 'No payment is taken here. Agree the deposit, the balance and how they are paid in writing with your watchmaker before any work starts.'),
+      el('li', {}, 'Accepting an offer chooses your watchmaker and closes the others. It cannot be undone on this page.'),
+      el('li', {}, 'A watch made to your own specification is usually not returnable simply for a change of mind. Your rights if it is faulty are separate. Ask your watchmaker for their terms.'),
+      precious && el('li', {}, 'A precious metal case may need hallmarking before it can be sold in some countries. Ask your watchmaker who arranges it.'),
+      exotic && el('li', {}, 'An exotic leather strap may need permits (CITES) to cross a border. Ask your watchmaker before it ships.'),
+      el('li', {}, 'This is general information, not legal advice.')));
+}
+
 export async function drawCommissions(ctx) {
-  const head = pageHead('Your commissions', 'Offers from makers', 'Offers are sealed: only you see them.').filter(Boolean);
+  const head = pageHead('Your commissions', 'Offers from watchmakers', 'Each commission is a design you sent out for offers. Offers are sealed: only you see them. No payment is taken here.').filter(Boolean);
   ctx.root.replaceChildren(...head, loading('Fetching your commissions…'));
   try {
     const list = await (await backend()).commissions.list();
     if (!ctx.alive()) return;
     const row = (r) => {
       const design = normalize(r.design), offers = r.quotes?.length ?? 0;
-      return el('article', { class: 'order-row' }, svg(renderTop(design), 'order-row-art'),
+      return el('article', { class: 'order-row' }, svg(renderTop(design, { crop: true, detail: 'thumb' }), 'order-row-art'),
         el('div', { class: 'order-row-body' }, el('h3', {}, r.title), el('p', { class: 'spec-line' }, specLine(design)),
-          el('p', {}, el('span', { class: `badge badge--${r.status}` }, r.status === 'open' ? (offers ? `${offers} ${offers === 1 ? 'offer' : 'offers'}` : 'Awaiting offers') : stageName(r.status))),
+          el('p', {}, el('span', { class: `badge badge--${r.status}` }, r.status === 'open' ? (offers ? `${offers} ${offers === 1 ? 'offer' : 'offers'} to compare` : 'Awaiting offers') : stageName(r.status))),
           el('p', { class: 'meta' }, `Commissioned ${date(r.createdAt)}`),
-          el('button', { type: 'button', class: 'btn small', onclick: () => { selection.set({ order: r.id, makerId: null }); ctx.go('order'); } }, 'View order')));
+          el('button', { type: 'button', class: 'btn small', onclick: () => { selection.set({ order: r.id, makerId: null }); ctx.go('order'); } }, r.status === 'open' && offers ? 'Compare offers' : 'View order')));
     };
     ctx.root.replaceChildren(...head, list.length ? el('div', { class: 'order-list' }, list.map(row))
-      : empty('No commissions yet. Finalise a design to invite offers.', el('a', { class: 'btn gold', href: '#studio' }, 'Open the studio')));
+      : empty('No commissions yet. Finalise a design to invite offers.', el('a', { class: 'btn gold', href: '#designs' }, 'Open my designs')));
   } catch (e) {
     if (ctx.alive()) ctx.root.replaceChildren(...head, failure(e, () => drawCommissions(ctx)));
   }
 }
-
-const NEXT = {
-  awarded: 'Your maker is preparing the technical drawing.',
-  drawing_approved: 'Drawing approved. Your maker will begin production.',
-  in_production: 'Your watch is being made.',
-  testing: 'Your watch is being tested.',
-  delivered: 'Delivered. Wear it well.',
-};
 
 export async function drawOrder(ctx) {
   const id = selection.get().order;
@@ -54,10 +99,12 @@ export async function drawOrder(ctx) {
 
   function show(r, problem) {
     open?.stop();
+    open = null;
     const design = normalize(r.design), status = statusLine();
     if (problem) { status.textContent = problem; status.classList.add('form-status--error'); }
     const quotes = [...(r.quotes ?? [])].sort((a, b) => a.currency.localeCompare(b.currency) || a.price - b.price);
     const chosen = quotes.find((q) => q.id === r.acceptedQuoteId);
+    const awarded = r.status !== 'open';
     const talk = el('div', { class: 'order-thread' });
     const talkTo = (quote) => {
       open?.stop();
@@ -72,34 +119,46 @@ export async function drawOrder(ctx) {
       await load();
     });
 
-    const offer = (q) => el('div', { class: `offer${r.acceptedQuoteId === q.id ? ' offer--accepted' : ''}` },
-      el('div', {}, el('strong', {}, `${q.maker} · ${money(q.price, q.currency)}`), el('div', {}, `${q.weeks} weeks · ${OPTIONS.quality[q.quality] ?? q.quality} grade`), q.notes && el('small', {}, q.notes)),
-      el('div', { class: 'offer-actions' },
-        el('button', { type: 'button', class: 'chip lock offer-message', 'data-maker': q.makerId, 'aria-pressed': 'false', onclick: () => talkTo(q) }, 'Message'),
-        r.status === 'open' ? confirmButton('Accept', `Confirm ${money(q.price, q.currency)}`, () => act((c) => c.accept(r.id, q.id)))
-          : r.acceptedQuoteId === q.id && el('strong', { class: 'offer-chosen' }, '✓ Accepted')));
+    // After the award only the chosen watchmaker can be written to: the other conversations are closed.
+    const offer = (q) => {
+      const accepted = r.acceptedQuoteId === q.id;
+      return el('article', { class: `offer${accepted ? ' offer--accepted' : ''}${awarded && !accepted ? ' offer--closed' : ''}` },
+        el('div', { class: 'offer-head' }, el('h4', {}, q.maker),
+          accepted ? el('span', { class: 'badge badge--verified offer-chosen' }, '✓ Your watchmaker') : awarded ? el('span', { class: 'badge' }, 'Not chosen') : ''),
+        offerFacts(q),
+        (!awarded || accepted) && el('div', { class: 'offer-actions' },
+          el('button', { type: 'button', class: 'chip lock offer-message', 'data-maker': q.makerId, 'aria-pressed': 'false', onclick: () => talkTo(q) }, accepted ? 'Open the conversation' : 'Message'),
+          !awarded && confirmButton('Accept this offer', `Confirm ${q.maker} at ${money(q.price, q.currency)}`, () => act((c) => c.accept(r.id, q.id)))));
+    };
 
     const drawing = r.status === 'drawing_sent' && el('section', { class: 'approval' },
       el('h3', {}, 'Approve the technical drawing'),
-      el('p', {}, 'Your maker has marked the drawing as sent. Check every dimension with them in your conversation. Production starts after your approval.'),
+      el('p', {}, 'Your watchmaker has marked the drawing as sent. Check every dimension with them in your conversation, against the watchmaker’s sheet below. Production starts only after your approval.'),
       svg(renderTop(design), 'portrait'), sectionView(design),
       confirmButton('Approve the drawing', 'Confirm approval', () => act((c) => c.advance(r.id, 'drawing_approved')), 'btn gold'));
 
+    const offersTitle = awarded ? 'Your accepted offer' : quotes.length ? `${quotes.length} ${quotes.length === 1 ? 'offer' : 'offers'} to compare` : 'Awaiting offers';
+    const shown = awarded ? [...quotes.filter((q) => q === chosen), ...quotes.filter((q) => q !== chosen)] : quotes;
+
     ctx.root.replaceChildren(back(),
-      ...pageHead('Your order', r.title, r.notes || null).filter(Boolean),
-      timeline(r.status),
-      NEXT[r.status] ? el('p', { class: 'order-next', role: 'status' }, NEXT[r.status]) : '',
+      ...pageHead('Your order', r.title, r.notes ? `Your note to the watchmaker: ${r.notes}` : null).filter(Boolean),
+      milestones(r.status, 'client'),
       drawing || '', status,
       el('div', { class: 'order-body' },
         el('div', { class: 'sheet-art' }, svg(renderTop(design), 'portrait'), referenceFigure(r.reference, 'Your reference photo')),
         el('div', { class: 'order-main' },
-          el('section', { class: 'offers' }, el('h3', {}, quotes.length ? 'Offers' : 'Awaiting offers'),
-            el('p', { class: 'meta no-payment' }, 'No payment is taken here. Accepting an offer chooses your watchmaker.'),
-            quotes.length ? quotes.map(offer) : empty('No offers yet. They will appear here as makers reply.', el('button', { type: 'button', class: 'btn small', onclick: () => load() }, 'Check again'))),
+          el('section', { class: 'offers' }, el('h3', {}, offersTitle),
+            el('p', { class: 'meta no-payment' }, awarded ? 'No payment is taken here. Agree payment in writing with your watchmaker.' : 'No payment is taken here. Accepting an offer chooses your watchmaker.'),
+            shown.length ? shown.map(offer) : empty('No offers yet. They will appear here as watchmakers reply.', el('button', { type: 'button', class: 'btn small', onclick: () => load() }, 'Check again')),
+            !awarded && beforeYouAccept(design)),
           talk,
-          el('section', {}, el('h3', {}, 'Specification'), specList(design)))));
+          el('section', { class: 'frozen' }, el('h3', {}, 'Frozen specification'),
+            el('p', { class: 'frozen-note' }, `This is the design exactly as you commissioned it on ${date(r.createdAt)}. Every offer was priced against this copy, and later changes to your design in the studio do not alter it. A change now is a new agreement with your watchmaker, made in writing in your conversation.`),
+            specList(design)))),
+      sectionView(design),
+      techSheet(design, { title: r.title, notes: r.notes, issued: r.createdAt, intro: 'The build document your watchmaker works from, made from the frozen specification. Print it or keep it as a PDF.' }));
 
-    const want = quotes.find((q) => q.makerId === selection.get().makerId) ?? chosen;
+    const want = awarded ? chosen : quotes.find((q) => q.makerId === selection.get().makerId);
     if (want) talkTo(want);
   }
   await load();

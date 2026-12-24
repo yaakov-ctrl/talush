@@ -1,0 +1,265 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Direction 2 · Paillon</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="fonts.css">
+<style>
+/* PAILLON: a house of colour. Celadon paper, malachite, oxblood; gold only as a speck of foil. */
+:root{
+  --paper:#E7EDDC; --cream:#F7F5EA; --green:#0F4C3A; --green-2:#1B6A52; --ink:#12251E; --soft:#41524A;
+  --ox:#7B1E2B; --gold:#A8842A; --foil:#D9B95C; --hair:#12251E22; --hair-g:#0F4C3A40;
+  --serif:'Bodoni Moda','Didot','Bodoni 72',Georgia,serif;
+  --sans:'Albert Sans','Avenir Next','Segoe UI',Arial,sans-serif;
+}
+*{box-sizing:border-box}
+html{background:#CFD6C4}
+body{margin:0;color:var(--ink);font:400 15px/1.55 var(--sans);-webkit-font-smoothing:antialiased}
+.screen{position:relative;width:1440px;height:900px;margin:0 auto;background:var(--paper);overflow:hidden}
+.screen + .screen{margin-top:40px}
+a{color:inherit;text-decoration:none}
+button{font:inherit;color:inherit;cursor:pointer}
+.cap{font:500 11px/1.4 var(--sans);letter-spacing:.16em;text-transform:uppercase}
+[data-w] svg{display:block;height:100%;width:auto}
+.mark{display:block;height:24px;width:151px;color:var(--ink);--disc:var(--ox);--star:var(--foil)}
+.btn{display:inline-flex;align-items:center;gap:10px;height:50px;padding:0 28px;border-radius:25px;border:1px solid var(--green);background:var(--green);color:var(--cream);font:500 14px var(--sans);letter-spacing:.02em}
+.btn.line{background:none;color:var(--ox);border-color:var(--ox)}
+.btn svg{flex:none}
+.rosette{position:absolute;pointer-events:none}
+.rosette path{fill:none;stroke-width:.7}
+
+/* ---------- HOME ---------- */
+.panel{position:absolute;left:0;top:0;width:600px;height:900px;background:var(--green);overflow:hidden}
+.panel .mark{position:absolute;left:56px;top:36px;color:var(--cream);--disc:var(--foil);--star:var(--green);z-index:2}
+.panel .rosette{left:-240px;top:-80px;width:1080px;height:1080px}
+.panel .rosette path{stroke:#7FC2A2;opacity:.30}
+.arch{position:absolute;left:80px;top:140px;width:440px;height:640px;border-radius:220px 220px 4px 4px;
+  background:#1a120c url(img/photo-hebrew.jpg) 50% 42%/cover no-repeat;box-shadow:0 0 0 1px #D9B95C,0 0 0 9px var(--green),0 0 0 10px #D9B95C66,0 40px 60px -30px #00140c}
+.panel figcaption{position:absolute;left:80px;right:80px;bottom:44px;display:flex;justify-content:space-between;color:#CFE3D4}
+.panel figcaption em{font:italic 400 17px var(--serif);letter-spacing:.005em;color:var(--cream)}
+.panel figcaption .cap{color:#B9D5C3;padding-top:5px}
+
+.nav{position:absolute;left:660px;right:56px;top:0;height:92px;display:flex;align-items:center;gap:34px;font:400 13.5px var(--sans);color:var(--soft)}
+.nav .on{color:var(--ink);font-weight:500}
+.nav .sign{margin-left:auto;color:var(--ox);font-weight:500;display:flex;align-items:center;gap:8px}
+.nav .sign:before{content:"";width:7px;height:7px;border-radius:50%;background:var(--ox)}
+.copy{position:absolute;left:660px;top:142px;width:724px}
+.copy .cap{color:var(--ox)}
+h1{margin:18px 0 0;font:400 82px/1.02 var(--serif);letter-spacing:-.022em;font-optical-sizing:auto}
+h1 em{font-style:italic;color:var(--green)}
+.lead{margin:24px 0 0;max-width:560px;font:400 17px/1.6 var(--sans);color:var(--soft)}
+.acts{margin-top:30px;display:flex;gap:14px;align-items:center}
+.sig-head{position:absolute;left:660px;right:56px;top:574px;display:flex;justify-content:space-between;align-items:baseline;border-top:1px solid var(--hair);padding-top:18px}
+.sig-head .cap{color:var(--soft)}
+.sig-head a{font:italic 400 16px var(--serif);color:var(--ox)}
+.sigs{position:absolute;left:660px;right:56px;top:624px;display:grid;grid-template-columns:repeat(4,1fr);gap:16px}
+.sig{height:236px;border-radius:84px 84px 4px 4px;background:var(--cream);padding:22px 12px 0;text-align:center;box-shadow:inset 0 0 0 1px #0F4C3A1c}
+.sig [data-w]{height:124px;display:flex;justify-content:center}
+.sig strong{display:block;margin-top:12px;font:italic 400 19px/1.1 var(--serif)}
+.sig span{display:block;margin-top:5px;font-size:12px;line-height:1.35;color:var(--soft)}
+
+/* ---------- STUDIO ---------- */
+.bar{position:absolute;inset:0 0 auto 0;height:60px;padding:0 24px;display:flex;align-items:center;gap:24px;border-bottom:1px solid var(--hair);z-index:3;background:var(--paper)}
+.bar .mark{height:19px;width:119px}
+.bar .name{font:italic 400 18px var(--serif)}
+.bar .kept{font-size:12.5px;color:var(--soft)}
+.bar .ok{margin-left:auto;display:flex;align-items:center;gap:8px;font-size:13px;color:var(--green)}
+.bar .ok:before{content:"";width:8px;height:8px;border-radius:50%;background:var(--green-2);box-shadow:0 0 0 4px #1B6A5226}
+.bar .btn{height:40px;padding:0 20px;font-size:13.5px}
+.work{position:absolute;inset:60px 0 0 0;display:grid;grid-template-columns:320px 1fr 236px}
+.chat{background:var(--cream);border-right:1px solid var(--hair);display:flex;flex-direction:column;position:relative}
+.chat-head{height:52px;padding:0 20px;display:flex;align-items:center;justify-content:space-between}
+.chat-head .cap{color:var(--soft)}
+.chat-head button{border:0;background:none;font:400 12.5px var(--sans);color:var(--soft);text-decoration:underline;text-underline-offset:3px}
+.grip{position:absolute;right:-4px;top:50%;width:7px;height:48px;margin-top:-24px;border-radius:4px;background:var(--green);z-index:4}
+.log{flex:1;padding:8px 20px;display:flex;flex-direction:column;gap:14px;overflow:hidden}
+.u{align-self:flex-end;max-width:236px;padding:11px 15px;border-radius:18px 18px 4px 18px;background:var(--green);color:var(--cream);font-size:14px;line-height:1.45}
+.d{display:grid;grid-template-columns:26px 1fr;gap:10px;font-size:14px;line-height:1.52}
+.d .av{width:26px;height:26px;border-radius:50%;background:var(--ox);display:grid;place-items:center;margin-top:2px}
+.d em{font:italic 400 16.5px/1.3 var(--serif);color:var(--ox)}
+.d .why{margin-top:8px;padding:9px 12px;border-radius:10px;background:var(--paper);font-size:12.5px;line-height:1.45;color:var(--soft)}
+.composer{padding:10px 16px 16px}
+.chips{display:flex;flex-wrap:wrap;gap:6px;margin:0 4px 10px}
+.chip{height:28px;padding:0 12px;border-radius:14px;border:0;background:#0F4C3A14;font:400 12.5px var(--sans);color:var(--green)}
+.field{border-radius:20px;background:#fff;box-shadow:inset 0 0 0 1px var(--hair-g);padding:12px 12px 10px 16px}
+.field p{margin:0 0 12px;font-size:14.5px;color:#5F6F66}
+.field .row{display:flex;align-items:center;gap:14px;font-size:12.5px;color:var(--soft)}
+.send{margin-left:auto;width:34px;height:34px;border-radius:50%;border:0;background:var(--ox);display:grid;place-items:center}
+
+.stage{position:relative;overflow:hidden}
+.niche{position:absolute;left:50%;top:36px;bottom:0;width:432px;margin-left:-216px;border-radius:216px 216px 0 0;background:var(--cream);box-shadow:inset 0 0 0 1px #A8842A55,0 0 0 8px var(--paper),0 0 0 9px #0F4C3A22;overflow:hidden}
+.niche .rosette{left:-164px;top:20px;width:760px;height:760px}
+.niche .rosette path{stroke:var(--green);opacity:.11}
+.watch{position:absolute;left:50%;top:104px;height:650px;transform:translateX(-50%);filter:drop-shadow(0 30px 26px #12251E38)}
+.zone{position:absolute;top:34px;width:178px}
+.zone.l{left:28px}.zone.r{right:28px}
+.zone h2{margin:8px 0 6px;font:400 34px/1.02 var(--serif);letter-spacing:-.02em}
+.zone h2 em{font-style:italic;color:var(--green)}
+.zone p{margin:0;font-size:12.5px;line-height:1.45;color:var(--soft)}
+.zone .cap{color:var(--ox)}
+.sw{margin-top:34px}
+.sw .cap{color:var(--soft);display:block;margin-bottom:10px}
+.sw .dots{display:flex;flex-wrap:wrap;gap:9px}
+.sw i{width:28px;height:28px;border-radius:50%;box-shadow:inset 0 -6px 8px #0003,inset 0 5px 6px #fff5,0 0 0 1px #12251E26}
+.sw i.on{box-shadow:inset 0 -6px 8px #0003,inset 0 5px 6px #fff5,0 0 0 2px var(--paper),0 0 0 3.5px var(--ox)}
+.sw small{display:block;margin-top:9px;font:italic 400 14px var(--serif);color:var(--ink)}
+.views{display:flex;flex-direction:column;gap:2px;margin-top:6px}
+.views button{height:34px;padding:0 14px;border:0;border-radius:17px;background:none;text-align:left;font:400 13.5px var(--sans);color:var(--soft)}
+.views .on{background:var(--green);color:var(--cream);font-weight:500}
+dl{margin:30px 0 0}
+dl div{padding:10px 0;border-top:1px solid var(--hair)}
+dt{font:500 10.5px var(--sans);letter-spacing:.16em;text-transform:uppercase;color:var(--soft)}
+dd{margin:3px 0 0;font:400 16px/1.25 var(--serif)}
+.sheet{display:inline-block;margin-top:12px;font:italic 400 15px var(--serif);color:var(--ox);border-bottom:1px solid #7B1E2B55}
+
+.ideas{border-left:1px solid var(--hair);padding:0 18px;display:flex;flex-direction:column}
+.ideas header{height:52px;display:flex;align-items:center;justify-content:space-between}
+.ideas header .cap{color:var(--soft)}
+.ideas header i{font:italic 400 14px var(--serif);color:var(--ox)}
+.ideas .hint{margin:0 0 12px;font-size:12px;line-height:1.4;color:var(--soft)}
+.idea{display:grid;grid-template-columns:88px 1fr;gap:12px;align-items:center;margin-bottom:12px}
+.idea .a{height:132px;border-radius:44px 44px 4px 4px;background:var(--cream);box-shadow:inset 0 0 0 1px #0F4C3A1c;padding-top:12px;display:flex;justify-content:center}
+.idea [data-w]{height:108px}
+.idea strong{display:block;font:italic 400 18px/1.1 var(--serif)}
+.idea span{display:block;margin-top:5px;font-size:12px;line-height:1.35;color:var(--soft)}
+.more{margin-top:auto;margin-bottom:20px;height:40px;border-radius:20px;border:1px solid var(--ox);background:none;font:500 12.5px var(--sans);color:var(--ox)}
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="paillon-mark" viewBox="0 -1530 9788 1560"><g fill="currentColor"><path d="M656 -1500Q839 -1500 956 -1448Q1072 -1396 1128 -1301Q1183 -1206 1183 -1076Q1183 -946 1128 -855Q1072 -764 956 -716Q839 -667 656 -667H441V-16H620V0H44V-16H224V-1484H44V-1500ZM441 -684H647Q717 -684 771 -720Q825 -755 862 -813Q898 -872 917 -940Q936 -1009 936 -1076Q936 -1143 917 -1214Q898 -1286 862 -1347Q825 -1408 771 -1446Q718 -1484 647 -1484H441Z"/><path d="M1831 -480V-496H2459V-480ZM2223 -1530 2747 -16H2894V0H2291V-16H2497L2101 -1240L1673 -16H1905V0H1465V-16H1655L2185 -1530Z"/><path d="M3131 0V-16H3351V-1484H3131V-1500H3808V-1484H3568V-16H3808V0Z"/><path d="M4045 0V-16H4225V-1484H4045V-1500H4621V-1484H4442V-16H4727Q4844 -16 4918 -48Q4993 -80 5035 -138Q5077 -196 5094 -275Q5112 -355 5114 -450H5131V0Z"/><path d="M5374 0V-16H5554V-1484H5374V-1500H5950V-1484H5771V-16H6056Q6173 -16 6247 -48Q6322 -80 6364 -138Q6406 -196 6423 -275Q6441 -355 6443 -450H6460V0Z"/><path d="M8551 -1500V-16H8789V0H8333V-16H8534V-1484H8333V-1500ZM9744 -1500V-1484H9534V20H9512L8539 -1500H8800L9517 -352V-1484H9282V-1500Z"/></g><circle cx="7399" cy="-750" r="740" fill="var(--disc,#7B1E2B)"/><path transform="translate(7399 -750) scale(32)" d="M0-9C1-3 3-1 9 0 3 1 1 3 0 9-1 3-3 1-9 0-3-1-1-3 0-9Z" fill="var(--star,#D9B95C)"/></symbol>
+  <symbol id="star" viewBox="-10 -10 20 20"><path d="M0-9C1-3 3-1 9 0 3 1 1 3 0 9-1 3-3 1-9 0-3-1-1-3 0-9Z" fill="currentColor"/></symbol>
+</svg>
+
+<!-- ================= HOME ================= -->
+<section class="screen" id="home">
+  <figure class="panel" style="margin:0">
+    <svg class="rosette" data-rosette="14,60,520,46,.035" viewBox="-540 -540 1080 1080"></svg>
+    <a href="#home" aria-label="Paillon"><svg class="mark"><use href="#paillon-mark"/></svg></a>
+    <div class="arch" role="img" aria-label="Photograph of a gold skeleton watch with Hebrew numerals on a green enamel ring"></div>
+    <figcaption><em>Green enamel, gilt Hebrew hours</em><span class="cap">A design study</span></figcaption>
+  </figure>
+
+  <nav class="nav"><a class="on" href="#home">The house</a><a href="#studio">Studio</a><a href="#">Signatures</a><a href="#">Watchmakers</a><a href="#">My catalogue</a><a class="sign" href="#">Sign in</a></nav>
+
+  <div class="copy">
+    <span class="cap">Bespoke watches, designed in conversation</span>
+    <h1>Describe a watch.<br><em>Watch it take colour.</em></h1>
+    <p class="lead">Say what you imagine, in your own words. It appears, and changes as you talk: metal, enamel, stone, strap. When it is yours, master watchmakers bid to build it.</p>
+    <div class="acts"><button class="btn">Begin with a blank page <svg width="14" height="14" style="color:var(--foil)"><use href="#star"/></svg></button><button class="btn line">Browse the gallery</button></div>
+  </div>
+
+  <div class="sig-head"><span class="cap">Or begin from a signature</span><a href="#">All six signatures</a></div>
+  <div class="sigs">
+    <div class="sig"><div data-w="dress" data-crop></div><strong>The Sonata</strong><span>Rose gold, enamel, blued hands</span></div>
+    <div class="sig"><div data-w="salon" data-crop></div><strong>The Arcade</strong><span>Art-deco rectangle, hand-wound</span></div>
+    <div class="sig"><div data-w="field" data-crop></div><strong>The Expedition</strong><span>Matte titanium field watch</span></div>
+    <div class="sig"><div data-w="travel" data-crop></div><strong>The Meridian</strong><span>Two time zones</span></div>
+  </div>
+</section>
+
+<!-- ================= STUDIO ================= -->
+<section class="screen" id="studio">
+  <div class="bar">
+    <a href="#home" aria-label="Paillon"><svg class="mark"><use href="#paillon-mark"/></svg></a>
+    <span class="name">The Aleph skeleton</span><span class="kept">Version 4 · kept in your catalogue</span>
+    <span class="ok">Buildable as drawn</span>
+    <button class="btn">Offer it to watchmakers</button>
+  </div>
+  <div class="work">
+    <aside class="chat">
+      <div class="chat-head"><span class="cap">Your designer</span><button>Hide chat</button></div>
+      <div class="grip" title="Drag to resize"></div>
+      <div class="log">
+        <div class="u">A gold skeleton watch with Hebrew numerals, blued hands and a burgundy alligator strap.</div>
+        <div class="d"><span class="av"><svg width="12" height="12" style="color:var(--foil)"><use href="#star"/></svg></span><div><em>Here it is.</em> The dial is opened onto a hand-wound 6497 with scroll-engraved gilt bridges; Aleph to Yod-Bet sit on a gilt chapter ring, and the leaf hands are heat-blued to read against the gold.</div></div>
+        <div class="u">Make the crown an onion and engrave the bezel too.</div>
+        <div class="d"><span class="av"><svg width="12" height="12" style="color:var(--foil)"><use href="#star"/></svg></span><div><em>Done, both.</em> A ribbed onion crown at three, and the scrollwork now runs round the bezel and down the lugs.
+          <div class="why">Engraving takes 0.2 mm from the bezel. Still inside tolerance for 30 m.</div></div></div>
+      </div>
+      <div class="composer">
+        <div class="chips"><button class="chip">Green enamel ring</button><button class="chip">Try rose gold</button><button class="chip">Show the caseback</button></div>
+        <div class="field"><p>Tell me what to change…</p>
+          <div class="row"><span>＋ Add a photo</span><span>Start over</span><button class="send" aria-label="Send"><svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="#F7F5EA" stroke-width="1.6"><path d="M7 12V2M3 6l4-4 4 4"/></svg></button></div></div>
+      </div>
+    </aside>
+
+    <main class="stage">
+      <div class="niche"><svg class="rosette" data-rosette="16,40,370,34,.03" viewBox="-380 -380 760 760"></svg></div>
+      <div class="watch" data-w="hero"></div>
+
+      <div class="zone l">
+        <span class="cap">Version 4 of 4</span>
+        <h2>The Aleph <em>skeleton</em></h2>
+        <p>Changed just now: the crown and the bezel engraving.</p>
+        <div class="sw"><span class="cap">Chapter ring</span>
+          <div class="dots"><i class="on" style="background:#C9A54E"></i><i style="background:#20452f"></i><i style="background:#1c3a63"></i><i style="background:#F3EFE4"></i><i style="background:#101114"></i></div>
+          <small>Gilt</small></div>
+        <div class="sw"><span class="cap">Strap</span>
+          <div class="dots"><i class="on" style="background:#6b2430"></i><i style="background:#5a3a26"></i><i style="background:#1f3150"></i><i style="background:#2f4a35"></i><i style="background:#1b1b1d"></i></div>
+          <small>Burgundy alligator</small></div>
+        <div class="sw"><span class="cap">Case metal</span>
+          <div class="dots"><i class="on" style="background:#D8B45A"></i><i style="background:#D9A183"></i><i style="background:#D9DBDD"></i><i style="background:#8E9094"></i></div>
+          <small>Yellow gold, 18 carat</small></div>
+      </div>
+
+      <div class="zone r">
+        <span class="cap">View</span>
+        <div class="views"><button class="on">Drawing</button><button>Photograph</button><button>In three dimensions</button><button>From the side</button></div>
+        <dl>
+          <div><dt>Case</dt><dd>42 mm, engraved</dd></div>
+          <div><dt>Movement</dt><dd>6497, hand wound</dd></div>
+          <div><dt>Hands</dt><dd>Blued leaf</dd></div>
+          <div><dt>Crown</dt><dd>Ribbed onion</dd></div>
+        </dl>
+        <a class="sheet" href="#">The watchmaker's sheet</a>
+      </div>
+    </main>
+
+    <aside class="ideas">
+      <header><span class="cap">Other ideas</span><i>optional</i></header>
+      <p class="hint">Three different readings of your brief. Tap one to try it; your version is kept.</p>
+      <div class="idea"><div class="a"><div data-w="ideaB" data-crop></div></div><div><strong>Closed in enamel</strong><span>Green dial, gilt Hebrew hours</span></div></div>
+      <div class="idea"><div class="a"><div data-w="ideaA" data-crop></div></div><div><strong>Night blue</strong><span>White gold, Breguet numerals</span></div></div>
+      <div class="idea"><div class="a"><div data-w="ideaC" data-crop></div></div><div><strong>Rose cushion</strong><span>Cushion case, black ring</span></div></div>
+      <button class="more">Three more ideas</button>
+    </aside>
+  </div>
+</section>
+
+<script type="module">
+import { renderTop } from '../public/js/render.js';
+import { PRESETS, DEFAULT_DESIGN } from '../public/js/catalog.js';
+import { normalize } from '../public/js/engine.js';
+const H = { purpose:'dress', caseMaterial:'gold-yellow', caseFinish:'polished', caliber:'eta-6497-1', caseDiameter:42, waterResistance:30, crown:'push-pull',
+  dialFinish:'skeleton', bridgeStyle:'scroll', bridgeColor:'gilt', bridgeFinish:'polished', chapterRing:'full', chapterColor:'gilt', markers:'hebrew',
+  handStyle:'leaf', handColor:'blued', strap:'alligator', strapColor:'#6b2430', engravingMotif:'scroll', engravingOn:'case-bezel', crownStyle:'onion',
+  dateWindow:false, dialColor:'#20452f', lugStyle:'teardrop' };
+const D = { hero:H,
+  ideaA:{ ...H, markers:'breguet', chapterColor:'blue', bridgeColor:'rhodium', caseMaterial:'gold-white', strapColor:'#1f3150' },
+  ideaB:{ ...H, dialFinish:'enamel', dialArt:'flinque', handColor:'gold', markerColor:'gilt', lugStyle:'classic' },
+  ideaC:{ ...H, caseShape:'cushion', caseMaterial:'gold-rose', bridgeColor:'rose', chapterColor:'black', strapColor:'#1b1b1d', lugStyle:'classic' } };
+for (const k in PRESETS) D[k] = PRESETS[k].patch;
+for (const el of document.querySelectorAll('[data-w]'))
+  el.innerHTML = renderTop(normalize({ ...DEFAULT_DESIGN, ...D[el.dataset.w] }), { crop:'crop' in el.dataset, detail:'thumb' in el.dataset ? 'thumb' : 'full' });
+
+// the device: a rose-engine (guilloché) rosette. lobes, inner radius, outer radius, rings, amplitude
+for (const svg of document.querySelectorAll('[data-rosette]')) {
+  const [lobes, r0, r1, rings, amp] = svg.dataset.rosette.split(',').map(Number);
+  let out = '';
+  for (let k = 0; k < rings; k++) {
+    const R = r0 + (r1 - r0) * k / (rings - 1), ph = k * Math.PI / lobes * .5;
+    let d = '';
+    for (let i = 0; i <= 360; i++) {
+      const t = i * Math.PI / 180, r = R * (1 + amp * Math.cos(lobes * t + ph));
+      d += (i ? 'L' : 'M') + (r * Math.cos(t)).toFixed(1) + ' ' + (r * Math.sin(t)).toFixed(1);
+    }
+    out += `<path d="${d}Z"/>`;
+  }
+  svg.innerHTML = out;
+}
+document.documentElement.dataset.ready = '1';
+</script>
+</body>
+</html>

@@ -1,0 +1,20 @@
+{
+  "dive": { "file": "dive.jpg", "alt": "The Abyss: steel dive watch with a black rotating bezel, matte black dial with luminous dot markers and a date, on a steel bracelet" },
+  "dress": { "file": "dress.jpg", "alt": "The Sonata: rose gold dress watch with an ivory enamel dial, blue Roman numerals and blued leaf hands, on a black alligator strap" },
+  "field": { "file": "field.jpg", "alt": "The Expedition: matte titanium field watch with a green dial and pale Arabic numerals, on a green woven strap" },
+  "travel": { "file": "travel.jpg", "alt": "The Meridian: steel travel watch with a blue 24-hour bezel, black sunburst dial, date and an orange second-time-zone hand, on a steel bracelet" },
+  "chrono": { "file": "chrono.jpg", "alt": "The Paddock: steel chronograph with a black tachymeter bezel, cream dial with two registers and a red-orange seconds hand, on a black calf strap" },
+  "salon": { "file": "salon.jpg", "alt": "The Arcade: rectangular yellow gold watch with a cream guilloché dial, blue Roman numerals and small seconds, on a dark brown alligator strap" },
+  "open-lantern": { "file": "open-lantern.jpg", "alt": "Open Lantern: forged carbon watch with a grey dial and an opening at nine showing the balance wheel, on a stone-grey rubber strap" },
+  "river-of-night": { "file": "river-of-night.jpg", "alt": "River of Night: platinum watch with a bezel of blue sapphires and a navy enamel dial with small seconds, on a navy alligator strap" },
+  "winter-bearing": { "file": "winter-bearing.jpg", "alt": "Winter Bearing: steel travel watch with a grey meteorite dial, black 24-hour bezel, blued hands and an orange second-time-zone hand, on a black calf strap" },
+  "kelp-cathedral": { "file": "kelp-cathedral.jpg", "alt": "Kelp Cathedral: bronze dive watch with a green bezel and green sunburst dial with luminous markers, on a green rubber strap" },
+  "lagoon-noon": { "file": "lagoon-noon.jpg", "alt": "Lagoon Noon: steel dive watch with a blue bezel and aqua sunburst dial with a date, on a steel bracelet" },
+  "gilded-lift": { "file": "gilded-lift.jpg", "alt": "Gilded Lift: rectangular yellow gold watch with a golden guilloché dial, black numerals and small seconds, on a brown alligator strap" },
+  "jade-foyer": { "file": "jade-foyer.jpg", "alt": "Jade Foyer: barrel-shaped white gold watch with a green sunburst dial, silver numerals and small seconds, on a green alligator strap" },
+  "blue-interval": { "file": "blue-interval.jpg", "alt": "Blue Interval: square titanium chronograph with a navy dial, two registers and a red-orange seconds hand, on a navy rubber strap" },
+  "copper-terminus": { "file": "copper-terminus.jpg", "alt": "Copper Terminus: cushion-shaped steel watch with a salmon guilloché dial, blue numerals and blued hands, on a burgundy cordovan strap" },
+  "wireless-hour": { "file": "wireless-hour.jpg", "alt": "Wireless Hour: cushion-shaped steel watch with an ivory enamel dial, blue numerals and small seconds at nine, on a tan calf strap" },
+  "pomegranate": { "file": "pomegranate.jpg", "alt": "Pomegranate: rose gold watch with a bezel of rubies and a burgundy mother-of-pearl dial, on a burgundy alligator strap" },
+  "terracotta-noon": { "file": "terracotta-noon.jpg", "alt": "Terracotta Noon: cushion-shaped steel watch with a plain terracotta dial and white hands, on a steel mesh band" }
+}

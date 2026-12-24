@@ -146,7 +146,11 @@ function scaleHeight() {
     let y = 0;
     for (const share of hs) { const h = (share / total) * H; pill(x0 + (r() - 0.5) * 6, y, w, h); y += h; }
   };
-  column(0, 48, 42); column(48, 66, 64); column(114, 142, 128); column(256, 142, 110); column(398, 66, 68); column(464, 48, 40);
+  column(0, 48, 42); column(48, 66, 64); column(114, 142, 112); column(256, 142, 96); column(398, 66, 68); column(464, 48, 40);
+  // the fine pore grain of the skin over every scale
+  x.globalAlpha = 0.2; x.globalCompositeOperation = 'multiply';
+  for (let y = 0; y < H; y += 256) for (let px = 0; px < W; px += 256) x.drawImage(pebbleHeight(22, 9), px, y, 256, 256);
+  x.globalAlpha = 1; x.globalCompositeOperation = 'source-over';
   return c;
 }
 function ostrichHeight() {
@@ -308,7 +312,7 @@ const engraveHeight = (motif) => cached(`engrave-${motif}`, () => {
 const engraveNormal = (motif) => cached(`engrave-n-${motif}`, () => normalsFrom(engraveHeight(motif), 4.2));
 const engraveTint = (motif) => cached(`engrave-c-${motif}`, () => {
   const c = canvas(1024), x = c.getContext('2d');
-  x.drawImage(engraveHeight(motif), 0, 0); x.globalCompositeOperation = 'screen'; x.fillStyle = '#909090'; x.fillRect(0, 0, 1024, 1024);
+  x.drawImage(engraveHeight(motif), 0, 0); x.globalCompositeOperation = 'screen'; x.fillStyle = '#767676'; x.fillRect(0, 0, 1024, 1024);
   return c;
 });
 /** Turns a metal into its engraved version. UVs are in centimetres; one tile covers `tile` mm. */
@@ -448,15 +452,46 @@ function lathe(profile, segments = 96, teeth) {
   return g;
 }
 
+const HEBREW_SERIF = "'Frank Ruhl Libre', 'David Libre', David, 'Noto Serif Hebrew', 'Noto Sans Hebrew', 'Times New Roman', serif";
+/** Hours in Hebrew letters, index 0 = twelve: yod-bet, aleph ... yod, yod-aleph. */
+const HEBREW = ['\u05d9\u05d1', '\u05d0', '\u05d1', '\u05d2', '\u05d3', '\u05d4', '\u05d5', '\u05d6', '\u05d7', '\u05d8', '\u05d9', '\u05d9\u05d0'];
+/** Breguet figures as pen strokes in a 10 x 16 cell: [hairlines, swelled strokes]. */
+const BREGUET = {
+  0: ['M 5 1 C 0 1 0 15 5 15 C 10 15 10 1 5 1', 'M 2 4.8 C 1 7 1 10 2.1 11.8 M 8 4.2 C 9 6 9 9 7.9 11.2'],
+  1: ['M 2.2 4.6 Q 4.8 3.4 6 1 M 3.2 15 H 8.4', 'M 5.9 1.6 C 5.6 6 5.6 10 5.8 14.6'],
+  2: ['M 1.9 4.4 C 2 .2 8.9 -.2 8.8 4.6 C 8.8 8 3.6 10.4 1.6 14.8', 'M 7.7 2.4 C 9.3 4.6 8 7.2 5.6 9.4 M 2.4 14.2 C 4.6 12.6 6 16.4 9 13.6'],
+  3: ['M 2 3 C 3.8 0 8.8 .4 8.4 4.2 C 8.2 6.8 6 7.6 4 7.8 C 10.4 7.4 10.2 15.6 4.8 15.2 C 3 15.2 1.8 14.2 2 13', 'M 7.6 2.2 C 8.8 4 8 6 6.6 7 M 7.4 8.8 C 9.4 10.4 9 13.6 6.8 14.8'],
+  4: ['M 7 1 L 1 11 H 9.6 M 4.6 15 H 9', 'M 7 2 V 14.6'],
+  5: ['M 8.6 1.4 C 6 2.8 4.6 1.2 3 1.4 L 2.2 7.6 C 4.6 5.4 9 6.6 8.9 10.8 C 8.8 15.4 3.6 16.4 1.8 13.6', 'M 7.6 8 C 9.4 10 8.8 13.4 6.6 14.6 M 3.4 1.8 C 5 2.6 6.6 2.4 8 1.8'],
+  6: ['M 8.4 1.6 C 3.4 2.6 1.4 7 1.6 10.6 C 2 17 9.2 16.4 8.9 11 C 8.6 6.6 3.4 6.4 2 9.6', 'M 4.6 3.6 C 2.6 5.8 1.6 8.4 1.8 11.4 M 7.8 9 C 9 10.6 8.8 12.8 7.6 14'],
+  7: ['M 1.6 4.6 L 1.8 1.4 M 9 1.4 C 6 6 4.2 10 4.6 15', 'M 1.8 2.8 C 3.6 .4 6 3.8 8.6 1.6'],
+  8: ['M 5 1 C 1 1 1 7 5 8 C 10 9.4 9.6 15 5 15 C .4 15 0 9.4 5 8 C 9 7 9 1 5 1', 'M 2.8 3.4 C 2.8 6.6 7.8 9.4 7.8 12.4'],
+};
+BREGUET[9] = BREGUET[6];
+function drawBreguet(x, text, cap) {
+  const chars = [...text], adv = chars.map((ch) => (ch === '1' ? 7.6 : 10)), k = cap / 14;
+  let left = -adv.reduce((s, v) => s + v, 0) / 2;
+  x.strokeStyle = '#fff'; x.lineCap = x.lineJoin = 'round';
+  chars.forEach((ch, i) => {
+    x.save(); x.scale(k, k); x.transform(1, 0, -0.16, 1, 0, 0); x.translate(left + (ch === '1' ? -1.2 : 0), -8);
+    if (ch === '9') { x.translate(5, 8); x.rotate(Math.PI); x.translate(-5, -8); }
+    BREGUET[ch].forEach((d, j) => { x.lineWidth = j ? 2.5 : 1.35; x.stroke(new Path2D(d)); });
+    x.restore();
+    left += adv[i];
+  });
+}
+
 /** Contours of a text glyph as THREE shapes, 1 unit = cap height, centred (marching squares). */
-function glyphShapes(text, font, weight = '600', slant = 0) {
-  return cached(`glyph-${weight}-${slant}-${font}-${text}`, () => {
+function glyphShapes(text, font, weight = '600') {
+  return cached(`glyph-${weight}-${font}-${text}`, () => {
     const W = 640, Ht = 256, H = 160, c = canvas(W, Ht), x = c.getContext('2d', { willReadFrequently: true });
     x.font = `${weight} ${H}px ${font}`; x.textAlign = 'center'; x.textBaseline = 'alphabetic'; x.fillStyle = '#fff';
     if ('fontVariantNumeric' in x) x.fontVariantNumeric = 'lining-nums';
-    const cap = x.measureText('0').actualBoundingBoxAscent || H * 0.7, asc = x.measureText(text).actualBoundingBoxAscent || cap;
-    x.translate(W / 2, Ht / 2 + asc / 2); x.transform(1, 0, -slant, 1, -slant * asc * 0.5, 0);
-    x.fillText(text, 0, 0);
+    // the height of a full letter of the script sets the scale, so a small yod stays small
+    const hebrew = /[\u0590-\u05ff]/.test(text);
+    const cap = x.measureText(hebrew ? '\u05d4' : '0').actualBoundingBoxAscent || H * 0.65;
+    x.translate(W / 2, Ht / 2 + cap / 2);
+    if (font === 'breguet') { x.translate(0, -cap / 2); drawBreguet(x, text, cap); } else x.fillText(text, 0, 0);
     const data = x.getImageData(0, 0, W, Ht).data;
     const at = (i, j) => (i < 0 || j < 0 || i >= W || j >= Ht ? 0 : data[(j * W + i) * 4 + 3] / 255);
     const segs = new Map();
@@ -482,7 +517,12 @@ function glyphShapes(text, font, weight = '600', slant = 0) {
         if (!next) break;
         segs.delete(k); loop.push(next.p); q = next.q;
       }
-      if (loop.length > 8) loops.push(loop.filter((_, i) => i % 3 === 0).map(([px, py]) => new Vector2((px - W / 2) / cap, (Ht / 2 - py) / cap)));
+      if (loop.length <= 8) continue;
+      // evenly spaced points only: near-duplicates make bevels shoot out spikes
+      const even = [loop[0]];
+      for (const p of loop) { const q = even.at(-1); if (Math.hypot(p[0] - q[0], p[1] - q[1]) >= 2.2) even.push(p); }
+      while (even.length > 3 && Math.hypot(even.at(-1)[0] - even[0][0], even.at(-1)[1] - even[0][1]) < 2.2) even.pop();
+      loops.push(even.map(([px, py]) => new Vector2((px - W / 2) / cap, (Ht / 2 - py) / cap)));
     }
     const inside = (p, poly) => { let r = false; for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) if ((poly[i].y > p.y) !== (poly[j].y > p.y) && p.x < ((poly[j].x - poly[i].x) * (p.y - poly[i].y)) / (poly[j].y - poly[i].y) + poly[i].x) r = !r; return r; };
     const depth = loops.map((l, i) => loops.filter((o, j) => i !== j && inside(l[0], o)).length);
@@ -779,7 +819,10 @@ function jeweller(kit) {
   return {
     ruby, chaton, blued,
     jewel(parent, x, y, z, r, gold = chaton) {
-      mesh(parent, lathe([[r * 1.95, -0.25], [r * 1.9, 0.06], [r * 1.55, 0.2], [r * 1.18, 0.12], [r * 1.05, -0.02]], 40), gold, { position: [x, y, z] });
+      // a polished sink around the chaton, a shadowed gap around the stone
+      mesh(parent, lathe([[r * 2.45, -0.02], [r * 2.3, 0.1], [r * 2.05, -0.06], [r * 1.9, -0.2]], 40), seat, { position: [x, y, z] });
+      mesh(parent, lathe([[r * 1.9, -0.25], [r * 1.86, 0.1], [r * 1.6, 0.27], [r * 1.28, 0.2], [r * 1.2, 0.0]], 40), gold, { position: [x, y, z] });
+      mesh(parent, new THREE.RingGeometry(r * 0.98, r * 1.22, 40), kit.dark, { position: [x, y, z + 0.015] });
       mesh(parent, lathe([[r * 1.08, 0], [r * 0.95, 0.19], [r * 0.62, 0.27], [r * 0.3, 0.17], [0.01, 0.1]], 40), ruby, { position: [x, y, z] });
     },
     screw(parent, x, y, z, r, turn = 0) {
@@ -947,7 +990,7 @@ function skeletonMovement(kit, bag, { R, d, vph, engraved, closed, seed = 11 }) 
   const P = (x, y) => [x * R, y * R];
   const bar = P(-0.47, 0.19), centre = P(0, 0), third = P(0.45, 0.1), fourth = P(0.52, -0.34), escape = P(0.33, -0.55), balance = P(-0.04, -0.54);
   const bR = R * 0.33;
-  const part = (shape, z, h, mats = [face, anglage], bevel = 0.18) => mesh(g, slab(shape, h, bevel, 40, 2), mats, { position: [0, 0, z - h] });
+  const part = (shape, z, h, mats = [face, anglage], bevel = 0.27) => mesh(g, slab(shape, h, bevel, 40, 2), mats, { position: [0, 0, z - h] });
 
   // under a solid back a dark floor closes the depth; with a sapphire back one sees right through
   if (closed) mesh(g, new THREE.CircleGeometry(R * 1.01, 128), kit.physical({ color: '#0b0a09', metalness: 0.6, roughness: 0.6 }), { position: [0, 0, -4.4] });
@@ -984,7 +1027,7 @@ function skeletonMovement(kit, bag, { R, d, vph, engraved, closed, seed = 11 }) 
     const curls = scrollwork(R, stems, keep, seed);
     curls.forEach(({ pts, w0, w1 }, i) => {
       const z = -0.32 - (i % 4) * 0.09 - (i >= stems.length ? 0.14 : 0);
-      part(ribbon(pts, (t) => lerp(w0, w1, t)), z, 0.62, [face, anglage], Math.min(0.2, w1 * 0.4));
+      part(ribbon(pts, (t) => lerp(w0, w1, t)), z, 0.62, [face, anglage], Math.min(0.28, w1 * 0.42));
       const eye = pts.at(-1);
       part(circleShape(eye.x, eye.y, w1 * 0.95), z + 0.06, 0.6, [face, anglage], Math.min(0.2, w1 * 0.4));
       // the raised bead an engraver leaves along the spine of each curl
@@ -1102,10 +1145,11 @@ function dialTextures(info, bag, size) {
   const ringLine = (rr, w) => relief((ctx, kind) => { ctx.strokeStyle = kind === 'height' ? '#ffffff' : 'rgba(255,255,255,.5)'; ctx.lineWidth = w; ctx.beginPath(); if (shaped) ctx.rect(-field - 0.2, -b * 0.62 - 0.2, field * 2 + 0.4, b * 1.24 + 0.4); else ctx.arc(0, 0, rr, 0, TAU); ctx.stroke(); });
 
   if (d.dialFinish === 'sunburst') {
-    for (let i = 0; i < 2600; i++) {
+    const gain = 0.35 + 0.65 * lumaOf(base);
+    for (let i = 0; i < 5200; i++) {
       const t = r() * TAU, v = r() > 0.5;
-      x.strokeStyle = v ? `rgba(255,255,255,${0.02 + r() * 0.075})` : `rgba(0,0,0,${0.03 + r() * 0.1})`;
-      x.lineWidth = 0.015 + r() * 0.07;
+      x.strokeStyle = v ? `rgba(255,255,255,${(0.015 + r() * 0.05) * gain})` : `rgba(0,0,0,${0.02 + r() * 0.08})`;
+      x.lineWidth = 0.015 + r() * 0.05;
       x.beginPath(); x.moveTo(0, 0); x.lineTo(Math.cos(t) * R * 1.5, Math.sin(t) * R * 1.5); x.stroke();
     }
   }
@@ -1229,7 +1273,7 @@ function dialTextures(info, bag, size) {
       ctx.fillText(text, spacing / 2, y);
     };
     const word = { automatic: 'AUTOMATIC', manual: 'HAND WOUND', quartz: 'QUARTZ' }[c.type] ?? '';
-    if (!occupiedPrint && word && d.quality !== 'standard') {
+    if (!occupiedPrint && word && d.quality !== 'standard' && !/cloisonne|champleve/.test(d.dialFinish === 'enamel' ? d.dialArt : '')) {
       const y = (shaped ? b : a) * 0.39;
       print(y, word, Math.max(0.95, a * 0.068));
       if (d.waterResistance >= 100) print(y + a * 0.11, `${d.waterResistance} m`, Math.max(0.95, a * 0.072), 0.08, 400);
@@ -1333,8 +1377,8 @@ function romanNumeral(g, text, height, material) {
 }
 
 /** Raised numeral from a typeface outline, `size` mm tall. */
-function numeral(g, text, size, material, font = SERIF, slant = 0, weight = '700') {
-  const geo = new THREE.ExtrudeGeometry(glyphShapes(text, font, weight, slant), { depth: 0.2 / size, bevelEnabled: true, bevelThickness: 0.12 / size, bevelSize: 0.08 / size, bevelOffset: -0.035 / size, bevelSegments: 2 });
+function numeral(g, text, size, material, font = SERIF, weight = '700') {
+  const geo = new THREE.ExtrudeGeometry(glyphShapes(text, font, weight), { depth: 0.2 / size, bevelEnabled: true, bevelThickness: 0.11 / size, bevelSize: 0.045 / size, bevelOffset: -0.02 / size, bevelSegments: 2 });
   geo.scale(size, size, size);
   return mesh(g, geo, material, { position: [0, 0, 0.1] });
 }
@@ -1384,8 +1428,8 @@ function buildIndices(o) {
       const s = mesh(root, brilliant().clone(), gem, { position: [px, py, z + 0.34] }); s.scale.setScalar(size);
       continue;
     }
-    if (/arabic|breguet|roman/.test(d.markers) || ring) {
-      const isRoman = d.markers === 'roman';
+    if (/arabic|breguet|roman|hebrew/.test(d.markers) || ring) {
+      const isRoman = d.markers === 'roman', hebrew = d.markers === 'hebrew';
       const ringSpace = ring ? ring.width - Math.min(1.15, ring.width * 0.28) - 0.35 : 0;
       if (ring && (d.markers === 'batons' || d.markers === 'dots')) {
         const [px, py] = clock(corner - Math.min(1.15, ring.width * 0.28) - ringSpace * 0.5 - 0.1, deg);
@@ -1394,12 +1438,14 @@ function buildIndices(o) {
         else for (const off of h === 0 ? [-0.55, 0.55] : [0]) baton(g, 0.34, ringSpace * 0.72, off);
         continue;
       }
-      const size = ring ? ringSpace * (isRoman ? 0.78 : 0.74) : Math.min(reach * (isRoman ? 0.17 : d.markers === 'arabic-raised' ? 0.22 : 0.175), a * 0.22);
+      const size = ring ? ringSpace * (isRoman ? 0.78 : hebrew ? 0.72 : 0.74) : Math.min(reach * (isRoman ? 0.17 : d.markers === 'arabic-raised' ? 0.22 : hebrew ? 0.17 : 0.175), a * 0.22);
       const at = ring ? corner - Math.min(1.15, ring.width * 0.28) - ringSpace * 0.5 - 0.1 : corner - 1.7 - size * 0.55;
       const [px, py] = clock(at, deg);
       if (isRoman) romanNumeral(group(px, py, deg > 90 && deg < 270 ? deg - 180 : deg), roman[h], size, metalMat);
       else {
-        const m = numeral(group(px, py, 0), String(h || 12), size, metalMat, SERIF, d.markers === 'breguet' ? 0.2 : 0);
+        // letters and figures stand upright, never turned with the hour
+        const font = hebrew ? HEBREW_SERIF : d.markers === 'breguet' ? 'breguet' : SERIF;
+        const m = numeral(group(px, py, 0), hebrew ? HEBREW[h] : String(h || 12), size, metalMat, font);
         if (d.markers === 'arabic-raised') m.scale.z = 2.2;
         if (lumeMat && !shaped && !ring) { const [u, v] = clock(edge(deg) - 1.7, deg); mesh(root, new THREE.SphereGeometry(0.27, 16, 8, 0, TAU, 0, Math.PI / 2).rotateX(Math.PI / 2), lumeMat, { position: [u, v, z] }); }
       }
@@ -1790,7 +1836,8 @@ function buildWatch(design, { texSize = 2048, motion = true } = {}) {
   const topExtra = crownAt === 12 ? Math.max(0, B + (d.crownStyle === 'onion' ? onionLength : 5.2) - lug + 1.2) : 0;
   const wire = d.lugStyle === 'wire' || crownAt === 12;
   const bars = [];
-  const yStart = shape === 'round' ? A * 0.5 : B * 0.55;
+  // on a shaped watch the bezel fills the case, so the lugs begin where it ends
+  const yStart = shaped ? bB - 0.6 : shape === 'round' ? A * 0.5 : B * 0.55;
   const lugTop = (t) => lerp(zCase - 0.28, zTipTop, Math.max(0, (t - 0.18) / 0.82) ** 1.9);
   const lugH = (t) => lerp(Math.min(4.6, (zCase - zLow) * 0.8), 2.0, smooth(t));
   const lugStations = (side, up, end) => {
@@ -1805,7 +1852,7 @@ function buildWatch(design, { texSize = 2048, motion = true } = {}) {
       const round = t > 0.9 && !integrated ? Math.sqrt(Math.max(0, 1 - ((t - 0.9) / 0.1) ** 2)) : 1; // rounded tip
       const shrink = (1 - round) * 0.5;
       // never across the glass: beside the bezel the lug starts outside its footprint
-      const clear = shaped ? (y < bB + 0.1 ? bA - 0.25 : 0) : y < bA ? Math.sqrt(bA * bA - y * y) - 0.25 : 0;
+      const clear = !shaped && y < bA ? Math.sqrt(bA * bA - y * y) - 0.25 : 0;
       xi = Math.max(xi, clear); xo = Math.max(xo, xi + 0.35);
       xo -= (xo - xi) * shrink * 0.8; xi += 0.25 * shrink;
       zt -= h * shrink * 0.55; h *= 1 - shrink * 1.1;
@@ -1986,7 +2033,7 @@ function buildWatch(design, { texSize = 2048, motion = true } = {}) {
       guilloche: { metalness: 0.6, roughness: 0.3 },
       enamel: { metalness: 0, roughness: 0.34, clearcoat: 1, clearcoatRoughness: 0.03, envMapIntensity: 0.85 },
       meteorite: { metalness: 0.9, roughness: 0.4, envMapIntensity: 1.1 },
-      mop: { metalness: 0.25, roughness: 0.16, clearcoat: 1, iridescence: 1, iridescenceIOR: 1.6, iridescenceThicknessRange: [180, 520] },
+      mop: { metalness: 0.25, roughness: 0.16, clearcoat: 1, iridescence: 1, iridescenceIOR: 1.6, iridescenceThicknessMinimum: 180, iridescenceThicknessMaximum: 520 },
       lacquer: { metalness: 0, roughness: 0.22, clearcoat: 1, clearcoatRoughness: 0.02, envMapIntensity: 0.9 },
       stone: { metalness: 0.05, roughness: 0.18, clearcoat: 1, clearcoatRoughness: 0.03, envMapIntensity: 0.8 },
       marquetry: { metalness: d.dialArt === 'straw' ? 0.35 : 0.05, roughness: 0.36, clearcoat: 0.5 },
@@ -2178,13 +2225,22 @@ function buildWatch(design, { texSize = 2048, motion = true } = {}) {
   }
 
   /* strap or bracelet */
-  buildStrap({ d, root, kit, bag, lw, B, lug, zStrap, bars, topExtra });
+  const strapPoints = buildStrap({ d, root, kit, bag, lw, B, lug, zStrap, bars });
+
+  // what the camera has to hold: the head's extremes, crown and pushers included
+  const head = [];
+  for (let i = 0; i < 16; i++) {
+    const p = caseOutline[Math.floor((i / 16) * caseOutline.length)];
+    for (const z of [zBack, zCase + mm.bezel]) head.push(new Vector3(p.x, p.y, z));
+  }
+  for (const s of [1, -1]) for (const t of [1, -1]) head.push(new Vector3(s * (lw + 3), t * (lug + (t > 0 ? topExtra : 0)), zTipTop));
+  if (crownAt !== 12) head.push(new Vector3(...clock(flankR(crownDeg) + 5.5, crownDeg), zCrown));
 
   mergeStill(root);
 
   return {
     root, uniforms, tickers,
-    meta: { A, B, lug, zBack, top: crystalTop, wrist: d.wrist, extraTop: topExtra },
+    meta: { A, B, lug, zBack, head, strap: strapPoints },
     dispose() {
       root.traverse((o) => { if (o.geometry && !o.geometry.userData.shared) o.geometry.dispose(); if (o.isInstancedMesh) o.dispose(); });
       for (const item of bag) item.dispose();
@@ -2198,25 +2254,29 @@ function buildWatch(design, { texSize = 2048, motion = true } = {}) {
 function wristPath(yStart, z0, length, sign, wrist) {
   const R = (wrist * 10) / TAU; // circumference in cm to radius in mm
   const n = 240, pts = [];
-  let y = yStart, z = z0, th = -0.16;
+  let y = yStart, z = z0, th = -0.16, meets = length;
   const ds = length / n;
   for (let i = 0; i <= n; i++) {
     pts.push({ y: y * sign, z, th });
-    const k = lerp(1 / (R * 2.3), 1 / (R * 0.82), smooth(clamp((i * ds - 8) / 28, 0, 1)));
-    y += Math.cos(th) * ds; z += Math.sin(th) * ds; th -= k * ds;
-    if (y < 1.5) y = 1.5;
+    // once turned right round, the band runs flat along the underside of the wrist
+    const k = th <= -Math.PI ? 0 : lerp(1 / (R * 2.3), 1 / (R * 0.82), smooth(clamp((i * ds - 8) / 28, 0, 1)));
+    y += Math.cos(th) * ds; z += Math.sin(th) * ds; th = Math.max(-Math.PI, th - k * ds);
+    if (y <= 0.6 && th < -Math.PI / 2) meets = Math.min(meets, i * ds);
   }
   const at = (s) => {
     const f = clamp(s / ds, 0, n - 0.001), i = Math.floor(f), t = f - i, p = pts[i], q = pts[i + 1], back = Math.min(0, s);
     const th2 = lerp(p.th, q.th, t);
+    // the tail passes outside the buckle half where the two overlap
+    const under = path.tuck ? 3.2 * smooth(clamp((s - path.tuck) / 14, 0, 1)) : 0;
     return {
-      p: new Vector3(0, lerp(p.y, q.y, t) + Math.cos(th2) * back * sign, lerp(p.z, q.z, t) + Math.sin(th2) * back),
+      p: new Vector3(0, lerp(p.y, q.y, t) + Math.cos(th2) * back * sign, lerp(p.z, q.z, t) + Math.sin(th2) * back - under),
       T: new Vector3(0, Math.cos(th2) * sign, Math.sin(th2)),
       N: new Vector3(0, -Math.sin(th2) * sign, Math.cos(th2)),
       X: new Vector3(sign, 0, 0),
     };
   };
-  return { at, length };
+  const path = { at, length, meets, tuck: 0 };
+  return path;
 }
 
 /** A padded strap swept along the path. section(s) -> {w, t, pad}. */
@@ -2257,7 +2317,7 @@ function onStrap(path, s, x, n) {
 }
 const basis = (obj, f, p) => { obj.position.copy(p); obj.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(f.X, f.T, f.N)); return obj; };
 
-function buildStrap({ d, root, kit, bag, lw, B, lug, zStrap, bars, topExtra }) {
+function buildStrap({ d, root, kit, bag, lw, B, lug, zStrap, bars }) {
   const metalBand = d.strap === 'bracelet' || d.strap === 'milanese';
   const wire = bars.length === 2;
   const y0 = d.strap === 'bracelet' ? B - 1.6 : Math.min(B - 1.2, lug - 2.6);
@@ -2268,8 +2328,14 @@ function buildStrap({ d, root, kit, bag, lw, B, lug, zStrap, bars, topExtra }) {
   ];
   sides.forEach((side, i) => {
     side.start = wire ? bars[i].y : y0;
-    side.path = wristPath(side.start, wire ? bars[i].z : zStrap, side.length, side.sign, d.wrist);
+    side.path = wristPath(side.start, wire ? bars[i].z : zStrap, circumference * 0.75, side.sign, d.wrist);
+    // a metal band closes exactly; a leather tail may run a little past the buckle side
+    side.length = metalBand ? side.path.meets : Math.min(side.length, side.path.meets + (side.sign < 0 ? 14 : 0));
+    if (!metalBand && side.sign < 0) side.path.tuck = side.path.meets - 22;
   });
+  // sample points the framing should keep in the picture: most of each half
+  const sample = (shares) => sides.flatMap((side) => shares.flatMap((share) => [-lw, lw].map((x) => { const f = side.path.at(side.length * share); return new Vector3(x, f.p.y, f.p.z); })));
+  const extent = { near: sample([0.2, 0.3]), loop: sample([0.36, 0.55, 0.75, 1]) };
   const width = (s, len) => (d.strap === 'nato' ? lw * 2 - 0.15 : lerp(lw * 2 - 0.15, lw * 2 * (d.strap === 'rubber' ? 0.88 : 0.82), smooth(clamp(s / (len * 0.8), 0, 1))));
 
   if (d.strap === 'bracelet') {
@@ -2280,8 +2346,8 @@ function buildStrap({ d, root, kit, bag, lw, B, lug, zStrap, bars, topExtra }) {
       if (shared.has(id)) return shared.get(id);
       const s = new THREE.Shape(), r = Math.min(0.7, w * 0.2, l * 0.3), hw = w / 2, hl = l / 2;
       s.moveTo(-hw + r, -hl); s.lineTo(hw - r, -hl); s.quadraticCurveTo(hw, -hl, hw, -hl + r); s.lineTo(hw, hl - r); s.quadraticCurveTo(hw, hl, hw - r, hl); s.lineTo(-hw + r, hl); s.quadraticCurveTo(-hw, hl, -hw, hl - r); s.lineTo(-hw, -hl + r); s.quadraticCurveTo(-hw, -hl, -hw + r, -hl);
-      const g = new THREE.ExtrudeGeometry(s, { depth: t - 0.8, bevelEnabled: true, bevelThickness: 0.4, bevelSize: 0.4, bevelOffset: -0.4, bevelSegments: 3, curveSegments: 6 });
-      g.translate(0, 0, -(t - 0.8) / 2);
+      const g = new THREE.ExtrudeGeometry(s, { depth: t - 1.24, bevelEnabled: true, bevelThickness: 0.62, bevelSize: 0.55, bevelOffset: -0.55, bevelSegments: 5, curveSegments: 8 });
+      g.translate(0, 0, -(t - 1.24) / 2);
       const uv = g.attributes.uv;
       for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * 0.1, uv.getY(i) * 0.1);
       shared.set(id, g);
@@ -2306,9 +2372,9 @@ function buildStrap({ d, root, kit, bag, lw, B, lug, zStrap, bars, topExtra }) {
     }
     for (const g of shared.values()) g.dispose();
     // clasp where the two halves meet behind the wrist
-    const { f, p } = onStrap(sides[1].path, sides[1].length - 9, 0, 0.6);
+    const { f, p } = onStrap(sides[1].path, sides[1].length - 1.5, 0, 0.6);
     basis(mesh(root, linkGeo(width(sides[1].length, sides[1].length) + 0.8, 19, 3.6).clone(), kit.top), f, p);
-    return;
+    return extent;
   }
 
   const color = new Color(d.strapColor);
@@ -2347,7 +2413,7 @@ function buildStrap({ d, root, kit, bag, lw, B, lug, zStrap, bars, topExtra }) {
     // creases are darker than the crowns of the grain
     const tint = cached(`${kind}-c`, () => { const c = canvas(height.width, height.height), g = c.getContext('2d'); g.drawImage(height, 0, 0); g.globalCompositeOperation = 'screen'; g.fillStyle = spec.floor; g.fillRect(0, 0, c.width, c.height); return c; });
     mat = kit.physical({
-      color, map: texture(bag, tint, { srgb: true, repeat: spec.repeat }), normalMap: normal, metalness: 0, envMapIntensity: 1.0,
+      color, map: texture(bag, tint, { srgb: true, repeat: spec.repeat }), normalMap: normal, metalness: 0, envMapIntensity: 1.25,
       roughness: spec.roughness, clearcoat: spec.clearcoat, clearcoatRoughness: 0.24,
       ...(kind === 'suede' && { sheen: 1, sheenRoughness: 0.45, sheenColor: color.clone().offsetHSL(0, -0.05, 0.22) }),
     });
@@ -2421,6 +2487,7 @@ function buildStrap({ d, root, kit, bag, lw, B, lug, zStrap, bars, topExtra }) {
   const curve = new THREE.CatmullRomCurve3([at(-w, -1), at(-w, 4), at(-w * 0.8, 7.2), at(0, 7.8), at(w * 0.8, 7.2), at(w, 4), at(w, -1), at(0, -1.4)], true, 'catmullrom', 0.25);
   mesh(root, new THREE.TubeGeometry(curve, 160, 1.05, 16, true), hardware);
   mesh(root, new THREE.TubeGeometry(new THREE.CatmullRomCurve3([at(0, -1.2, 0.3), at(0, 3, 2.1), at(0, 8.2, 0.9)]), 32, 0.55, 10), hardware);
+  return extent;
 }
 
 /* ───────────────────────── stage ───────────────────────── */
@@ -2470,7 +2537,7 @@ function createStage(target, { shadow = true } = {}) {
   rim.position.set(50, -10, 20);
   const holder = new THREE.Group(), pivot = new THREE.Group();
   holder.add(pivot);
-  const fill = new THREE.DirectionalLight('#fff2e2', 0.45);
+  const fill = new THREE.DirectionalLight('#fff2e2', 0.8);
   fill.position.set(18, -30, 60);
   scene.add(key, rim, fill, holder);
   let watch = null, backdrop = null;
@@ -2496,20 +2563,21 @@ function createStage(target, { shadow = true } = {}) {
     },
     render(time) {
       if (!watch) return;
-      const { A, lug, extraTop } = watch.meta;
+      const { head, strap } = watch.meta;
       pivot.rotation.set(view.pitch, view.yaw, 0, 'XYZ');
       holder.rotation.z = view.roll;
-      // frame the head; in profile the whole loop of the strap has to fit
       const side = Math.abs(Math.sin(view.yaw)) ** 4;
-      const tilt = Math.min(1, Math.abs(view.roll) / 0.16);
-      const half = lug + extraTop / 2;
-      const halfH = lerp(lerp(half * 1.42, half * 1.6, tilt), 44, side);
-      const halfW = lerp(lerp(A + 6, A + 10, tilt), 40, side);
-      const fov = rad(camera.fov);
-      const dist = Math.max(halfH / Math.tan(fov / 2), halfW / (Math.tan(fov / 2) * camera.aspect)) / view.zoom;
-      const lookY = (extraTop / 2) * Math.cos(view.pitch) * (1 - side);
-      camera.position.set(0, lookY, dist);
       pivot.position.set(0, 0, 18 * side);
+      holder.updateMatrixWorld(true);
+      // fit the whole head with a margin, and most of the strap, at any shape of stage
+      const t = Math.tan(rad(camera.fov) / 2), v = new Vector3();
+      const seen = [[head, 1.08], [side > 0.5 ? strap.loop : strap.near, side > 0.5 ? 1.14 : 1.02]].flatMap(([points, margin]) => points.map((p) => [v.copy(p).add(watch.root.position).applyMatrix4(pivot.matrixWorld).clone(), margin]));
+      const ys = seen.slice(0, head.length).map(([p]) => p.y);
+      const lookY = ((Math.min(...ys) + Math.max(...ys)) / 2) * (1 - side);
+      let fit = 0;
+      for (const [p, margin] of seen) fit = Math.max(fit, p.z + (margin * Math.abs(p.y - lookY)) / t, p.z + (margin * Math.abs(p.x)) / (t * camera.aspect));
+      const dist = fit / view.zoom;
+      camera.position.set(0, lookY, dist);
       camera.lookAt(0, lookY, 0);
       camera.updateProjectionMatrix();
       if (backdrop) {

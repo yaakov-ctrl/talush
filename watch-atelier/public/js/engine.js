@@ -155,15 +155,17 @@ export function validate(design) {
   // --- skeleton (openworked movement) ---
   // Before the water rules, so that a required display back and the 300 m limit cannot undo each other.
   if (d.dialFinish === 'skeleton') {
-    if (!c.skeletonisable) {
-      const base = c.type === 'manual' ? 'peseux-7001' : 'sellita-sw200-1';
-      error('skeleton-caliber', `${c.name} is not a movement this atelier openworks.`, { caliber: base, dateWindow: false }, CALIBERS[base].name);
+    // Only a quartz module has nothing to openwork. Any mechanical calibre can be cut by a skilled hand.
+    if (c.type === 'quartz') {
+      error('skeleton-caliber', `${c.name} is a quartz module: a coil, a circuit and a battery, with no gear train or bridges to open up. A skeleton needs a mechanical movement.`, { caliber: 'sellita-sw200-1', dateWindow: false }, CALIBERS['sellita-sw200-1'].name);
+    } else if (!c.skeletonisable) {
+      warn('skeleton-specialist', `${c.name} is not usually openworked: its plate and bridges must be redrawn and cut for this one watch, so a specialist skeletoniser has to confirm it. The ${CALIBERS[c.type === 'manual' ? 'peseux-7001' : 'sellita-sw200-1'].name} is the well-trodden base.`, { caliber: c.type === 'manual' ? 'peseux-7001' : 'sellita-sw200-1', dateWindow: false }, CALIBERS[c.type === 'manual' ? 'peseux-7001' : 'sellita-sw200-1'].name);
     }
-    if (d.dateWindow) error('skeleton-date', 'A skeleton has no dial or date disc to carry a date.', { dateWindow: false }, 'Remove window');
-    if (d.waterResistance > 200) error('skeleton-depth', 'A skeleton is shown through a display back, offered to 200 m at most.', { waterResistance: 200 }, '200 m');
+    if (d.dateWindow) error('skeleton-date', 'With the dial cut away there is no surface for a date window to sit in; a date on a skeleton is shown on an openworked date ring instead, which is custom work.', { dateWindow: false }, 'Remove window');
+    if (d.waterResistance > 200) warn('skeleton-depth', 'A skeleton is seen through a sapphire back; beyond 200 m that back needs a thicker sapphire and a specialist case maker to pressure-test it.', { waterResistance: 200 }, '200 m');
     if (d.caseback !== 'display') error('skeleton-back', 'A skeleton movement is finished to be seen from both sides: it takes a display back.', { caseback: 'display' }, 'Display back');
     if (d.chapterRing === 'none' && ['arabic', 'roman', 'hebrew'].includes(d.markers)) warn('skeleton-markers', 'Numerals need a chapter ring to sit on.', { chapterRing: 'full' }, 'Chapter ring');
-    if (c.skeletonisable && x.dialD / c.movementD > 1.35) warn('skeleton-small', `The ${c.movementD} mm movement leaves a wide frame inside a ${x.dialD} mm opening; a narrower case or a larger calibre fills it better.`);
+    if (x.dialD / c.movementD > 1.35) warn('skeleton-small', `The ${c.movementD} mm movement leaves a wide frame inside a ${x.dialD} mm opening; a narrower case or a larger calibre fills it better.`);
     info('skeleton', 'Skeletonising is specialist handwork: the plate and bridges are cut, bevelled and finished by hand. Expect a longer lead time and a higher price; each maker quotes both.');
   }
 
@@ -176,27 +178,27 @@ export function validate(design) {
     info('crown-12-note', 'A crown at 12 sits between the upper lugs, so the strap and crown must be drawn together. The movement is turned, which moves its small seconds and balance.');
   }
   if (['onion', 'cabochon'].includes(d.crownStyle) && d.waterResistance > 100) {
-    error('crown-style-depth', 'Onion and cabochon crowns are limited to 100 m here.', { crownStyle: 'knurled' }, 'Knurled crown');
+    warn('crown-style-depth', 'An onion or cabochon crown beyond 100 m must be made as a screw-down crown with its own gaskets: possible, but a special part your watchmaker has to source or turn.', { crownStyle: 'knurled' }, 'Knurled crown');
   }
   if (d.lugStyle === 'wire' && (d.strap === 'bracelet' || d.strap === 'milanese')) {
-    error('lug-bracelet', 'Wire lugs carry a leather or textile strap, not a metal bracelet.', { lugStyle: 'classic' }, 'Classic lugs');
+    warn('lug-bracelet', 'Wire lugs are made for a leather or textile strap; a metal bracelet needs end links shaped by hand around the wire.', { lugStyle: 'classic' }, 'Classic lugs');
   }
   if (d.lugStyle === 'wire' && d.waterResistance > 100) warn('lug-wire', 'Soldered wire lugs are delicate for a diving watch.', { lugStyle: 'classic' }, 'Classic lugs');
   if (d.lugStyle === 'integrated' && !['bracelet', 'rubber'].includes(d.strap)) info('lug-integrated', 'Integrated lugs need a strap cut specially to the case.');
 
   // --- decorative crafts ---
   if (d.engravingMotif !== 'none') {
-    if (x.material.specialist) error('engrave-material', `${x.material.name} cannot be engraved by hand.`, { engravingMotif: 'none' }, 'No engraving');
-    else if (d.engravingOn.includes('bezel') && ['dive', 'gmt', 'tachymeter', 'gemset'].includes(d.bezel)) {
-      error('engrave-bezel', `A ${BEZELS[d.bezel].name.toLowerCase()} bezel has no free surface to engrave.`, { engravingOn: 'case' }, 'Engrave the case');
+    if (x.material.specialist) warn('engrave-material', `${x.material.name} is too hard and brittle for a hand graver: the motif is cut by laser instead, which a specialist must confirm.`, { engravingMotif: 'none' }, 'No engraving');
+    if (d.engravingOn.includes('bezel') && ['dive', 'gmt', 'tachymeter', 'gemset'].includes(d.bezel)) {
+      error('engrave-bezel', `A ${BEZELS[d.bezel].name.toLowerCase()} bezel is covered by its ${d.bezel === 'gemset' ? 'stones' : 'scale'}, so there is no free metal on it to engrave: the motif moves to the case.`, { engravingOn: 'case' }, 'Engrave the case');
     }
     if (d.engravingOn === 'movement' && d.caseback !== 'display') warn('engrave-hidden', 'Engraved bridges are hidden behind a solid back.', { caseback: 'display' }, 'Display back');
     if (d.coating !== 'none') warn('engrave-coating', 'A coating softens engraved detail.', { coating: 'none' }, 'Remove coating');
     info('engraving-work', 'Decorative engraving is cut by a specialist engraver by hand: it adds weeks and cost, which each maker quotes.');
   }
   if (d.gemSetting === 'pave' && d.gem !== 'none') {
-    if (d.dialFinish === 'skeleton') error('pave-dial', 'A skeleton has no dial surface to pavé.', { gemSetting: 'indices' }, 'Stones at the hours');
-    else if (['enamel', 'stone', 'marquetry', 'meteorite', 'mop'].includes(d.dialFinish)) error('pave-dial', 'Pavé stones are set in metal, not in this dial material.', { dialFinish: 'matte' }, 'Metal dial');
+    if (d.dialFinish === 'skeleton') error('pave-dial', 'With the dial cut away there is no surface left to pavé: the stones move to the hours.', { gemSetting: 'indices' }, 'Stones at the hours');
+    else if (['enamel', 'stone', 'marquetry', 'meteorite', 'mop'].includes(d.dialFinish)) error('pave-dial', 'Pavé stones are held by beads of metal raised from the dial, and this dial material cannot be raised that way: pavé needs a metal dial.', { dialFinish: 'matte' }, 'Metal dial');
   }
   if (['stone', 'marquetry'].includes(d.dialFinish)) {
     if (d.dateWindow) warn('fragile-date', 'Cutting a date window into this material risks breaking it.', { dateWindow: false }, 'No date');
@@ -214,10 +216,10 @@ export function validate(design) {
     error('acrylic-depth', 'Acrylic deforms under pressure; beyond 100 m use sapphire.', { crystal: 'sapphire' }, 'Sapphire');
   }
   if (d.caseback === 'display' && d.waterResistance >= 300) {
-    error('display-300', 'A display back at 300 m needs special engineering not offered here.', { caseback: 'solid' }, 'Solid back');
+    warn('display-300', 'A sapphire back at 300 m needs a much thicker sapphire and a specialist case maker to pressure-test it. A solid back is the usual answer.', { caseback: 'solid' }, 'Solid back');
   }
   if (c.complications.includes('chrono') && d.waterResistance > 100) {
-    error('chrono-depth', 'Chronograph pushers in this atelier are limited to 100 m.', { waterResistance: 100 }, '100 m');
+    warn('chrono-depth', 'Chronograph pushers are two more openings in the case: beyond 100 m they must be screw-down pushers, which a specialist case maker has to make and test.', { waterResistance: 100 }, '100 m');
   }
   if (d.gem !== 'none' && d.bezel === 'gemset' && d.waterResistance > 100) {
     warn('gem-depth', 'Set stones on a diving watch can work loose from knocks.');
@@ -231,10 +233,10 @@ export function validate(design) {
     error('shape-depth', `A ${x.shape.name.toLowerCase()} case cannot reliably seal beyond ${x.shape.maxWR} m.`, { waterResistance: x.shape.maxWR }, `${x.shape.maxWR} m`);
   }
   if (x.shape.shapedDial && ['dive', 'gmt', 'tachymeter', 'fluted', 'coin'].includes(d.bezel)) {
-    error('shape-bezel', `A ${BEZELS[d.bezel].name.toLowerCase()} bezel needs a round opening.`, { bezel: 'smooth', bezelColor: 'metal' }, 'Smooth bezel');
+    error('shape-bezel', `A ${BEZELS[d.bezel].name.toLowerCase()} bezel is turned on a lathe${BEZELS[d.bezel].rotating ? ' and has to rotate' : ''}, so it needs a round opening; this case is not round.`, { bezel: 'smooth', bezelColor: 'metal' }, 'Smooth bezel');
   }
   if (d.crystalShape === 'box' && d.waterResistance > 100) {
-    error('box-depth', 'A tall box crystal is limited to 100 m in this atelier.', { crystalShape: 'domed' }, 'Domed crystal');
+    warn('box-depth', 'A tall box crystal stands proud of the case and takes knocks: beyond 100 m it must be made thicker and pressure-tested by a specialist.', { crystalShape: 'domed' }, 'Domed crystal');
   }
   if (x.shape.shapedDial) info('shaped', 'Shaped crystals and gaskets are cut to order; expect a longer lead time.');
 
@@ -247,7 +249,7 @@ export function validate(design) {
 
   // --- materials ---
   if (d.coating !== 'none' && !x.material.coatable) {
-    error('coating', `${x.material.name} does not take this coating.`, { coating: 'none' }, 'Remove coating');
+    warn('coating', `${x.material.name} is rarely coated: the coating house must confirm that it bonds, and on a precious metal it hides the metal you are paying for.`, { coating: 'none' }, 'Remove coating');
   }
   if (d.caseMaterial === 'bronze' && d.caseback === 'solid') {
     info('bronze-back', 'The back will be made of steel or titanium so bronze does not stain the skin.');
@@ -255,14 +257,14 @@ export function validate(design) {
   if (d.caseMaterial === 'bronze') info('patina', 'Bronze develops a patina and changes colour with time.');
   if (x.material.specialist) {
     warn('specialist', `${x.material.name} needs a specialist maker: fewer bids and a higher single-piece price.`);
-    if (d.caseFinish === 'brushed' || d.caseFinish === 'mixed') error('finish-material', `${x.material.name} cannot be brushed like metal.`, { caseFinish: 'beadblast' }, 'Matte finish');
-    if (d.bezel === 'fluted') error('fluted-material', 'Polished flutes are made in metal only.', { bezel: 'smooth' }, 'Smooth bezel');
+    if (d.caseFinish === 'brushed' || d.caseFinish === 'mixed') warn('finish-material', `${x.material.name} does not take a brushed grain the way metal does: the lines are ground with diamond by a specialist and read more softly.`, { caseFinish: 'beadblast' }, 'Matte finish');
+    if (d.bezel === 'fluted') warn('fluted-material', `Flutes in ${x.material.name} cannot be cut like metal: they are moulded or ground by a specialist, or the bezel is made in metal on this case.`, { bezel: 'smooth' }, 'Smooth bezel');
   }
   if (x.material.precious) info('hallmark', 'Precious metal: legal hallmarking applies and the price follows the metal market.');
 
   // --- bezel, gems ---
   if (BEZELS[d.bezel].needsMetal && !x.material.metal && d.bezel === 'gemset') {
-    error('gem-metal', 'Stone setting needs metal seats.', { bezel: 'smooth', gem: 'none' }, 'Smooth bezel');
+    error('gem-metal', `Stones are held by metal pushed over them, and ${x.material.name} cannot be pushed: it would crack. A metal bezel ring on this case can carry them, as custom work.`, { bezel: 'smooth', gem: 'none' }, 'Smooth bezel');
   }
   if (d.bezel === 'gemset' && d.gem === 'none') warn('gem-missing', 'A gem-set bezel has been chosen without stones.', { gem: 'lab-diamond' }, 'Laboratory diamonds');
   const onBezel = d.gemSetting === 'bezel' || d.gemSetting === 'baguette';
@@ -293,7 +295,7 @@ export function validate(design) {
     warn('leather-water', 'Leather dislikes swimming. Rubber or metal serves better in water.', { strap: 'rubber' }, 'FKM rubber');
   }
   if ((d.strap === 'bracelet' || d.strap === 'milanese') && !x.material.metal) {
-    error('bracelet-material', `A metal bracelet cannot match a ${x.material.name} case.`, { strap: 'rubber' }, 'FKM rubber');
+    warn('bracelet-material', `A metal bracelet will not match a ${x.material.name} case in colour or weight; a bracelet in the case material is specialist work.`, { strap: 'rubber' }, 'FKM rubber');
   }
   if (d.strap === 'alligator' || d.strap === 'lizard') info('cites', `${OPTIONS.strap[d.strap]} leather is subject to CITES rules on import and export.`);
   if (x.thickness > 15) warn('thick', `At ${x.thickness} mm thick this will sit very tall on the wrist.`);

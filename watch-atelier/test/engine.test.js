@@ -17,7 +17,10 @@ test('impossible choices are rejected', () => {
   assert.ok(ids({ caliber: 'miyota-9039', dateWindow: true }).includes('no-date'));
   assert.ok(ids({ waterResistance: 200, crown: 'push-pull' }).includes('crown-200'));
   assert.ok(ids({ crystal: 'acrylic', waterResistance: 200 }).includes('acrylic-depth'));
-  assert.ok(ids({ caseMaterial: 'bronze', coating: 'dlc-black' }).includes('coating'));
+  // A coating on bronze is unusual, not impossible: flagged for the specialist, never undone.
+  assert.equal(validate({ caseMaterial: 'bronze', coating: 'dlc-black' }).find((i) => i.id === 'coating').level, 'warn');
+  assert.ok(ids({ caliber: 'miyota-2035', dateWindow: false, dialFinish: 'skeleton' }).includes('skeleton-caliber'));
+  assert.ok(ids({ caseMaterial: 'ceramic', caseFinish: 'polished', bezel: 'gemset', gem: 'diamond' }).includes('gem-metal'));
   assert.ok(ids({ gem: 'diamond', bezel: 'smooth' }).includes('gem-bezel'));
 });
 

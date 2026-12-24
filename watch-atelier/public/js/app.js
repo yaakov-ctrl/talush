@@ -1,7 +1,7 @@
 // Routing and role-aware navigation. Each flow lives in ./ui/.
 import { $, el, storage, loading } from './ui/dom.js';
 import { session, ready, refreshUser, selection, signIn, afterSignIn } from './ui/session.js';
-import { initStudio, drawStudio, forgetPhotos, resetJourney, journey, save } from './ui/studio.js';
+import { initStudio, drawStudio, drawInspiration, leaveStudio, forgetPhotos, resetJourney, syncDesigns, journey, save } from './ui/studio.js';
 import { drawDossier } from './ui/dossier.js';
 import { drawAuth } from './ui/auth.js';
 import { drawDesigns } from './ui/designs.js';
@@ -11,6 +11,7 @@ import { drawMakerWelcome, drawOpen, drawOrders, drawJob, drawWorkshop } from '.
 // `role` marks views that need a signed-in user of that kind.
 const PAGES = {
   dossier: { draw: drawDossier },
+  inspiration: { draw: drawInspiration },
   signin: { draw: (ctx) => drawAuth(ctx, 'signin') },
   join: { draw: (ctx) => drawAuth(ctx, 'join') },
   designs: { role: 'client', draw: drawDesigns },
@@ -23,7 +24,15 @@ const PAGES = {
 };
 const PARENT = { order: 'commissions', job: 'makers', join: 'signin' };
 
-let visit = 0, leaving = [];
+let visit = 0, leaving = [], synced = null;
+
+/** A client's designs made before signing in join their catalogue as soon as they are signed in, without pressing save. */
+function syncOnce() {
+  const user = session.user;
+  if (user?.role !== 'client' || synced === user.id) return;
+  synced = user.id;
+  syncDesigns().catch((e) => { synced = null; console.error('Not saved yet:', e.message); });
+}
 
 function drawNav(view) {
   const user = session.user;
@@ -38,6 +47,7 @@ function drawNav(view) {
 async function signOut() {
   try { await session.api.logout(); } catch (e) { console.error(e); }
   session.user = null;
+  synced = null;
   selection.clear();
   afterSignIn.clear();
   forgetPhotos();
@@ -61,7 +71,7 @@ function drawNotice() {
   let note = '';
   if (!api) note = 'Accounts are unavailable right now. You can still design.';
   else if (api.mode === 'demo') note = 'Demo preview: accounts, commissions and messages stay in this browser and do not reach real makers or clients.';
-  else if (api.serverAi && !session.user) note = 'Sign in to design with Claude. While you are signed out, proposals come from a simple offline sketch reader that cannot see photos.';
+  else if (api.serverAi && !session.user) note = 'Sign in to design with Claude. While you are signed out, a simple offline sketch reader answers, and it cannot see photos.';
   $('notice').hidden = !note;
   $('notice').textContent = note;
 }
@@ -76,6 +86,7 @@ async function route() {
   const view = name === 'studio' || Object.hasOwn(PAGES, name) ? name : 'home';
   $('view-home').hidden = view !== 'home';
   $('view-studio').hidden = view !== 'studio';
+  if (view !== 'studio') leaveStudio(); // frees the 3D view
   const root = $('view-page');
   root.hidden = view === 'home' || view === 'studio';
   root.className = `page page--${view}`;
@@ -89,6 +100,7 @@ async function route() {
   if (mine !== visit) return;
   drawNav(view);
   drawNotice();
+  syncOnce();
   if (view === 'studio') return drawStudio(); // the save button depends on who is signed in
   if (view === 'home') return;
 
