@@ -618,7 +618,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   }
   const options = {
     designer, visualiser, dataFile, limits, googleClientId: process.env.GOOGLE_CLIENT_ID, openMakers: process.env.OPEN_MAKERS === '1',
-    trustProxy: Number(process.env.TRUST_PROXY) || 0, allowedHosts: (process.env.ALLOWED_HOSTS ?? '').split(','),
+    trustProxy: Number(process.env.TRUST_PROXY) || 0, allowedHosts: [process.env.ALLOWED_HOSTS, process.env.RENDER_EXTERNAL_HOSTNAME].filter(Boolean).join(',').split(','),
   };
   (await createApp(options)).listen(port, host, () => console.log(`http://${host}:${port}  (AI: ${designer ? 'on' : 'off'}, photo view: ${visualiser ? visualiser.model : 'off'})`));
 }

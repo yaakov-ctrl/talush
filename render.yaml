@@ -1,0 +1,27 @@
+# Free test hosting on Render. On the free plan the site sleeps when idle and
+# accounts, designs and uploads are erased whenever it restarts: testing only.
+services:
+  - type: web
+    name: watch-atelier
+    runtime: node
+    plan: free
+    branch: claude/practical-ptolemy-3gq7af
+    rootDir: watch-atelier
+    buildCommand: npm ci --omit=dev
+    startCommand: node server.js
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: HOST
+        value: 0.0.0.0
+      - key: TRUST_PROXY
+        value: "1"
+      - key: OPEN_MAKERS
+        value: "1"
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: ANTHROPIC_API_KEY
+        sync: false
+      - key: GOOGLE_CLIENT_ID
+        sync: false
