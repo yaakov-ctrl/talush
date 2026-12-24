@@ -39,7 +39,7 @@ function serverBackend(serverAi, googleClientId, canVisualise) {
       });
       data = await res.json();
     } catch {
-      throw new Error('The atelier could not be reached. Please try again.');
+      throw new Error('Trait could not be reached. Please try again.');
     }
     if (res.status === 401 && path !== 'api/login' && path !== 'api/google') signedIn = false;
     if (!res.ok) throw Object.assign(new Error(data.error || 'Request failed'), { status: res.status, ...(data.code && { code: data.code }) });

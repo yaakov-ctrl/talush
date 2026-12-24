@@ -4,17 +4,18 @@ import { normalize, autofix } from '../engine.js';
 import { renderTop } from '../render.js';
 import { buildPrompt, readReply, sketch, alternatives, applyLocks, undoReply, PARTS, LOCKS } from '../designer.js';
 import { MOODS, INSPIRATION, inspirationDesign, filterInspiration } from '../inspiration.js';
-import { $, el, svg, storage, statusLine, busyWhile, pageHead } from './dom.js';
+import { $, el, svg, storage, statusLine, busyWhile, pageHead, titled, swatch, swatchRow } from './dom.js';
 import { session, ready, backend, signIn } from './session.js';
 import { preparePhoto, isPhoto, toBlob, PHOTO_TYPES } from './photos.js';
-import { facts, checks, specLine } from './spec.js';
+import { facts, checks, specLine, colourName } from './spec.js';
 import { mountPhotoView } from './photoview.js';
+import { zoomView, zoomState, resetZoom, refreshFull, closeFull } from './zoom.js';
 
 const MAX_PHOTOS = 2;
 const MAX_VERSIONS = 20;
 const PROMPTS = ['A thin rose gold dress watch with a midnight blue dial', 'A skeleton watch with gilt bridges and blued hands', 'A bronze diver with a green dial for weekends at sea', 'What is a tourbillon?'];
 const NEXT = ['Make the case slimmer', 'A warmer metal', 'Something more vintage'];
-const blankMark = '<svg viewBox="-60 -60 120 120" aria-hidden="true" fill="none" stroke="#c8a96a" stroke-width=".5"><circle r="55"/><circle r="49" stroke-dasharray="1 4"/><circle r="34" opacity=".5"/><path d="M-60 0H60M0 -60V60" opacity=".35"/></svg>';
+const blankMark = '<svg viewBox="-60 -60 120 120" aria-hidden="true" fill="none" stroke="currentColor" stroke-width=".5"><circle r="55"/><circle r="49" stroke-dasharray="1 4"/><circle r="34" opacity=".5"/><path d="M-60 0H60M0 -60V60" opacity=".35"/></svg>';
 /** A small picture of a design, for every grid and list. */
 const thumb = (design) => svg(renderTop(design, { crop: true, detail: 'thumb' }));
 
@@ -309,6 +310,7 @@ function verdicts(items) {
 /** The controls under the watch, each under a plain heading that says what pressing it does. */
 const refine = (title, help, ...body) => el('section', { class: 'refine' }, el('h3', {}, title), el('p', { class: 'refine-help' }, help), body);
 
+const stageZoom = zoomState(); // how far into the drawing the client is; kept while the watch changes, so a detail can be watched changing
 let viewer = null; // the mounted 3D watch: { api, node, design }
 let mounting = 0;
 function dropViewer() {
@@ -318,7 +320,7 @@ function dropViewer() {
   viewer = null;
 }
 /** Leaving the studio frees the 3D view. */
-export function leaveStudio() { dropViewer(); }
+export function leaveStudio() { dropViewer(); closeFull('studio'); }
 
 /** The large watch, as the front drawing or a 3D model to turn. The choice is remembered. */
 function watchView(d) {
@@ -329,15 +331,22 @@ function watchView(d) {
   const pick = (on) => { if (on !== wants3d) { storage.set('atelier.view3d', on); drawStudio(); } };
   const tab = (label, on, title) => el('button', { type: 'button', class: 'chip view-tab', 'aria-pressed': String(wants3d === on), title, onclick: () => pick(on) }, label);
 
+  // The front drawing can be zoomed deep: it is vector, so it stays sharp. The 3D view keeps its own wheel, pinch and drag.
+  const zoomable = () => zoomView(drawing(), { state: stageZoom, label: 'The front drawing of your watch', key: 'studio', again: drawing });
+  const HINT_FRONT = 'The front drawing, to scale. Click the watch, then scroll to zoom in up to 12×; drag to move, double-click for a close look.';
+  const HINT_3D = 'Drag to turn the watch. Scroll or pinch to zoom, double-click to reset.';
   if (!wants3d) {
     dropViewer();
-    box.append(drawing());
-    hint.textContent = 'The front drawing, to scale.';
+    box.append(zoomable());
+    refreshFull('studio', drawing);
+    hint.textContent = HINT_FRONT;
   } else if (viewer) {
+    closeFull('studio');
     if (!same(viewer.design, d)) { viewer.api.update(d); viewer.design = d; }
     box.append(viewer.node);
-    hint.textContent = 'Drag to turn the watch. Scroll or pinch to zoom, double-click to reset.';
+    hint.textContent = HINT_3D;
   } else {
+    closeFull('studio');
     box.append(drawing()); // the drawing stays until the model is ready, and if it never is
     hint.textContent = 'Building the 3D view…';
     const mine = ++mounting;
@@ -348,7 +357,7 @@ function watchView(d) {
       const node = el('div', { class: 'stage3d' });
       box.replaceChildren(node);
       viewer = { api: mountWatch(node, d), node, design: d };
-      hint.textContent = 'Drag to turn the watch. Scroll or pinch to zoom, double-click to reset.';
+      hint.textContent = HINT_3D;
     }).catch((e) => { console.error('3D view:', e); if (mine === mounting && box.isConnected) box.replaceChildren(drawing()); fallBack(); });
   }
   if (busy) box.append(el('p', { class: 'working', role: 'status' }, 'At the drawing board…'));
@@ -371,6 +380,55 @@ function ideasColumn() {
       return el('button', { type: 'button', class: 'idea', 'aria-pressed': String(on), title: o.concept || o.story, onclick: () => { if (!on) { show(o); save(); drawStudio(); } } },
         thumb(o.design), el('span', { class: 'idea-text' }, el('strong', {}, o.name), o.story && el('span', { class: 'idea-story' }, o.story), el('span', { class: 'idea-state' }, on ? 'On screen' : 'Tap to try')));
     }));
+}
+
+// ---------- one part, changed directly ----------
+// The colours and metals offered as round swatches. Each row belongs to one lockable part and sets one key of the design.
+const HAND_TONES = { silver: '#dfe2e8', gold: '#d9b565', black: '#1d1d22', blued: '#27479c', white: '#f4f2ea' }; // as drawn by render.js
+const DIAL_COLOURS = ['#101114', '#f3efe4', '#1c3a63', '#20452f', '#6e1f28', '#c98d6b', '#8a8d91', '#e9c46a', '#7fb7b2', '#ffffff'];
+const STRAP_COLOURS = ['#1b1b1d', '#5a3a26', '#9a6b43', '#1f3150', '#2f4a35', '#6b2430', '#b9b2a3'];
+const METAL_BANDS = ['bracelet', 'milanese']; // these take the colour of the case, not a dye
+const cap = (t) => t.charAt(0).toUpperCase() + t.slice(1);
+const PICKERS = [
+  { part: 'Metal', label: 'Case metal', key: 'caseMaterial', options: () => Object.entries(CASE_MATERIALS).map(([value, m]) => ({ value, color: m.color, name: m.name })) },
+  { part: 'Dial', label: 'Dial colour', key: 'dialColor', options: () => DIAL_COLOURS.map((value) => ({ value, color: value, name: cap(colourName(value)) })) },
+  { part: 'Hands', label: 'Hands', key: 'handColor', options: () => Object.entries(OPTIONS.handColor).map(([value, name]) => ({ value, color: HAND_TONES[value], name })) },
+  { part: 'Strap', label: 'Strap colour', key: 'strapColor', when: (d) => !METAL_BANDS.includes(d.strap), options: () => STRAP_COLOURS.map((value) => ({ value, color: value, name: cap(colourName(value)) })) },
+];
+
+/**
+ * Apply one direct change to one part of the watch on screen: THE single place such a change goes through.
+ * `patch` is the design keys to set (e.g. { strapColor: '#6b2430' }); `what` names it for the conversation ("Strap colour: oxblood").
+ * The result is made buildable, becomes a new version (so Undo brings the earlier watch back) and is drawn at once.
+ * @returns {boolean} whether the watch changed
+ */
+export function applyPart(patch, what) {
+  const version = currentVersion();
+  if (!version || busy) return false;
+  const fixed = autofix({ ...version.design, ...patch });
+  const refused = Object.keys(patch).filter((k) => fixed.design[k] !== normalize({ ...version.design, ...patch })[k]);
+  const moved = fixed.applied.map((a) => a.message);
+  if (same(fixed.design, version.design)) {
+    if (refused.length) { say('house', `${what} cannot be built on this watch as it stands. ${moved.join(' ')}`.trim()); save(); drawStudio(); }
+    return false;
+  }
+  addVersion({ name: version.name, design: fixed.design, applied: what, ...(moved.length && { adjusted: moved }) });
+  say('house', `${what}. ${moved.length ? `To keep it buildable: ${moved.join(' ')} ` : ''}Undo brings the earlier watch back.`, { applied: what });
+  save();
+  drawStudio();
+  return true;
+}
+
+/** Round swatches for every colour and metal that can be chosen directly. A kept (locked) part shows its swatches greyed. */
+function colourPickers(d) {
+  return PICKERS.filter((p) => !p.when || p.when(d)).map((p) => {
+    const locked = journey.locks.includes(p.part);
+    return swatchRow(locked ? `${p.label} (kept)` : p.label, p.options().map((o) => swatch({
+      color: o.color, name: o.name, on: String(d[p.key]).toLowerCase() === String(o.value).toLowerCase(), disabled: locked,
+      title: locked ? `You are keeping the ${p.part.toLowerCase()}. Untick it below to change it.` : `${p.label}: ${o.name}`,
+      onclick: () => applyPart({ [p.key]: o.value }, `${p.label}: ${o.name.toLowerCase()}`),
+    })));
+  });
 }
 
 let locksOpen = false; // the redraw after ticking a box must not fold the list away
@@ -399,11 +457,11 @@ function piece() {
 
   return el('div', { class: 'bench', inert: Boolean(busy), 'aria-busy': String(Boolean(busy)) },
     el('div', { class: 'head' },
-      el('div', { class: 'head-title' }, el('p', { class: 'eyebrow' }, `Version ${journey.at + 1} of ${journey.versions.length}`), el('h2', {}, version.name)),
+      el('div', { class: 'head-title' }, el('p', { class: 'eyebrow' }, `Version ${journey.at + 1} of ${journey.versions.length}`), el('h2', {}, titled(version.name))),
       el('div', { class: 'head-actions' },
         el('button', { type: 'button', class: 'btn small', id: 'undo', disabled: !canUndo, title: canUndo ? 'Bring back the watch you had before the last change' : 'Nothing to undo yet', onclick: () => { if (undo()) { save(); drawStudio(); } } }, '↶ Undo'),
         saveButton(version, 'studio'),
-        el('a', { class: 'btn small gold', href: '#dossier', title: 'See the full specification and invite watchmakers to quote' }, 'Finalise'))),
+        el('a', { class: 'btn small primary', href: '#dossier', title: 'See the full specification and invite watchmakers to quote' }, 'Finalise'))),
     el('div', { class: 'workbench' }, watchView(d), ideasColumn()),
     el('div', { class: 'glance', role: 'group', 'aria-label': 'This watch at a glance' }, facts(d)),
     (version.applied || version.concept || version.why?.length > 0 || changes.length > 0 || version.adjusted?.length > 0) && el('section', { class: 'refine about' },
@@ -416,6 +474,7 @@ function piece() {
       version.adjusted?.length > 0 && el('details', { class: 'about-changes' }, el('summary', {}, 'Adjusted so it can be built'), el('ul', {}, version.adjusted.map((t) => el('li', {}, t))))),
     checks(d, (next) => revise(version.name, next, 'Fixed. The watch on the page is the corrected one; Undo brings the earlier one back.')),
     photo,
+    refine('Colours and metals', 'Tap a colour and the watch changes at once. The ring marks what it wears now; Undo brings the earlier one back.', ...colourPickers(d)),
     refine('Change one part', kept ? 'Tap a part: the watch changes at once and other choices for that part appear beside it. Greyed parts are the ones you are keeping.' : 'Tap a part: the watch changes at once and other choices for that part appear beside it. Undo brings this one back.',
       el('div', { class: 'chips' }, Object.keys(PARTS).map((p) => el('button', { type: 'button', class: 'chip', disabled: journey.locks.includes(p), title: journey.locks.includes(p) ? `You are keeping the ${p.toLowerCase()}. Untick it below to change it.` : `Try other choices for the ${p.toLowerCase()}`, onclick: () => reconsider(p) }, p)))),
     refine('New ideas for the whole watch', 'The first idea is drawn at once and the others wait beside it. This watch is not lost: Undo brings it back.',
@@ -580,7 +639,7 @@ export function drawStudio() {
   if (version) body = piece();
   else if (busy) body = el('div', { class: 'blank thinking', role: 'status' }, svg(blankMark), el('p', {}, 'At the drawing board…'));
   else body = blankPage();
-  if (!version) dropViewer();
+  if (!version) { dropViewer(); closeFull('studio'); resetZoom(stageZoom); }
   canvas.replaceChildren(body);
   // The page stays where the client left it; only a different kind of page starts from the top.
   canvas.scrollTop = kind === drawn.kind ? top : 0;
@@ -650,7 +709,6 @@ const openStudio = (hash) => { if (location.hash === `#${hash}`) drawStudio(); e
 const inGallery = (key) => new Set(INSPIRATION.map((e) => e.patch[key]));
 const FILTERS = [
   ['shape', 'Shape', 'Any shape', () => Object.entries(OPTIONS.caseShape).filter(([v]) => inGallery('caseShape').has(v))],
-  ['material', 'Metal', 'Any metal', () => Object.entries(CASE_MATERIALS).filter(([v]) => inGallery('caseMaterial').has(v)).map(([v, m]) => [v, m.name])],
   ['dialFinish', 'Dial', 'Any dial', () => Object.entries(OPTIONS.dialFinish).filter(([v]) => inGallery('dialFinish').has(v))],
   ['strap', 'Strap', 'Any strap', () => Object.entries(OPTIONS.strap).filter(([v]) => inGallery('strap').has(v))],
 ];
@@ -667,19 +725,23 @@ export function drawInspiration(ctx) {
     return node;
   });
   const clear = el('button', { type: 'button', class: 'quiet', onclick: () => { galleryFilter = {}; search.value = ''; selects.forEach((s) => { s.value = ''; }); draw(); } }, 'Clear filters');
+  const metals = el('div', { class: 'gallery-metals' });
+  const galleryMetals = Object.entries(CASE_MATERIALS).filter(([v]) => inGallery('caseMaterial').has(v));
   function set(patch) { galleryFilter = { ...galleryFilter, ...patch }; draw(); }
   function draw() {
     const found = filterInspiration(galleryFilter);
     moods.replaceChildren(...[['', 'All'], ...Object.entries(MOODS)].map(([v, t]) =>
       el('button', { type: 'button', class: 'chip', 'aria-pressed': String((galleryFilter.mood ?? '') === v), onclick: () => set({ mood: v }) }, t)));
+    metals.replaceChildren(swatchRow('Metal', [swatch({ color: null, name: 'Any metal', on: !galleryFilter.material, onclick: () => set({ material: '' }) }),
+      ...galleryMetals.map(([v, m]) => swatch({ color: m.color, name: m.name, on: galleryFilter.material === v, onclick: () => set({ material: galleryFilter.material === v ? '' : v }) }))]));
     clear.hidden = !Object.values(galleryFilter).some(Boolean);
     count.textContent = found.length === INSPIRATION.length ? `All ${INSPIRATION.length} watches` : `${found.length} of ${INSPIRATION.length} watches`;
     grid.replaceChildren(...(found.length ? found.map((e) => inspirationCard(e, ctx.go))
       : [el('div', { class: 'state state--empty' }, el('p', {}, 'No watch in the gallery matches all of that. Try fewer filters, or describe it in the studio and it will be drawn for you.'),
         el('a', { class: 'btn small', href: '#studio' }, 'Open the studio'))]));
   }
-  ctx.root.replaceChildren(...pageHead('Inspiration', 'Watches to start from', 'Original designs from the atelier, every one buildable as drawn. Choose one and it opens in the studio, where everything about it can change.'),
-    el('div', { class: 'gallery-filters' }, moods, el('div', { class: 'filters' }, search, selects, clear)), count, grid);
+  ctx.root.replaceChildren(...pageHead('Inspiration', 'Watches to start from', 'Original designs from Trait, every one buildable as drawn. Choose one and it opens in the studio, where everything about it can change.'),
+    el('div', { class: 'gallery-filters' }, moods, metals, el('div', { class: 'filters' }, search, selects, clear)), count, grid);
   draw();
 }
 
@@ -687,6 +749,15 @@ export function drawInspiration(ctx) {
 export function initStudio() {
   initChat();
   $('blank').addEventListener('click', () => { resetJourney(); openStudio('studio'); });
+  // The sentence on the home page: its words open the studio and are drawn at once. Left empty, it is a blank page.
+  $('hero-form').addEventListener('submit', (e) => {
+    e.preventDefault();
+    const brief = $('hero-brief').value.trim();
+    resetJourney();
+    $('hero-brief').value = '';
+    openStudio('studio');
+    if (brief) ask(brief);
+  });
   $('to-signatures').addEventListener('click', (e) => { e.preventDefault(); $('signatures').scrollIntoView({ behavior: 'smooth' }); });
   $('templates').replaceChildren(...Object.entries(PRESETS).map(([id, p]) => {
     const design = autofix({ ...DEFAULT_DESIGN, ...p.patch }).design;

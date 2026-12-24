@@ -69,8 +69,13 @@ export function checks(d, onFix) {
 }
 
 /** The case cross-section on its own band, wide enough to read; it scrolls sideways on small screens. */
+/** The cross-section is drawn with pale labels for a dark ground; on Trait's paper they take the page's own ink, line colour and typeface. */
+function onPaper(markup) {
+  const css = getComputedStyle(document.documentElement), v = (name, fallback) => css.getPropertyValue(name).trim() || fallback;
+  return markup.replaceAll('#c8a96a', v('--main', '#0F4C3A')).replaceAll('#d9d2c2', v('--ink', '#12251E')).replace(/font-family="[^"]*"/g, 'font-family="Hanken Grotesk, Helvetica Neue, Arial, sans-serif"');
+}
 export const sectionView = (d) => el('figure', { class: 'section-band' }, el('figcaption', { class: 'eyebrow' }, 'Cross-section, to scale'),
-  el('div', { class: 'section-scroll', tabindex: 0, role: 'group', 'aria-label': 'Cross-section drawing' }, svg(renderSide(d), 'section-view')));
+  el('div', { class: 'section-scroll', tabindex: 0, role: 'group', 'aria-label': 'Cross-section drawing' }, svg(onPaper(renderSide(d)), 'section-view')));
 
 export const referenceFigure = (url, caption = 'Reference photo (inspiration only)') => url && el('figure', { class: 'reference' },
   el('img', { class: 'reference-image', src: url, alt: 'Reference photo', width: 233, loading: 'lazy' }), el('figcaption', {}, caption));
@@ -132,7 +137,7 @@ export function techSheet(design, { title, notes, issued, expanded = false, intr
 
   const paper = el('article', { class: 'sheet-paper' },
     el('header', { class: 'sheet-head' },
-      el('p', { class: 'sheet-kicker' }, 'Atelier · Watchmaker’s sheet'),
+      el('p', { class: 'sheet-kicker' }, 'Trait · Watchmaker’s sheet'),
       el('h3', { class: 'sheet-title' }, pack.title),
       el('p', { class: 'sheet-lead' }, namedColours(pack.summary.description)),
       el('dl', { class: 'sheet-meta' }, [
@@ -189,7 +194,7 @@ export function techSheet(design, { title, notes, issued, expanded = false, intr
       el('div', { class: 'techsheet-intro' }, el('p', { class: 'eyebrow' }, 'The build document'), el('h3', {}, 'Watchmaker’s sheet'),
         el('p', { class: 'sub' }, intro ?? 'Everything a watchmaker needs to build this watch: parts, dimensions with tolerances, finishing, assembly steps, tests and four drawings.')),
       el('div', { class: 'techsheet-actions' }, openAll,
-        el('button', { type: 'button', class: 'btn gold small techsheet-print', onclick: () => printSheet(sheet) }, 'Print or save as PDF'))),
+        el('button', { type: 'button', class: 'btn primary small techsheet-print', onclick: () => printSheet(sheet) }, 'Print or save as PDF'))),
     paper);
   return sheet;
 }

@@ -63,7 +63,7 @@ export async function drawDesigns(ctx) {
           el('p', { class: 'meta' }, `Last changed ${date(item.updatedAt)}${buildable ? '' : ' · needs a correction before it can be commissioned'}`),
           el('div', { class: 'design-actions' },
             el('button', { type: 'button', class: 'btn small', onclick: () => open(item, design, 'studio') }, 'Open in studio'),
-            el('button', { type: 'button', class: 'btn small gold', onclick: () => open(item, design, 'dossier') }, 'Finalise')),
+            el('button', { type: 'button', class: 'btn small primary', onclick: () => open(item, design, 'dossier') }, 'Finalise')),
           el('div', { class: 'design-more' },
             el('button', { type: 'button', class: 'quiet', onclick: () => work(async () => { await api.designs.save({ name: `${item.name} (copy)`.slice(0, 60), design }); drawDesigns(ctx); }) }, 'Duplicate'),
             confirmButton('Remove', 'Remove for good?', () => work(async () => { await api.designs.remove(item.id); drawDesigns(ctx); }), 'quiet')),
@@ -86,7 +86,7 @@ export async function drawDesigns(ctx) {
     const warning = unsynced && el('p', { class: 'form-status form-status--error', role: 'alert' }, `Some versions are not in your catalogue yet: ${unsynced.message}`);
     ctx.root.replaceChildren(...head, ...(warning ? [warning] : []), ...(list.length
       ? [el('form', { class: 'filters catalogue-bar', onsubmit: (e) => e.preventDefault() }, search, sort, el('a', { class: 'btn small', href: '#studio' }, 'Design a new watch')), count, grid]
-      : [empty('Your catalogue is empty. Describe a watch in the studio and it will appear here by itself.', el('a', { class: 'btn gold', href: '#studio' }, 'Open the studio'))]),
+      : [empty('Your catalogue is empty. Describe a watch in the studio and it will appear here by itself.', el('a', { class: 'btn primary', href: '#studio' }, 'Open the studio'))]),
     el('p', { class: 'meta catalogue-foot' }, el('a', { href: '#signin' }, 'Your account and details')));
     if (list.length) apply();
   } catch (e) {

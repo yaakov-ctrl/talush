@@ -9,6 +9,7 @@ import { specList, checks, referenceFigure, sectionView, techSheet } from './spe
 import { journey, save, currentVersion, autoSave } from './studio.js';
 import { preparePhoto } from './photos.js';
 import { mountPhotoView } from './photoview.js';
+import { zoomView, zoomState, closeFull } from './zoom.js';
 
 const STEPS = [
   ['Watchmakers send sealed offers', 'Each offer states price, lead time, finishing grade, deposit and warranty. Only you see them.'],
@@ -21,10 +22,12 @@ const STEPS = [
 /** Why the engraving box is empty, when we emptied it. Kept per design name so a redraw still says it. */
 let cleared = null;
 
+const dossierZoom = zoomState();
+
 export function drawDossier(ctx) {
   const version = currentVersion();
   if (!version) {
-    ctx.root.replaceChildren(empty('There is no design to finalise yet. Describe a watch in the studio first.', el('a', { class: 'btn gold', href: '#studio' }, 'Open the studio')));
+    ctx.root.replaceChildren(empty('There is no design to finalise yet. Describe a watch in the studio first.', el('a', { class: 'btn primary', href: '#studio' }, 'Open the studio')));
     return;
   }
   const d = version.design = normalize(version.design);
@@ -69,7 +72,7 @@ export function drawDossier(ctx) {
 
   const maker = session.user?.role === 'maker';
   const blocked = validate(d).some((i) => i.level === 'error');
-  const submit = el('button', { class: 'btn gold wide', disabled: maker || blocked },
+  const submit = el('button', { class: 'btn primary wide', disabled: maker || blocked },
     session.user ? 'Invite watchmakers to quote' : 'Sign in and invite watchmakers');
   const form = el('form', {
     class: 'form commission-form', onsubmit: (e) => {
@@ -105,7 +108,10 @@ export function drawDossier(ctx) {
   const kept = session.user?.role === 'client' ? el('a', { class: 'save-done', href: '#designs' }, '✓ Kept in My designs')
     : !session.user ? el('p', { class: 'meta kept-note' }, 'Sign in and this design joins your own catalogue.') : '';
 
-  const art = el('div', { class: 'sheet-art' }, svg(renderTop(d), 'portrait'));
+  const drawing = () => svg(renderTop(d), 'portrait');
+  const art = el('div', { class: 'sheet-art' }, el('div', { class: 'sheet-stage' }, zoomView(drawing(), { state: dossierZoom, label: 'The front drawing of your watch', key: 'dossier', again: drawing })),
+    el('p', { class: 'view-hint' }, 'Click the watch, then scroll to zoom in up to 12×. Double-click for a close look.'));
+  ctx.onLeave(() => closeFull('dossier'));
   mountPhotoView(art, d, { returnTo: 'dossier' });
   const route = productionRoute(d);
   const notes = validate(d).filter((i) => i.level === 'info');

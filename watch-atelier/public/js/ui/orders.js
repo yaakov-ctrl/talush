@@ -76,7 +76,7 @@ export async function drawCommissions(ctx) {
           el('button', { type: 'button', class: 'btn small', onclick: () => { selection.set({ order: r.id, makerId: null }); ctx.go('order'); } }, r.status === 'open' && offers ? 'Compare offers' : 'View order')));
     };
     ctx.root.replaceChildren(...head, list.length ? el('div', { class: 'order-list' }, list.map(row))
-      : empty('No commissions yet. Finalise a design to invite offers.', el('a', { class: 'btn gold', href: '#designs' }, 'Open my designs')));
+      : empty('No commissions yet. Finalise a design to invite offers.', el('a', { class: 'btn primary', href: '#designs' }, 'Open my designs')));
   } catch (e) {
     if (ctx.alive()) ctx.root.replaceChildren(...head, failure(e, () => drawCommissions(ctx)));
   }
@@ -135,7 +135,7 @@ export async function drawOrder(ctx) {
       el('h3', {}, 'Approve the technical drawing'),
       el('p', {}, 'Your watchmaker has marked the drawing as sent. Check every dimension with them in your conversation, against the watchmaker’s sheet below. Production starts only after your approval.'),
       svg(renderTop(design), 'portrait'), sectionView(design),
-      confirmButton('Approve the drawing', 'Confirm approval', () => act((c) => c.advance(r.id, 'drawing_approved')), 'btn gold'));
+      confirmButton('Approve the drawing', 'Confirm approval', () => act((c) => c.advance(r.id, 'drawing_approved')), 'btn primary'));
 
     const offersTitle = awarded ? 'Your accepted offer' : quotes.length ? `${quotes.length} ${quotes.length === 1 ? 'offer' : 'offers'} to compare` : 'Awaiting offers';
     const shown = awarded ? [...quotes.filter((q) => q === chosen), ...quotes.filter((q) => q !== chosen)] : quotes;

@@ -14,7 +14,7 @@ import { profileForm } from './auth.js';
 export function drawMakerWelcome(ctx) {
   ctx.root.replaceChildren(...pageHead('For watchmakers', 'Commissions, ready to quote', 'Clients arrive with a buildable specification and a full watchmaker’s sheet. Send a sealed offer, talk privately, and move the piece through production. No payment is taken here.').filter(Boolean),
     el('div', { class: 'actions' },
-      el('button', { type: 'button', class: 'btn gold', onclick: () => signIn('makers', 'maker') }, 'Watchmaker sign in'),
+      el('button', { type: 'button', class: 'btn primary', onclick: () => signIn('makers', 'maker') }, 'Watchmaker sign in'),
       el('button', { type: 'button', class: 'btn line', onclick: () => signIn('makers', 'maker', 'join') }, 'Join as a watchmaker')),
     session.user ? el('p', { class: 'sub' }, 'You are signed in as a client. Sign out to use a watchmaker account.') : '');
 }
@@ -113,7 +113,7 @@ function quoteForm(r, done) {
   const terms = readTerms(q?.notes);
   const field = (label, node, wide, hint) => el('label', { class: wide ? 'wide' : '' }, el('span', { class: 'eyebrow' }, label), node, hint && el('span', { class: 'field-hint' }, hint));
   const options = (name, map, value) => { const n = el('select', { name }, Object.entries(map).map(([v, t]) => el('option', { value: v }, t))); n.value = value; return n; };
-  const submit = el('button', { class: 'btn gold wide' }, q ? 'Replace my offer' : 'Send sealed offer');
+  const submit = el('button', { class: 'btn primary wide' }, q ? 'Replace my offer' : 'Send sealed offer');
   return el('form', {
     class: 'form quote-form', onsubmit: (e) => {
       e.preventDefault();
@@ -173,7 +173,7 @@ export async function drawJob(ctx) {
     else if (won) work = el('section', { class: 'job-stage' }, el('h3', {}, 'Your order'),
       el('p', { class: 'meta' }, 'The client accepted this offer. No payment is taken here: agree payment in writing with the client.'),
       offerFacts(r.myQuote),
-      next ? [el('p', { class: 'job-next' }, next[2]), confirmButton(next[1], 'Confirm', () => busyWhile(null, status, async () => { await (await backend()).commissions.advance(r.id, next[0]); await load(); }), 'btn gold')] : '');
+      next ? [el('p', { class: 'job-next' }, next[2]), confirmButton(next[1], 'Confirm', () => busyWhile(null, status, async () => { await (await backend()).commissions.advance(r.id, next[0]); await load(); }), 'btn primary')] : '');
     else work = el('section', { class: 'job-stage job-stage--lost' }, el('h3', {}, 'Not selected'),
       el('p', {}, 'The client chose another watchmaker for this commission. Your offer and the conversation are closed, and the client’s reference photo is no longer shown.'));
 
@@ -199,8 +199,8 @@ export function drawWorkshop(ctx) {
   ctx.root.replaceChildren(...pageHead('Workshop profile', u.workshop || u.name, 'Clients see your workshop name on every offer you send.').filter(Boolean),
     el('p', {}, el('span', { class: `badge badge--${u.verified ? 'verified' : 'unverified'}` }, u.verified ? 'Verified workshop' : 'Waiting to be verified')),
     el('p', { class: 'sub verify-note' }, u.verified
-      ? 'Verified means the atelier has checked by hand who runs this workshop. It is not a guarantee of any single piece of work.'
-      : 'The atelier checks by hand who runs each workshop. Until yours is approved you cannot see commissions or client photos. Fill in your details below to help.'),
+      ? 'Verified means Trait has checked by hand who runs this workshop. It is not a guarantee of any single piece of work.'
+      : 'Trait checks by hand who runs each workshop. Until yours is approved you cannot see commissions or client photos. Fill in your details below to help.'),
     el('section', { class: 'profile-card' }, el('h3', {}, 'Your details'),
       u.email && el('p', { class: 'meta' }, `Signed in as ${u.email}. The address cannot be changed here.`),
       profileForm(u, () => ctx.go('workshop'))),

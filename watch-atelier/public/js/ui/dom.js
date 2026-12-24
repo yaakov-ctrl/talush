@@ -28,6 +28,20 @@ export const empty = (message, ...actions) => el('div', { class: 'state state--e
 export const failure = (error, retry) => el('div', { class: 'state state--error', role: 'alert' },
   el('p', {}, error?.message || 'Something went wrong.'), retry && el('button', { type: 'button', class: 'btn small', onclick: retry }, 'Try again'));
 
+/** A name set as a title: its last word in the house italic. Text nodes only. */
+export function titled(name) {
+  const words = String(name ?? '').trim().split(/\s+/);
+  return words.length < 2 ? [words[0] ?? ''] : [`${words.slice(0, -1).join(' ')} `, el('em', {}, words.at(-1))];
+}
+
+/** A round swatch of a real colour with its name beneath; `on` draws the ring. `color` is a hex from the catalogue, or null for "any". */
+export function swatch({ color, name, on = false, disabled = false, title, onclick }) {
+  const dot = el('span', { class: `swatch-dot${color ? '' : ' swatch-dot--any'}`, 'aria-hidden': 'true' });
+  if (color && /^#[0-9a-f]{3,8}$/i.test(color)) dot.style.setProperty('--c', color);
+  return el('button', { type: 'button', class: 'swatch', 'aria-pressed': String(Boolean(on)), disabled, title: title ?? name, onclick }, dot, el('span', { class: 'swatch-name' }, name));
+}
+export const swatchRow = (label, swatches) => el('div', { class: 'swatch-row', role: 'group', 'aria-label': label }, el('span', { class: 'eyebrow' }, label), el('div', { class: 'swatches' }, swatches));
+
 export const pageHead = (eyebrow, title, sub) => [el('p', { class: 'eyebrow' }, eyebrow), el('h2', {}, title), sub && el('p', { class: 'sub' }, sub)];
 
 export const statusLine = () => el('p', { class: 'form-status wide', role: 'status' });

@@ -4,12 +4,14 @@ import { normalize } from '../engine.js';
 import { renderTop } from '../render.js';
 import { el, statusLine } from './dom.js';
 import { session, backend, signIn } from './session.js';
+import { zoomView, zoomState } from './zoom.js';
 
 export const PHOTO_LABEL = 'Artist\'s impression: the technical drawing is the build reference';
 const MAX_REFERENCE_CHARS = 2.7 * 1024 * 1024; // a little under the server's 2 MB image limit
 
 /** Pictures already asked for, so that a page redraw neither loses nor repeats one. */
 const jobs = new Map();
+const zooms = new Map(); // how far in the client is, per picture
 
 /** The front technical drawing as a PNG data URL, 2:3 like the picture asked for. */
 export async function drawingPng(design) {
@@ -68,7 +70,7 @@ export function mountPhotoView(container, design, { returnTo = 'studio' } = {}) 
       status.textContent = 'This can take up to two minutes.';
       try {
         const { url } = await job;
-        const image = el('img', { src: url, alt: 'Artist\'s impression of your watch design', width: 377, style: 'max-width:100%;height:auto' });
+        const image = el('img', { src: url, alt: 'Artist\'s impression of your watch design' });
         image.addEventListener('error', () => {
           jobs.delete(id);
           result.replaceChildren();
@@ -77,7 +79,11 @@ export function mountPhotoView(container, design, { returnTo = 'studio' } = {}) 
           button.textContent = 'Photo view';
           status.textContent = 'The stored picture is no longer available. Please ask again.';
         });
-        result.replaceChildren(image, el('figcaption', { class: 'meta' }, PHOTO_LABEL));
+        const state = zooms.get(id) ?? zoomState();
+        zooms.set(id, state);
+        const again = () => el('img', { src: url, alt: 'Artist\'s impression of your watch design' });
+        result.replaceChildren(zoomView(image, { state, label: 'Artist\'s impression of your watch', key: `photo|${id}`, again }),
+          el('figcaption', { class: 'meta' }, `${PHOTO_LABEL}. Click the picture, then scroll to zoom; double-click for a close look.`));
         label.hidden = true; // the caption now says it, beside the picture
         status.textContent = '';
         button.hidden = true;

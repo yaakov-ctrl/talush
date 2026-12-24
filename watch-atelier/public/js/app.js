@@ -40,7 +40,7 @@ function drawNav(view) {
     ? [['makers', 'Commissions'], ['orders', 'My orders'], ['workshop', 'Workshop']]
     : user ? [['studio', 'Studio'], ['designs', 'My designs'], ['commissions', 'Commissions']]
       : [['studio', 'Studio'], ['commissions', 'Commissions'], ['makers', 'For makers'], ['signin', 'Sign in']];
-  $('nav').replaceChildren(...links.map(([hash, label]) => el('a', { href: `#${hash}`, 'aria-current': (PARENT[view] ?? view) === hash ? 'page' : false }, label)),
+  $('nav').replaceChildren(...links.map(([hash, label]) => el('a', { href: `#${hash}`, class: hash === 'signin' ? 'nav-cta' : false, 'aria-current': (PARENT[view] ?? view) === hash ? 'page' : false }, label)),
     ...(user ? [el('a', { class: 'nav-user', href: '#signin', title: 'Your account and details', 'aria-current': view === 'signin' ? 'page' : false }, user.name), el('button', { type: 'button', class: 'quiet nav-signout', onclick: signOut }, 'Sign out')] : []));
 }
 
@@ -94,6 +94,7 @@ async function route() {
   drawNav(view);
   scrollTo(0, 0);
   if (view === 'studio') drawStudio();
+  if (view === 'home') drawTrait();
   if (!root.hidden) root.replaceChildren(loading());
 
   await refreshUser();
@@ -112,11 +113,28 @@ async function route() {
       el('h2', {}, maker ? 'For watchmakers' : 'Your account'),
       el('p', {}, session.user ? `This page is for ${maker ? 'watchmaker' : 'client'} accounts. Sign out to switch.` : `Sign in as a ${maker ? 'watchmaker' : 'client'} to continue.`),
       session.user ? el('button', { type: 'button', class: 'btn small', onclick: signOut }, 'Sign out')
-        : el('button', { type: 'button', class: 'btn gold', onclick: () => signIn(view, page.role) }, 'Sign in')));
+        : el('button', { type: 'button', class: 'btn primary', onclick: () => signIn(view, page.role) }, 'Sign in')));
     return;
   }
   page.draw(ctx);
 }
+
+// The trait: one hairline that underlines the sentence on the home page, travels, and rings the watch.
+// It is drawn from where those two actually sit, so it holds at every width; narrow screens keep the underline and the ring alone.
+function drawTrait() {
+  const hero = $('hero'), path = $('trait-path');
+  if ($('view-home').hidden) return;
+  const h = hero.getBoundingClientRect(), a = $('hero-brief').getBoundingClientRect(), m = $('medal').getBoundingClientRect();
+  const x0 = a.left - h.left, x1 = a.right - h.left, y = a.bottom - h.top;
+  const R = m.width / 2 + 22, cx = m.left - h.left + m.width / 2, cy = m.top - h.top + m.height / 2, left = cx - R;
+  const traced = matchMedia('(min-width: 988px)').matches && left - x1 > 24 && m.width > 0;
+  hero.classList.toggle('hero--traced', traced);
+  const n = (v) => v.toFixed(1);
+  path.setAttribute('d', traced ? `M${n(x0)} ${n(y)}H${n(x1)}C${n(x1 + (left - x1) * 0.8)} ${n(y)} ${n(left)} ${n(y - (y - cy) * 0.35)} ${n(left)} ${n(cy)}A${n(R)} ${n(R)} 0 0 1 ${n(cx + R)} ${n(cy)}A${n(R)} ${n(R)} 0 0 1 ${n(left)} ${n(cy)}` : '');
+}
+if (typeof ResizeObserver === 'function') new ResizeObserver(drawTrait).observe($('hero'));
+addEventListener('resize', drawTrait);
+document.fonts?.ready.then(drawTrait);
 
 initStudio();
 addEventListener('hashchange', route);

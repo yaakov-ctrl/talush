@@ -23,10 +23,10 @@ import { normalize, derive, validate } from './engine.js';
 export const FROM_DRAWING = 'to be taken from the calibre\'s technical drawing';
 
 export const SOURCE_LEGEND = {
-  catalogue: 'Listed in the atelier catalogue. Confirm calibre data against the current manufacturer drawing.',
-  engine: 'Calculated by the atelier engine from the chosen design.',
+  catalogue: 'Listed in the Trait catalogue. Confirm calibre data against the current manufacturer drawing.',
+  engine: 'Calculated by the Trait engine from the chosen design.',
   proposed: 'Proposed starting point. The maker must confirm or replace it before cutting.',
-  drawing: `Not held by the atelier: ${FROM_DRAWING}.`,
+  drawing: `Not held by Trait: ${FROM_DRAWING}.`,
   client: 'Chosen by the client.',
 };
 

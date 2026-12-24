@@ -26,7 +26,7 @@ export function profileForm(user, saved) {
   const status = statusLine();
   const maker = user.role === 'maker';
   const field = (name, label, attrs = {}) => el('label', { class: 'wide' }, el('span', { class: 'eyebrow' }, label), el('input', { name, value: user[name] ?? '', ...attrs }));
-  const submit = el('button', { class: 'btn gold wide' }, 'Save my details');
+  const submit = el('button', { class: 'btn primary wide' }, 'Save my details');
   return el('form', {
     class: 'form profile-form', onsubmit: (e) => {
       e.preventDefault();
@@ -55,11 +55,11 @@ function drawAccount(ctx, api) {
   ctx.root.replaceChildren(el('div', { class: 'auth auth--account' },
     pageHead('Your account', u.name, `You are signed in as a ${maker ? 'watchmaker' : 'client'}${api.mode === 'demo' ? ' in the demo' : ''}.`),
     el('div', { class: 'actions auth-next' },
-      el('a', { class: 'btn gold', href: maker ? '#makers' : '#studio' }, maker ? 'Open commissions' : 'Open the studio'),
+      el('a', { class: 'btn primary', href: maker ? '#makers' : '#studio' }, maker ? 'Open commissions' : 'Open the studio'),
       !maker && el('a', { class: 'btn line', href: '#designs' }, 'My designs')),
     el('section', { class: 'profile-card' }, el('h3', {}, 'Your details'),
       u.email && el('p', { class: 'meta' }, `Signed in as ${u.email}. The address cannot be changed here.`),
-      maker && el('p', { class: 'meta' }, u.verified ? 'Your workshop is verified.' : 'Your workshop is waiting to be verified by the atelier.'),
+      maker && el('p', { class: 'meta' }, u.verified ? 'Your workshop is verified.' : 'Your workshop is waiting to be verified by Trait.'),
       profileForm(u, () => ctx.go('signin'))),
     el('button', { type: 'button', class: 'quiet', onclick: () => ctx.signOut() }, 'Sign out')));
 }
@@ -149,7 +149,7 @@ export async function drawAuth(ctx, mode) {
   function drawGoogleStep() {
     const status = statusLine();
     const askRole = google.ask === 'role';
-    const submit = el('button', { class: 'btn gold wide' }, askRole ? 'Create my account' : 'Connect Google and sign in');
+    const submit = el('button', { class: 'btn primary wide' }, askRole ? 'Create my account' : 'Connect Google and sign in');
     const cancel = el('button', { type: 'button', class: 'quiet', onclick: () => { google = null; draw(); } }, 'Cancel and go back');
     if (google.message && !askRole) { status.textContent = google.message; if (/not correct/i.test(google.message)) status.classList.add('form-status--error'); }
     const form = el('form', {
@@ -166,10 +166,10 @@ export async function drawAuth(ctx, mode) {
     submit, status);
     ctx.root.replaceChildren(el('div', { class: 'auth' },
       pageHead('Continue with Google', askRole ? 'One question before we begin' : 'Connect your existing account',
-        askRole ? 'This Google account is new here. Tell us how you will use the atelier. This cannot be changed later.'
+        askRole ? 'This Google account is new here. Tell us how you will use Trait. This cannot be changed later.'
           : 'An account with this email address already exists. Enter its password once to connect Google to it. After that, Google alone signs you in.'),
       askRole && roleChips(),
-      askRole && role === 'maker' && el('p', { class: 'meta auth-verify' }, 'Watchmaker accounts are checked by the atelier before they can see commissions.'),
+      askRole && role === 'maker' && el('p', { class: 'meta auth-verify' }, 'Watchmaker accounts are checked by Trait before they can see commissions.'),
       form, cancel));
   }
 
@@ -185,7 +185,7 @@ export async function drawAuth(ctx, mode) {
         input('email', 'Email', { type: 'email', required: true, maxlength: 120, autocomplete: 'email' }),
         input('password', joining ? 'Password, 8 characters or more' : 'Password', { type: 'password', required: true, minlength: joining ? 8 : false, maxlength: 200, autocomplete: joining ? 'new-password' : 'current-password' }),
         ...(workshop ? workshopFields() : [])];
-    const submit = el('button', { class: 'btn gold wide' }, demo ? 'Enter the demo' : joining ? 'Create account' : 'Sign in');
+    const submit = el('button', { class: 'btn primary wide' }, demo ? 'Enter the demo' : joining ? 'Create account' : 'Sign in');
     const form = el('form', {
       class: 'form auth-form', onsubmit: (e) => {
         e.preventDefault();
@@ -202,12 +202,12 @@ export async function drawAuth(ctx, mode) {
     }, fields, submit, status);
 
     ctx.root.replaceChildren(el('div', { class: 'auth' },
-      pageHead(demo ? 'Demonstration' : 'Your account', demo ? 'Try the atelier' : joining ? 'Join the atelier' : 'Welcome back',
+      pageHead(demo ? 'Demonstration' : 'Your account', demo ? 'Try Trait' : joining ? 'Join Trait' : 'Welcome back',
         demo ? null : after?.returnTo === 'dossier' ? 'Your design is kept while you sign in.' : null),
       demo && el('p', { class: 'auth-demo', role: 'note' }, 'Demo only. No password or email is asked for or stored. Everything stays in this browser and reaches no real watchmaker or client.'),
       demo && after?.returnTo === 'dossier' && el('p', { class: 'sub' }, 'Your design is kept while you sign in.'),
       (demo || joining) && roleChips(),
-      !demo && joining && role === 'maker' && el('p', { class: 'meta auth-verify' }, 'Watchmaker accounts are checked by the atelier before they can see commissions.'),
+      !demo && joining && role === 'maker' && el('p', { class: 'meta auth-verify' }, 'Watchmaker accounts are checked by Trait before they can see commissions.'),
       form,
       !demo && api.googleClientId && googleButton(),
       !demo && el('p', { class: 'auth-switch' }, joining ? 'Already have an account? ' : 'New here? ', el('a', { href: joining ? '#signin' : '#join' }, joining ? 'Sign in' : 'Create an account'))));
