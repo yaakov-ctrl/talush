@@ -4,11 +4,18 @@
 import { CALIBERS, CASE_MATERIALS, BEZELS, GEMS, OPTIONS, SHAPES, WR, LUG_WIDTHS, GEM_SIZES, RANGES, PRESETS, DIAL_ART } from './catalog.js';
 import { normalize, derive, validate, autofix, closest, OTHER_HOUSES } from './engine.js';
 
-/** Parts a client can lock while the rest is reconsidered. */
+/**
+ * Parts a client can lock while the rest is reconsidered. Each list is a subset of one part's
+ * fields in render.js `partFields`, so a lock and a click on the drawing mean the same part.
+ * Markers and Crown were once folded into Dial and Case: see `upgradeLocks` for locks saved then.
+ */
 export const LOCKS = {
-  Case: ['caseShape', 'caseDiameter', 'lugLength', 'lugStyle', 'caseFinish', 'crownStyle', 'crownPosition', 'engravingMotif', 'engravingOn'], Metal: ['caseMaterial', 'coating'], Bezel: ['bezel', 'bezelColor', 'gem', 'gemSize', 'gemSetting'],
-  Dial: ['dialColor', 'dialFinish', 'markers', 'markerColor', 'dateWindow', 'dialArt', 'dialLayout', 'bridgeStyle', 'bridgeFinish', 'bridgeColor', 'chapterRing', 'chapterColor'], Hands: ['handStyle', 'handColor'], Movement: ['caliber'], Strap: ['strap', 'strapColor', 'stitching', 'lugWidth'],
+  Case: ['caseShape', 'caseDiameter', 'lugLength', 'lugStyle', 'caseFinish', 'engravingMotif', 'engravingOn'], Metal: ['caseMaterial', 'coating'], Crown: ['crownStyle', 'crownPosition'], Bezel: ['bezel', 'bezelColor', 'gem', 'gemSize', 'gemSetting'],
+  Dial: ['dialColor', 'dialFinish', 'dateWindow', 'dialArt', 'dialLayout', 'bridgeStyle', 'bridgeFinish', 'bridgeColor', 'chapterRing', 'chapterColor'], Markers: ['markers', 'markerColor'], Hands: ['handStyle', 'handColor'], Movement: ['caliber'], Strap: ['strap', 'strapColor', 'stitching', 'lugWidth'],
 };
+/** Locks saved before Markers and Crown were parts of their own: Dial then held the markers, and Case the crown. */
+export const upgradeLocks = (locks = []) => [...new Set(locks.flatMap((part) => (part === 'Dial' ? ['Dial', 'Markers'] : part === 'Case' ? ['Case', 'Crown'] : [part])))];
+const PLURAL = ['Hands', 'Markers'];
 
 const partOf = (key) => Object.keys(LOCKS).find((part) => LOCKS[part].includes(key));
 
@@ -19,7 +26,7 @@ const partOf = (key) => Object.keys(LOCKS).find((part) => LOCKS[part].includes(k
 // The offline reader's in-place replies can be composed again around the locks, so that the words match the watch.
 const REDO = new WeakMap();
 const lockText = (part, wantedText, blocked) => {
-  const many = part === 'Hands', the = `The ${part.toLowerCase()} ${many ? 'are' : 'is'} locked`;
+  const many = PLURAL.includes(part), the = `The ${part.toLowerCase()} ${many ? 'are' : 'is'} locked`;
   return blocked
     ? `${the}, and this change cannot be built without changing ${many ? 'them' : 'it'} (${wantedText}), so I have left your watch as it was. Release the lock on ${part} and ask again, and it is done.`
     : `${the}, so I kept ${many ? 'them' : 'it'} exactly as ${many ? 'they are' : 'it is'} and did not change ${wantedText}. Release the lock on ${part} and ask again to change ${many ? 'them' : 'it'}.`;
@@ -553,7 +560,7 @@ function analyse(brief, current, locks = []) {
   for (const [k, v] of Object.entries(named)) if (!items.some((i) => i.key === k)) patch[k] = v;
   const asked = { ...patch, ...named };
   const locked = locks.filter((part) => Object.hasOwn(LOCKS, part) && now && LOCKS[part].some((k) => Object.hasOwn(asked, k) && asked[k] !== now[k]));
-  if (locked.length) add(`A change to the locked ${locked.join(', ').toLowerCase()}`, 'possible with changes', `${locked.join(', ')} ${locked.length > 1 ? 'are' : 'is'} locked, so ${locked.length > 1 ? 'they are' : 'it is'} kept exactly as ${locked.length > 1 ? 'they are' : 'it is'}.`, `Release the lock on ${locked.join(', ')} and ask again.`);
+  if (locked.length) add(`A change to the locked ${locked.join(', ').toLowerCase()}`, 'possible with changes', `${locked.join(', ')} ${locked.length > 1 || PLURAL.includes(locked[0]) ? 'are' : 'is'} locked, so ${locked.length > 1 || PLURAL.includes(locked[0]) ? 'they are' : 'it is'} kept exactly as ${locked.length > 1 || PLURAL.includes(locked[0]) ? 'they are' : 'it is'}.`, `Release the lock on ${locked.join(', ')} and ask again.`);
 
   // Only physics says no: any other limit of the ready choices becomes custom work for the watchmaker.
   for (const item of items) {
@@ -840,7 +847,7 @@ function readings(askedKeys, made, base, kind, held = []) {
     list.push(['No Stitch', 'The same strap, cut clean with no stitching at all.', { stitching: 'none' }]);
   } else if (askedKeys.length >= 4) {
     // A restyle: the dial and hands of the two design worlds that suit this kind of watch, on the client's own case.
-    const dress = [...LOCKS.Dial, ...LOCKS.Hands].filter((k) => !has(k));
+    const dress = [...LOCKS.Dial, ...LOCKS.Markers, ...LOCKS.Hands].filter((k) => !has(k));
     for (const key of WORLDS[kind] ?? WORLDS.everyday) {
       const [name, concept, patch] = THEMES[key];
       const part = Object.fromEntries(dress.filter((k) => Object.hasOwn(patch, k)).map((k) => [k, patch[k]]));
@@ -1050,9 +1057,11 @@ const variants = (key, values) => values.map((v) => ({ [key]: v }));
 export const PARTS = {
   Case: { key: 'caseShape', list: () => variants('caseShape', Object.keys(SHAPES)) },
   Metal: { key: 'caseMaterial', list: () => variants('caseMaterial', ['gold-rose', 'platinum', 'titanium-5', 'steel-904l', 'gold-yellow', 'bronze', 'steel-316l']) },
+  Crown: { key: 'crownStyle', list: () => variants('crownStyle', ['onion', 'cabochon', 'conical', 'knurled']) },
   Crystal: { key: 'crystalShape', list: () => variants('crystalShape', ['domed', 'box', 'flat']) },
   Bezel: { key: 'bezel', list: () => [{ bezel: 'fluted' }, { bezel: 'gemset', gem: 'lab-diamond' }, { bezel: 'smooth', gem: 'none' }, { bezel: 'dive', gem: 'none', bezelColor: 'black' }] },
   Dial: { key: 'dialFinish', list: () => [{ dialFinish: 'enamel', dialColor: '#efe8d6', dateWindow: false }, { dialFinish: 'skeleton', dateWindow: false }, { dialFinish: 'meteorite', dialColor: '#6f7278' }, { dialFinish: 'guilloche', dialColor: '#0f4d3a' }, { dialFinish: 'mop', dialColor: '#a9c9da' }, { dialFinish: 'sunburst', dialColor: '#5c1621' }, { dialFinish: 'sunburst', dialColor: '#101a33' }] },
+  Markers: { key: 'markers', list: () => variants('markers', ['roman', 'breguet', 'arabic', 'batons', 'dots', 'arabic-raised']) },
   Hands: { key: 'handStyle', list: () => [{ handStyle: 'leaf', handColor: 'blued' }, { handStyle: 'dauphine', handColor: 'silver' }, { handStyle: 'sword', handColor: 'gold' }, { handStyle: 'baton', handColor: 'silver' }] },
   Movement: { key: 'caliber', list: () => variants('caliber', ['sellita-sw300-1', 'ljp-g100', 'peseux-7001', 'miyota-9015', 'tmi-nh38a', 'seagull-st1901', 'tmi-nh34a']).map((p) => ({ ...p, dateWindow: Boolean(CALIBERS[p.caliber].datePos) })) },
   Strap: { key: 'strap', list: () => [{ strap: 'alligator', strapColor: '#3a2416' }, { strap: 'milanese' }, { strap: 'cordovan', strapColor: '#5c1621' }, { strap: 'bracelet' }, { strap: 'rubber', strapColor: '#141416' }, { strap: 'calf', strapColor: '#9a6b43' }] },

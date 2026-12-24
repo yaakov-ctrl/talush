@@ -1,7 +1,7 @@
 // SVG renderers. 1 unit = 1 mm, so proportions are true. Only normalized catalog values reach the markup.
 // Light comes from the upper left. No filters and no external assets: depth is built from
 // gradients, small patterns and facets, so a page of a dozen watches stays quick.
-import { CASE_MATERIALS, GEMS } from './catalog.js';
+import { CASE_MATERIALS, GEMS, OPTIONS, CALIBERS, BEZELS, SHAPES } from './catalog.js';
 import { derive, normalize } from './engine.js';
 
 let serial = 0; // gradient ids must be unique across many watches on one page
@@ -352,7 +352,201 @@ function skeleton({ d, c, u, a, b, shaped, bShape, fine, ringW, arc, M }) {
  * Front view. `detail: 'thumb'` leaves out what cannot be seen under roughly 250 px of width
  * (grain patterns, brush marks, minute print) for grids of many watches.
  */
-export function renderTop(design, { crop = false, detail = 'full' } = {}) {
+// ---------- parts: what a click on the drawing means ----------
+/** The parts of a watch, from the outside in. Every design field belongs to exactly one of them. */
+export const PART_KEYS = ['case', 'bezel', 'dial', 'markers', 'hands', 'crystal', 'crown', 'strap', 'movement'];
+const PART_FIELDS = {
+  case: ['caseShape', 'caseDiameter', 'caseMaterial', 'caseFinish', 'coating', 'lugStyle', 'lugLength', 'waterResistance', 'caseback', 'engravingMotif', 'engravingOn', 'engraving', 'customWork'],
+  bezel: ['bezel', 'bezelColor', 'gem', 'gemSize', 'gemSetting'],
+  dial: ['dialColor', 'dialFinish', 'dialArt', 'dialLayout', 'dateWindow', 'bridgeStyle', 'bridgeFinish', 'bridgeColor', 'chapterRing', 'chapterColor'],
+  markers: ['markers', 'markerColor', 'lume'],
+  hands: ['handStyle', 'handColor'],
+  crystal: ['crystal', 'crystalShape', 'arCoating'],
+  crown: ['crown', 'crownStyle', 'crownPosition'],
+  strap: ['strap', 'strapColor', 'stitching', 'lugWidth', 'wrist'],
+  movement: ['caliber', 'purpose', 'quality'],
+};
+/** The design fields a part covers; an unknown key covers none. */
+export const partFields = (key) => (Object.hasOwn(PART_FIELDS, key) ? [...PART_FIELDS[key]] : []);
+
+const esc = (t) => String(t).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
+// catalogue labels are written as titles; inside a sentence only proper names keep their capital
+const plain = (t) => (/^[A-Z][a-z\u00e9-]+(\s|$)/.test(t) && !/^(Breguet|Arabic|Roman|Hebrew|Mercedes|Milanese|Clous)\b/.test(t) ? t[0].toLowerCase() + t.slice(1) : t);
+const say = (field, value, drop) => { const t = plain(OPTIONS[field][value]); return drop ? t.replace(drop, '') : t; };
+
+/** A short plain description of the current choice, per region of the hit layer. */
+function partLabels(d, c) {
+  const skel = d.dialFinish === 'skeleton', gem = d.gem !== 'none' && plain(GEMS[d.gem].name);
+  const metalStrap = d.strap === 'bracelet' || d.strap === 'milanese';
+  const scale = ['dive', 'gmt', 'tachymeter'].includes(d.bezel);
+  const list = (...items) => items.filter(Boolean).join(', ');
+  return {
+    strap: `Strap: ${list(say('strap', d.strap), !metalStrap && d.strap !== 'rubber' && say('stitching', d.stitching), `${d.lugWidth} mm`)}`,
+    lugs: `Lugs: ${list(say('lugStyle', d.lugStyle, / lugs$/), say('lugLength', d.lugLength, / lugs$/))}`,
+    case: `Case: ${list(plain(SHAPES[d.caseShape].name), `${d.caseDiameter} mm`, CASE_MATERIALS[d.caseMaterial].name, say('caseFinish', d.caseFinish), d.coating !== 'none' && say('coating', d.coating))}`,
+    crown: `Crown: ${list(say('crownStyle', d.crownStyle, / crown$/), say('crown', d.crown, / crown$/), `at ${d.crownPosition}`)}`,
+    pushers: `Chronograph pushers: set by the ${c.name}`,
+    bezel: `Bezel: ${list(plain(BEZELS[d.bezel].name), scale && say('bezelColor', d.bezelColor))}`,
+    gems: `Stones: ${list(gem, say('gemSetting', d.gemSetting), `${d.gemSize} mm`)}`,
+    dial: `Dial: ${skel ? list(say('dialFinish', d.dialFinish), say('bridgeStyle', d.bridgeStyle), `${say('bridgeColor', d.bridgeColor)} bridges`) : list(say('dialFinish', d.dialFinish), d.dialArt !== 'classic' && say('dialArt', d.dialArt), d.dialLayout !== 'standard' && say('dialLayout', d.dialLayout), gem && d.gemSetting === 'pave' && `${gem} pav\u00e9`)}`,
+    'chapter-ring': `Chapter ring: ${list(say('chapterRing', d.chapterRing, / chapter ring$/), say('chapterColor', d.chapterColor))}`,
+    markers: `Markers: ${list(gem && d.gemSetting === 'indices' ? `${gem} as hour markers` : say('markers', d.markers), d.markerColor !== 'auto' && say('markerColor', d.markerColor), say('lume', d.lume))}`,
+    date: `Date window: set by the ${c.name}`,
+    subdial: `${c.complications.includes('chrono') ? 'Chronograph counter' : 'Small seconds'}: set by the ${c.name}`,
+    'open-heart': `Open heart: set by the ${c.name}`,
+    hands: `Hands: ${list(say('handStyle', d.handStyle), say('handColor', d.handColor))}`,
+  };
+}
+
+/**
+ * The transparent layer a pointer meets: one or more shapes per part, each carrying
+ * `data-part` (a PART_KEYS key), `data-region` (which piece of that part), `data-label` (the
+ * current choice in plain words) and `data-box` (its bounds, "x0 y0 x1 y1" in viewBox units).
+ * Shapes are stacked large under small, so the smallest part under the pointer is the one hit,
+ * and none reaches beyond the viewBox. Also returns where to anchor a popover for each part.
+ */
+function hitLayer(g) {
+  const { d, x, c, u, vb, shape, bShape, shaped, A, B, a, b, bA, bB, lug, lw, top, end, endW, rootY, lugGeo, cw, flank, reachX, crownDeg, slid, skel, onRing, arc, ringW, marks, pave, jewelled, reach, inner, turned, edge } = g;
+  const [X0, Y0, X1, Y1] = vb;
+  const labels = partLabels(d, c);
+  const clampX = (v) => Math.min(X1, Math.max(X0, v)), clampY = (v) => Math.min(Y1, Math.max(Y0, v));
+  const boxes = {}, regions = {};
+  let svg = '';
+  const put = (part, region, tag, box) => {
+    const [x0, y0, x1, y1] = box.map(f);
+    if (x1 - x0 < 0.3 || y1 - y0 < 0.3) return; // cropped away
+    svg += `<${tag} data-part="${part}" data-region="${region}" data-label="${esc(labels[region])}" data-box="${x0} ${y0} ${x1} ${y1}" fill="transparent"/>`;
+    for (const [into, key] of [[boxes, part], [regions, region]]) {
+      const o = into[key];
+      into[key] = o ? [Math.min(o[0], x0), Math.min(o[1], y0), Math.max(o[2], x1), Math.max(o[3], y1)] : [x0, y0, x1, y1];
+    }
+  };
+  const poly = (part, region, points) => {
+    const pts = points.map(([px, py]) => [f(clampX(px)), f(clampY(py))]);
+    const xs = pts.map((p) => p[0]), ys = pts.map((p) => p[1]);
+    put(part, region, `polygon points="${pts.map((p) => p.join(',')).join(' ')}"`, [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)]);
+  };
+  const disc = (part, region, cx, cy, r) => {
+    const rr = Math.min(r, cx - X0, X1 - cx, cy - Y0, Y1 - cy);
+    if (rr > 0.15) put(part, region, `circle cx="${f(cx)}" cy="${f(cy)}" r="${f(rr)}"`, [cx - rr, cy - rr, cx + rr, cy + rr]);
+  };
+  // an outline as path data, so two of them can make a band
+  const trace = (sh, ha, hb) => {
+    if (sh === 'round') return `M ${f(-ha)} 0 A ${f(ha)} ${f(ha)} 0 1 0 ${f(ha)} 0 A ${f(ha)} ${f(ha)} 0 1 0 ${f(-ha)} 0 Z`;
+    if (sh === 'cushion' || sh === 'tonneau') return outline(sh, ha, hb, '').match(/ d="([^"]+)"/)[1];
+    const x0 = f(clampX(-ha)), x1 = f(clampX(ha)), y0 = f(clampY(-hb)), y1 = f(clampY(hb)), k = f(Math.min(ha * (sh === 'square' ? 0.2 : 0.13), (x1 - x0) / 2, (y1 - y0) / 2));
+    return `M ${f(x0 + k)} ${y0} H ${f(x1 - k)} Q ${x1} ${y0} ${x1} ${f(y0 + k)} V ${f(y1 - k)} Q ${x1} ${y1} ${f(x1 - k)} ${y1} H ${f(x0 + k)} Q ${x0} ${y1} ${x0} ${f(y1 - k)} V ${f(y0 + k)} Q ${x0} ${y0} ${f(x0 + k)} ${y0} Z`;
+  };
+  // curved outlines bulge a little past their half sizes
+  const bounds = (sh, ha, hb) => { const kx = sh === 'cushion' ? 1.03 : sh === 'tonneau' ? 1.005 : 1, ky = sh === 'cushion' ? 1.03 : 1; return [clampX(-ha * kx), clampY(-hb * ky), clampX(ha * kx), clampY(hb * ky)]; };
+  const whole = (part, region, sh, ha, hb) => put(part, region, `path d="${trace(sh, ha, hb)}"`, bounds(sh, ha, hb));
+  const band = (part, region, sh, ha, hb, depth, clip = '', floor = Y1) => { const [x0, y0, x1, y1] = bounds(sh, ha, hb); put(part, region, `path fill-rule="evenodd"${clip} d="${trace(sh, ha, hb)} ${trace(sh, Math.max(ha - depth, 0.5), Math.max(hb - depth, 0.5))}"`, [x0, y0, x1, Math.min(y1, floor)]); };
+  const turn = (deg, px, py) => [px * Math.cos(rad(deg)) - py * Math.sin(rad(deg)), px * Math.sin(rad(deg)) + py * Math.cos(rad(deg))];
+  const bar = (part, region, deg, x0, y0, x1, y1, dx = 0, dy = 0) => poly(part, region, [[x0, y0], [x1, y0], [x1, y1], [x0, y1]].map(([px, py]) => { const [qx, qy] = turn(deg, px, py); return [qx + dx, qy + dy]; }));
+  const curve = (p0, p1, p2, p3, n = 6) => Array.from({ length: n + 1 }, (_, i) => { const t = i / n, m = 1 - t; return [0, 1].map((k) => m ** 3 * p0[k] + 3 * m * m * t * p1[k] + 3 * m * t * t * p2[k] + t ** 3 * p3[k]); });
+
+  // strap: both halves, as drawn
+  const tail = Math.min(end, Y1);
+  for (const sy of [1, -1]) poly('strap', 'strap', [[-lw, top], [lw, top], ...curve([lw, lug], [lw, lug + 6], [endW, end - 8], [endW, tail]), ...curve([-endW, tail], [-endW, end - 8], [-lw, lug + 6], [-lw, lug])].map(([px, py]) => [px, sy * py]));
+
+  // lugs, which belong to the case
+  const pad = 0.35;
+  if (d.lugStyle === 'integrated') {
+    const w0 = Math.max(lw + 2.6, A * 0.82), w1 = lw + 0.25, y0 = B * 0.5;
+    for (const sy of [-1, 1]) poly('case', 'lugs', [...curve([-w0, y0], [-w0 + 0.4, rootY], [-w1 - 0.6, lug - 3], [-w1, lug + 0.8]), ...curve([w1, lug + 0.8], [w1 + 0.6, lug - 3], [w0 - 0.4, rootY], [w0, y0])].map(([px, py]) => [px, sy * py]));
+  } else for (const sx of [-1, 1]) for (const sy of [-1, 1]) {
+    let pts;
+    if (d.lugStyle === 'classic') {
+      const { xr, yr, cx, cy, out, inner: i } = lugGeo;
+      pts = [[i - pad, Math.min(yr, B * 0.5)], ...curve([xr + pad, yr], [cx + pad, cy], [out + 0.9 + pad, lug - 3.8], [out + pad, lug - 1]), [out + pad, lug + pad], [i - pad, lug + pad]];
+    } else if (d.lugStyle === 'teardrop') {
+      const i = lw + 0.15, w = 3.1, y0 = rootY - 1.4;
+      pts = [[i - pad, y0 - 0.6], [i + w + pad, y0 - 0.6], [i + w * 0.75 + pad, (y0 + lug) / 2], [i + w * 1.25 + pad, lug], [i + w + pad, lug + 1.3 + pad], [i - pad, lug + 1.3 + pad]];
+    } else pts = [[lw * 0.82 - 1, rootY - 1.2], [lw + 2.6, rootY - 0.6], [lw + 3.8, lug - 2.8], [lw + 3.8, lug + 0.4], [lw, lug + 0.4], [lw, rootY + 1]];
+    poly('case', 'lugs', pts.map(([px, py]) => [sx * px, sy * py]));
+  }
+
+  whole('case', 'case', shape, A, B);
+  // crown and pushers: small, so they lie over the flank they grow from
+  const crownLen = (d.crown === 'screw-down' ? 0.5 : 0.8) + (d.crownStyle === 'onion' ? cw * 0.78 + 0.5 : d.crownStyle === 'cabochon' ? (d.crown === 'screw-down' ? 2.3 : 2) + 2.6 : d.crownStyle === 'conical' ? cw * 0.72 : d.crown === 'screw-down' ? 2.9 : 2.5);
+  const crownH = cw * (d.crownStyle === 'onion' ? 0.68 : d.crownStyle === 'conical' ? 0.56 : 0.5) + 0.7;
+  bar('crown', 'crown', slid ? 0 : crownDeg, reachX - 1.2, -crownH, reachX + crownLen + 0.8, crownH, 0, slid ? B * 0.4 : 0);
+  if (c.complications.includes('chrono')) for (const deg of d.crownPosition === '4' ? [55, 90] : [60, 120]) bar('crown', 'pushers', deg - 90, flank - 1, -2.3, flank + 3.7, 2.3);
+
+  whole('bezel', 'bezel', bShape, bA, bB);
+  if (x.gemCount) {
+    // the track the stones sit in, as the drawing places it
+    const ga = a + x.bezelWidth / 2, gb = b + x.bezelWidth / 2;
+    const room = shaped ? 3.9 * (ga + gb) : 2 * Math.PI * Math.min(ga, A - d.gemSize / 2 - 0.2);
+    const r = Math.min(d.gemSize, room / x.gemCount - 0.04) / 2;
+    const half = d.gemSetting === 'baguette' ? Math.max(r, (x.bezelWidth - 0.55) / 2) : r;
+    const sa = Math.min(ga, A - half - 0.25), sb = Math.min(gb, B - half - 0.25);
+    band('bezel', 'gems', bShape, sa + half + 0.3, sb + half + 0.3, Math.min(2 * half + 0.6, sa + half + 0.3 - a));
+  }
+  whole('dial', 'dial', bShape, a, b);
+  if (onRing && arc && !shaped) poly('dial', 'chapter-ring', [...Array.from({ length: 25 }, (_, i) => at(a, -103 + (i * 206) / 24)), ...Array.from({ length: 25 }, (_, i) => at(a - ringW, 103 - (i * 206) / 24))]);
+  else if (onRing) band('dial', 'chapter-ring', bShape, a, b, ringW, arc ? ` clip-path="url(#${u}ar)"` : '', arc ? 3 : Y1);
+
+  // markers: a band over the minute track and the hours; on shaped dials and on a skeleton's ring, a spot per hour
+  const spots = marks.length || !onRing ? marks : Array.from({ length: 12 }, (_, h) => [h * 30, shaped ? Math.min((a - ringW / 2) / Math.abs(Math.sin(rad(h * 30)) || 1e-9), (b - ringW / 2) / Math.abs(Math.cos(rad(h * 30)) || 1e-9)) : a - ringW / 2, ringW * 0.3]).filter(([deg]) => !(arc && deg > 93 && deg < 267));
+  if (!onRing) {
+    const depth = !shaped && marks.length ? Math.max(...marks.map(([deg, m, q]) => edge(deg) - m + q)) + 0.25 : Math.max(2.2, reach * 0.14);
+    band('markers', 'markers', bShape, a, b, Math.min(depth, reach * 0.48));
+  }
+  if (onRing || shaped) for (const [deg, m, q] of spots) { const [px, py] = at(m, deg); disc('markers', 'markers', px, py, Math.max(q + 0.35, onRing ? ringW * 0.42 : 1.2)); }
+
+  // what the calibre fixes on the dial
+  let heart = null;
+  const features = []; // what already stands on the dial, so the dial's own anchor can keep clear of it
+  for (const pos of c.subdials) {
+    const spot = turned(pos);
+    const [px, py] = at(shaped && spot === 6 ? b * 0.52 : skel ? inner * 0.95 : inner, spot * 30);
+    heart ??= [px, py];
+    features.push([px, py]);
+    disc('movement', 'subdial', px, py, Math.min(a * (skel ? 0.2 : 0.27), inner * 0.62) + 0.4);
+  }
+  if (c.complications.includes('openheart')) { const [px, py] = at(inner, 270); heart ??= [px, py]; features.push([px, py]); disc('movement', 'open-heart', px, py, a * 0.26 + 0.5); }
+  if (c.datePos && d.dateWindow) { const dx = Math.min(c.movementD / 2 - 3.2, a - 3.2); bar('dial', 'date', 0, dx - 2.3, -2.05, dx + 2.3, 2.05); }
+
+  // hands: generous, so a fine hand can still be picked
+  if (c.complications.includes('gmt')) bar('hands', 'hands', 128, -1.5, -reach * 0.86 - 0.3, 1.5, 2.6);
+  if (!c.complications.includes('smallseconds')) bar('hands', 'hands', 212, -0.9, -reach * 0.9 - 0.3, 0.9, 4.8);
+  for (const [deg, L, w] of [[-55, reach * 0.55, Math.max(0.8, reach * 0.066)], [60, reach * 0.83, Math.max(0.62, reach * 0.05)]]) bar('hands', 'hands', deg, -Math.max(w * 2.1, 1.3), -L - 0.4, Math.max(w * 2.1, 1.3), 3.2);
+  disc('hands', 'hands', 0, 0, 1.9);
+
+  const mid = ([x0, y0, x1, y1]) => [(x0 + x1) / 2, (y0 + y1) / 2];
+  const first = spots.find(([deg]) => deg === 0) ?? spots[0];
+  const points = {
+    case: [-(A + bA) / 2, 0], bezel: [0, -(bB + b) / 2], dial: [[0, b * 0.5], [-a * 0.4, b * 0.4], [a * 0.4, b * 0.4], [0, -b * 0.42]].find(([px, py]) => features.every(([qx, qy]) => Math.hypot(px - qx, py - qy) > a * 0.36)) ?? [0, b * 0.5], markers: first ? at(first[1], first[0]) : at(edge(0) - 1.5, 0),
+    hands: at(reach * 0.45, 60), crystal: [-a * 0.42, -b * 0.55], crown: regions.crown ? mid(regions.crown) : [flank, 0],
+    strap: [0, (lug + Math.min(end, Y1)) / 2], movement: heart ?? [0, 0],
+  };
+  const anchors = {};
+  for (const key of PART_KEYS) anchors[key] = { x: f(clampX(points[key][0])), y: f(clampY(points[key][1])), box: boxes[key] ?? boxes.dial };
+  return { svg: `<g data-parts="" fill="transparent" stroke="none">${svg}</g>`, anchors };
+}
+
+let anchorsFor = null; // the last design asked about, so nine questions cost one drawing
+/**
+ * Where a part is in the top view: `{ x, y }` in viewBox units to anchor a popover on, and
+ * `box` ([x0, y0, x1, y1]) to zoom to. Crystal and movement have no shape of their own: they
+ * answer with a point on the glass and the calibre's own feature (or the centre), over the dial's box.
+ */
+export function partAnchor(design, key, { crop = false } = {}) {
+  if (!PART_KEYS.includes(key)) return null;
+  const id = `${crop}${JSON.stringify(normalize(design))}`;
+  if (anchorsFor?.id !== id) anchorsFor = { id, anchors: drawTop(design, { crop, detail: 'thumb', parts: true }).anchors };
+  const { x, y, box } = anchorsFor.anchors[key];
+  return { x, y, box: [...box] };
+}
+
+/**
+ * The watch from above. `parts: true` appends a transparent hit layer as the last group of the
+ * drawing (see `hitLayer`); without it the markup is exactly what it always was.
+ */
+export const renderTop = (design, options) => drawTop(design, options).svg;
+
+function drawTop(design, { crop = false, detail = 'full', parts = false } = {}) {
   const fine = detail !== 'thumb';
   const d = normalize(design), x = derive(d), c = x.caliber, u = `w${++serial}`;
   const url = (n) => `url(#${u}${n})`;
@@ -594,6 +788,7 @@ export function renderTop(design, { crop = false, detail = 'full' } = {}) {
 
   // ---------- lugs ----------
   const tipOut = lw + Math.max(2, Math.min(2.9, A * 0.13));
+  let lugGeo;
   const lugPath = () => {
     let xr, yr, cx, cy;
     if (shape === 'round') {
@@ -613,6 +808,7 @@ export function renderTop(design, { crop = false, detail = 'full' } = {}) {
     }
     const out = Math.max(tipOut, lw + 2);
     const inner = lw + 0.12;
+    lugGeo = { xr, yr, cx, cy, out, inner };
     // mirrored in the numbers, not by transform, so every lug is lit from the same upper left
     return (sx, sy) => {
       const P = (px, py) => `${f(sx * px)} ${f(sy * py)}`;
@@ -1204,6 +1400,7 @@ export function renderTop(design, { crop = false, detail = 'full' } = {}) {
   const jewelled = stone && d.gemSetting === 'indices';
   const flatInk = TINT[d.markerColor] ?? (skel ? applied : ink);
   const lettered = ['arabic', 'arabic-raised', 'breguet', 'roman', 'hebrew'].includes(d.markers);
+  const marks = []; // [clock angle, distance from centre, half size] of every index drawn, for the hit layer
   for (let h = 0; h < 12; h++) {
     if ((d.markers === 'none' && !jewelled) || (pave && !lettered)) continue;
     // on a skeleton the openworked seconds sit inside the ring, clear of the hours
@@ -1216,6 +1413,7 @@ export function renderTop(design, { crop = false, detail = 'full' } = {}) {
     if (jewelled) {
       const r = Math.min(d.gemSize * (h % 3 ? 0.62 : 0.74), onRing ? ringW * 0.36 : a * 0.09);
       const [gx, gy] = at(onRing ? ringAt : corner - 1.7 - r, deg);
+      marks.push([deg, onRing ? ringAt : corner - 1.7 - r, r * 1.5]);
       s += `<circle cx="${f(gx + 0.25)}" cy="${f(gy + 0.35)}" r="${f(r * 1.4)}" fill="#000" opacity=".35"/><circle cx="${gx}" cy="${gy}" r="${f(r * 1.38)}" fill="${url('t')}"/>${place(`${u}gem`, gx, gy, r)}`;
       for (const t of [45, 135, 225, 315]) { const [p, q] = polar(gx, gy, r * 1.12, t); s += `<circle cx="${p}" cy="${q}" r="${f(r * 0.2)}" fill="${url('t')}" stroke="#000" stroke-opacity=".35" stroke-width=".05"/>`; }
     } else if (lettered) {
@@ -1224,6 +1422,7 @@ export function renderTop(design, { crop = false, detail = 'full' } = {}) {
       if (onRing) size = Math.min(ringW * (raised ? 0.86 : hebrew ? 0.82 : 0.76), isRoman ? a * 0.17 : a * 0.21);
       const [tx, ty] = at(onRing ? ringAt - 0.1 : corner - (pave ? 1 : 1.55) - size * 0.55, deg);
       const text = isRoman ? roman[h] : hebrew ? HEBREW[h] : h || 12;
+      marks.push([deg, onRing ? ringAt - 0.1 : corner - (pave ? 1 : 1.55) - size * 0.55, size * 0.62]);
       const attrs = `font-size="${f(size)}" font-family="${hebrew ? HEBREW_SERIF : SERIF}" font-weight="${raised || hebrew ? 700 : 600}" style="font-variant-numeric:lining-nums" text-anchor="middle" dominant-baseline="central"${hebrew ? ' direction="rtl"' : ''}`;
       const turn = isRoman ? ` transform="rotate(${deg > 90 && deg < 270 ? deg - 180 : deg} ${tx} ${ty})"` : '';
       // applied metal where the specification or the dial calls for it, printed enamel otherwise
@@ -1245,9 +1444,11 @@ export function renderTop(design, { crop = false, detail = 'full' } = {}) {
       if (lume && d.markers === 'arabic' && !shaped && !skel) { const [p, q] = at(e - 1.9, deg); s += `<circle cx="${p}" cy="${q}" r=".26" fill="${lume}"/>`; }
     } else if (skel) {
       const len = onRing ? ringW * (h % 3 ? 0.5 : 0.66) : reach * 0.11, top0 = -(onRing ? ringAt + len / 2 : e - 0.6);
+      marks.push([deg, onRing ? ringAt : e - 0.6 - len / 2, len / 2 + 0.3]);
       if (d.markers === 'dots') { const [p, q] = at(onRing ? ringAt : e - 1.4, deg); s += `<g transform="translate(${p} ${q})">${lumeDot(Math.min(a * 0.05, ringW * 0.22))}</g>`; }
       else s += `<g transform="rotate(${deg})">${baton(Math.max(0.3, a * 0.022), top0, len, deg)}</g>`;
     } else if (d.markers === 'dots') {
+      marks.push([deg, corner - 1.9 - a * (h % 3 ? 0.075 : 0.1), a * (h % 3 ? 0.09 : 0.13)]);
       s += `<g transform="rotate(${deg}) translate(0 ${f(-(corner - 1.9 - a * 0.075))})">`;
       if (h === 0) s += `<path d="M ${f(-a * 0.11)} ${f(-a * 0.075)} h ${f(a * 0.22)} L 0 ${f(a * 0.14)} Z" transform="translate(.28 .38)" fill="#000" opacity=".4"/><path d="M ${f(-a * 0.11)} ${f(-a * 0.075)} h ${f(a * 0.22)} L 0 ${f(a * 0.14)} Z" fill="${lume ?? '#f1efe8'}" stroke="${url('g')}" stroke-width=".34" stroke-linejoin="round"/>`;
       else if (h % 3 === 0) s += `<g transform="translate(0 ${f(-a * 0.075)})">${baton(a * 0.042, 0, a * 0.2, h * 30)}<rect x="${f(-a * 0.022)}" y="${f(a * 0.022)}" width="${f(a * 0.044)}" height="${f(a * 0.156)}" rx=".1" fill="${lume ?? '#f1efe8'}"/></g>`;
@@ -1255,6 +1456,7 @@ export function renderTop(design, { crop = false, detail = 'full' } = {}) {
       s += '</g>';
     } else {
       const len = Math.min(reach * 0.21, corner * 0.24), w = Math.max(0.34, a * 0.027), top0 = -(corner - 1.65);
+      marks.push([deg, corner - 1.65 - len / 2, len / 2 + 0.3]);
       for (const off of h === 0 ? [-w * 1.45, w * 1.45] : [0]) {
         s += `<g transform="rotate(${deg}) translate(${f(off)} 0)">${baton(w, top0, len, deg)}`;
         if (lume) s += `<rect x="${f(-w * 0.34)}" y="${f(top0 + len * 0.1)}" width="${f(w * 0.68)}" height="${f(len * 0.42)}" rx=".08" fill="${lume}"/>`;
@@ -1403,7 +1605,16 @@ export function renderTop(design, { crop = false, detail = 'full' } = {}) {
   }
   s += outline(bShape, a + 0.12, b + 0.12, 'fill="none" stroke="#000" stroke-opacity=".55" stroke-width=".22"');
 
-  return `<svg viewBox="${crop ? '-27 -31 54 62' : '-31 -48 62 96'}" role="img" aria-label="Watch design" xmlns="http://www.w3.org/2000/svg" text-rendering="geometricPrecision"><defs>${defs}</defs>${s}</svg>`;
+  let anchors = null;
+  if (parts) {
+    const hit = hitLayer({
+      d, x, c, u, vb: crop ? [-27, -31, 27, 31] : [-31, -48, 31, 48], shape, bShape, shaped, A, B, a, b, bA, bB, lug, lw, top, end, endW, rootY, lugGeo,
+      cw, flank, reachX, crownDeg, slid, skel, onRing, arc, ringW, marks, pave, jewelled, reach, inner, turned, edge,
+    });
+    s += hit.svg;
+    anchors = hit.anchors;
+  }
+  return { anchors, svg: `<svg viewBox="${crop ? '-27 -31 54 62' : '-31 -48 62 96'}" role="img" aria-label="Watch design" xmlns="http://www.w3.org/2000/svg" text-rendering="geometricPrecision"><defs>${defs}</defs>${s}</svg>` };
 }
 
 /** Cross-section: the stack that produces the case thickness. */
