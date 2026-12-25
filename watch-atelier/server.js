@@ -207,6 +207,21 @@ export async function createApp({
   const nonceLimit = limiter(max.write);
   const resetLimit = limiter(3, 15 * 60_000, 'Too many reset requests for this address, try again later');
   let designing = 0;
+  // Why the last smart-chat call failed, in a word: shown on /api/health so the owner can fix the key. Never a secret.
+  let aiIssue = null;
+  const aiReason = (err) => {
+    const status = err?.status;
+    const text = String(err?.message ?? '');
+    const kind = status === 401 ? 'key-refused'
+      : /credit balance/i.test(text) ? 'no-credit'
+      : status === 403 ? 'not-permitted'
+      : status === 404 ? 'model-unavailable'
+      : status === 429 ? 'rate-limited'
+      : status === 400 ? 'request-rejected'
+      : status >= 500 ? 'service-busy'
+      : status ? `status-${status}` : 'no-answer';
+    return { kind, ...(status && { status }), detail: text.replace(/sk-[A-Za-z0-9_-]+/g, '[key]').slice(0, 200) };
+  };
   const imageLimit = limiter(max.design);
   const picturing = new Map(); // owner and design hash -> the request in flight, so a double click pays once
   const orders = createOrders({ db, save, dataDir: dirname(dataFile), payments, limiter, limits: max, ownerEmail, ownerPassword, hashPassword, publicUrl, syncVerified });
@@ -479,9 +494,12 @@ export async function createApp({
       await save();
       // The chat guide's memory (budget, wrist, build position): a small plain object or nothing.
       const state = body.state && typeof body.state === 'object' && !Array.isArray(body.state) && JSON.stringify(body.state).length <= 4000 ? body.state : undefined;
-      return await designer(prompt, current, turns(body.history), locks, images, ...(state ? [state] : []));
+      const reply = await designer(prompt, current, turns(body.history), locks, images, ...(state ? [state] : []));
+      aiIssue = null;
+      return reply;
     } catch (err) {
       console.error('AI design failed:', err.status ?? '', err.message);
+      aiIssue = aiReason(err);
       throw new MarketError(502, 'The designer could not complete this request');
     } finally {
       designing -= 1;
@@ -609,7 +627,7 @@ export async function createApp({
     let match;
 
     if (path === '/api/health' && m === 'GET') {
-      return send(200, { ai: Boolean(designer), ...(visualiser && { visualise: true }), ...(clientId && { google: clientId }) });
+      return send(200, { ai: Boolean(designer), ...(aiIssue && { aiIssue }), ...(visualiser && { visualise: true }), ...(clientId && { google: clientId }) });
     }
     if (path === '/api/google/nonce' && m === 'GET' && clientId) {
       nonceLimit(clientIp(req));
