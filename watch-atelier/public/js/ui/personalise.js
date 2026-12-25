@@ -3,7 +3,7 @@
 // Side and 3D views. The client's text only ever reaches the page as text nodes and input values.
 import { MARK_OPTIONS, MARKS_MAX, MARK_IMAGE_MAX, SYMBOLS, TEXT_LIMITS, OPTIONS } from '../catalog.js';
 import { normalize, derive, validate } from '../engine.js';
-import { readMarks, writeMarks, choices, placeProblem, markName, cleanText, MIN_LETTER, isMarkImage, fullMark, waysFor, markSentence, readPersonal, notesOf, withoutMarkNotes, upgradeNotes } from '../personal.js';
+import { readMarks, writeMarks, choices, placeProblem, markName, backSentence, cleanText, MIN_LETTER, isMarkImage, fullMark, waysFor, markSentence, readPersonal, notesOf, withoutMarkNotes, upgradeNotes } from '../personal.js';
 import { el } from './dom.js';
 
 const NS = 'http://www.w3.org/2000/svg';
@@ -198,24 +198,25 @@ export function personalisePanel(ctx) {
   const setLine = (i, v) => {
     const next = [...lines]; next[i] = v;
     const kept = next.filter(Boolean); // an emptied line closes up
-    ctx.onApply({ engraving: kept[0] ?? '', engraving2: kept[1] ?? '', engraving3: kept[2] ?? '' }, kept.length ? `Words on the back: ${kept.map((t) => `“${t}”`).join(' / ')}` : 'Words on the back removed', { merge: 'own:back', show: kept.length ? 'back' : null, quiet: true });
+    ctx.onApply({ engraving: kept[0] ?? '', engraving2: kept[1] ?? '', engraving3: kept[2] ?? '' }, kept.length ? `Words on the back: ${kept.map((t) => `“${t}”`).join(' / ')}` : 'Words on the back removed', { merge: 'own:back', show: kept.length ? 'back' : null, quiet: true, thread: 'own:back' });
   };
   const shown = Math.min(3, Math.max(1, lines.filter(Boolean).length + (ui.moreLines ? 1 : 0)));
   const where = fr.display
     ? `This watch has a glass back, so the words run around the metal ring beside the glass (${back.ringW} mm wide): about ${back.fits} characters fit.${skel ? '' : ' A solid back gives the whole back to your words.'}`
-    : `Cut into the solid back. About ${back.fits} characters fit on a line.`;
+    : 'Cut into the solid back. Write as much as you like on a line: long words are made smaller, then continue on the next line, and nothing is ever cut off.';
   const backSection = el('div', { class: 'pick own', 'data-field': 'engraving' },
     head('own-back', 'Words on the back', back.on ? `${back.h} mm letters` : ''),
     el('p', { class: 'pick-plain' }, `A name, a date, a few words. ${where}`),
     [...Array(shown).keys()].map((i) => field(i === 0 ? 'engraving' : `engraving${i + 1}`, lines[i] ?? '', TEXT_LIMITS.engraving, `Line ${i + 1}`, i === 0 ? 'For example: To David, 2026' : `Line ${i + 1}`, (v) => setLine(i, v))),
     shown < 3 && lines[shown - 1] && el('button', { type: 'button', class: 'more', 'data-focus': 'own:more-lines', onclick: () => { ui.moreLines = true; ui.focus = `engraving${shown + 1}`; ctx.onRedraw(); } }, 'Add another line'),
     backIssue && el('p', { class: 'own-warn' }, backIssue.message),
+    back.on && back.ok && el('p', { class: 'pick-plain own-fitted', role: 'status' }, backSentence(back).replace(/ Look at the Back view[^.]*\.$/, '')),
     back.on && el('div', { class: 'own-row' },
       el('p', { class: 'pick-sub', id: 'own-font' }, 'Lettering'),
-      pills('own-font', Object.entries(OPTIONS.engravingFont).map(([k, name]) => pill(`font:${k}`, name.split(' ')[0], d.engravingFont === k, () => ctx.onApply({ engravingFont: k }, `Back lettering: ${name.toLowerCase()}`, { show: 'back' }), { hint: name }))),
+      pills('own-font', Object.entries(OPTIONS.engravingFont).map(([k, name]) => pill(`font:${k}`, name.split(' ')[0], d.engravingFont === k, () => ctx.onApply({ engravingFont: k }, `Back lettering: ${name.toLowerCase()}`, { show: 'back', thread: 'own:back' }), { hint: name }))),
       d.engravingFont === 'script' && el('p', { class: 'pick-plain own-script' }, 'Script is drawn here in italic serif letters, at the true size and place. Your engraver cuts it in a flowing hand and sends a proof first.'),
       !fr.display && el('p', { class: 'pick-sub', id: 'own-layout' }, 'Layout'),
-      !fr.display && pills('own-layout', Object.entries(OPTIONS.engravingLayout).map(([k, name]) => pill(`layout:${k}`, name, d.engravingLayout === k, () => ctx.onApply({ engravingLayout: k }, `Back layout: ${name.toLowerCase()}`, { show: 'back' })))),
+      !fr.display && pills('own-layout', Object.entries(OPTIONS.engravingLayout).map(([k, name]) => pill(`layout:${k}`, name, d.engravingLayout === k, () => ctx.onApply({ engravingLayout: k }, `Back layout: ${name.toLowerCase()}`, { show: 'back', thread: 'own:back' })))),
       fr.display && !skel && el('button', { type: 'button', class: 'more', 'data-focus': 'own:solid', onclick: () => ctx.onApply({ caseback: 'solid' }, 'Caseback: solid, for the engraving', { show: 'back' }) }, 'Use a solid back instead (more room)'),
       el('button', { type: 'button', class: 'more', 'data-focus': 'own:show-back', onclick: () => ctx.onShow('back') }, 'Show me the back')));
 
@@ -235,14 +236,14 @@ export function personalisePanel(ctx) {
     const list = [...marks]; list[index] = mark;
     const at = index;
     const notes = d.customWork ? withoutMarkNotes(d.customWork, list) : d.customWork; // a note that only describes this mark is no longer needed
-    ctx.onApply({ marks: writeMarks(list), ...(__image && { markImage: __image }), ...(notes !== d.customWork && { customWork: notes }) }, what, { merge, show: show ? at : null });
+    ctx.onApply({ marks: writeMarks(list), ...(__image && { markImage: __image }), ...(notes !== d.customWork && { customWork: notes }) }, what, { merge, show: show ? at : null, thread: `own:mark${at}` });
   };
   const placement = editing && ui.open !== 'new' ? P.marks[ui.open] : null;
   // where it could go on this watch, tried with what is being edited
   const probe = editing ? { ...d, marks: writeMarks(Object.assign([...marks], { [index]: { ...editing, text: editing.text || 'A' } })) } : null;
   const probeX = probe ? derive(normalize(probe)) : null;
-  const PLACES = (skel ? ['auto', 'free', 'bridge', 'ring', 'bezel', 'flank', 'crown', 'back', 'rotor'] : ['auto', 'dial12', 'dial6', 'dialCentre', 'free', 'bezel', 'flank', 'crown', 'back', 'backFree', 'rotor']).concat(editing?.place === 'plaque' ? ['plaque'] : []);
-  const PLACE_NAME = { free: 'Anywhere on the front', backFree: 'Anywhere on the back', auto: 'Best place', dial12: 'Dial, under 12', dial6: 'Dial, above 6', dialCentre: 'Dial, centre line', bridge: 'A bridge', plaque: 'Small plaque', ring: 'Chapter ring', bezel: 'Bezel', flank: 'Side of the case', crown: 'End of the crown', back: 'Back', rotor: 'Rotor' };
+  const PLACES = (skel ? ['auto', 'free', 'bridge', 'ring', 'bezel', 'flank', 'crown', 'back', 'rotor', 'buckle'] : ['auto', 'dial12', 'dial6', 'dialCentre', 'free', 'bezel', 'flank', 'crown', 'back', 'backFree', 'rotor', 'buckle']).concat(editing?.place === 'plaque' ? ['plaque'] : []);
+  const PLACE_NAME = { free: 'Anywhere on the front', backFree: 'Anywhere on the back', auto: 'Best place', dial12: 'Dial, under 12', dial6: 'Dial, above 6', dialCentre: 'Dial, centre line', bridge: 'A bridge', plaque: 'Small plaque', ring: 'Chapter ring', bezel: 'Bezel', flank: 'Side of the case', crown: 'End of the crown', back: 'Back', rotor: 'Rotor', buckle: 'Buckle or clasp' };
 
   function editor() {
     const m = editing, kindRow = pills('own-kind', [
@@ -252,8 +253,8 @@ export function personalisePanel(ctx) {
     ]);
     const fits = placement?.fits ?? probeX?.personal.marks[index]?.fits;
     const what = m.kind === 'text' ? [
-      field('mark-text', m.text, TEXT_LIMITS.mark, 'Your letters or word', 'For example: YW', (v) => { if (v || ui.open === 'new') put({ text: v }, `Mark: “${v}”`, { merge: `own:mark${index}`, show: ui.open === 'new' }); else say('A mark needs at least one letter. Use “Remove” to take it away.', true); }),
-      fits != null && el('p', { class: 'pick-plain own-fits' }, `Up to ${Math.min(fits, TEXT_LIMITS.mark)} characters fit here: the smallest letters that stay readable are ${MIN_LETTER[placement?.technique ?? m.technique] ?? 0.8} mm tall.`),
+      field('mark-text', m.text, Math.max(count(m.text), Math.min(TEXT_LIMITS.mark, (placement?.place ?? m.place) === 'crown' ? 2 : fits > 0 ? fits : TEXT_LIMITS.mark)), 'Your letters or word', 'For example: YW', (v) => { if (v || ui.open === 'new') put({ text: v }, `Mark: “${v}”`, { merge: `own:mark${index}`, show: ui.open === 'new' }); else say('A mark needs at least one letter. Use “Remove” to take it away.', true); }),
+      fits != null && el('p', { class: 'pick-plain own-fits' }, `Up to ${Math.min(fits, TEXT_LIMITS.mark, (placement?.place ?? m.place) === 'crown' ? 2 : 99)} characters fit here: the smallest letters that stay readable are ${MIN_LETTER[placement?.technique ?? m.technique] ?? 0.8} mm tall.`),
       el('p', { class: 'pick-sub', id: 'own-mfont' }, 'Lettering'),
       pills('own-mfont', Object.entries(MARK_OPTIONS.font).map(([k, name]) => pill(`mfont:${k}`, FONT_NAME[k] ?? name.split(' ')[0], m.font === k, () => put({ font: k }, `Mark lettering: ${name.toLowerCase()}`), { hint: name }))),
       m.font === 'script' && el('p', { class: 'pick-plain own-script' }, 'Script is drawn here in italic serif letters, at the true size and place. Your engraver cuts it in a flowing hand and sends a proof first.'),
@@ -261,6 +262,7 @@ export function personalisePanel(ctx) {
       el('div', { class: 'pick-options own-symbols', role: 'radiogroup', 'aria-label': 'Symbol' }, Object.entries(SYMBOLS).map(([k, s]) => pill(`sym:${k}`, s.name, m.symbol === k, () => put({ symbol: k }, `Mark: ${s.name.toLowerCase()}`), { icon: symbolIcon(k), hint: s.name }))),
       m.symbol === 'circle' && field('mark-text', m.text, 3, 'Initials in the circle', 'YW', (v) => put({ text: v }, `Initials in a circle: “${v}”`, { merge: `own:mark${index}`, show: false })),
     ] : logoPart(m);
+    const refused = [];
     const places = PLACES.map((pl) => {
       let no = pl === 'auto' ? '' : placeProblem(probe, probeX, index, pl), technique = null;
       if (no && pl.startsWith('dial') && m.technique !== 'printed') {
@@ -274,6 +276,7 @@ export function personalisePanel(ctx) {
         const small = { ...d, marks: writeMarks(Object.assign([...marks], { [index]: { ...m, text: m.text || 'A', size: 'small' } })) };
         if (!placeProblem(small, probeX, index, pl)) { no = ''; size = 'small'; }
       }
+      if (no) refused.push([PLACE_NAME[pl], no]);
       return pill(`place:${pl}`, PLACE_NAME[pl], m.place === pl, () => put({ place: pl, ...(technique && { technique }), ...(size && { size }) }, `Mark placed: ${PLACE_NAME[pl].toLowerCase()}${size ? ', at the small size that fits there' : ''}`), { no });
     });
     const sizeNow = placement ? (placement.kind === 'text' ? `${placement.letter} mm letters` : `${Math.round(Math.max(placement.w, placement.h) * 10) / 10} mm across`) : '';
@@ -295,10 +298,13 @@ export function personalisePanel(ctx) {
       el('p', { class: 'pick-sub', id: 'own-place' }, 'Where'),
       placement && el('p', { class: 'pick-plain' }, `Now ${placement.where}. ${placement.auto ? 'This is the most noticeable place that works.' : ''}`),
       pills('own-place', places),
+      // why a place is not offered, in words on the page (not only when the pointer rests on it)
+      refused.length > 0 && el('details', { class: 'own-refused' }, el('summary', {}, `Why ${refused.length === 1 ? `${refused[0][0].toLowerCase()} is` : `${refused.length} places are`} not possible on this watch`), refused.map(([name, why]) => el('p', { class: 'pick-plain' }, el('b', {}, `${name}: `), why))),
+      placement?.ok && !frontFree && nowPlace !== 'ring' && el('p', { class: 'pick-plain own-metal' }, `${cap(placement.where)} the mark is cut into the metal itself, so it has the colour of that metal, darker in the cut, and needs no plate. Colour, plate and surface are choices for a mark on the front.`),
       placement?.notes.length > 0 && el('p', { class: 'pick-plain own-why' }, placement.notes.join(' ')),
       movable && el('p', { class: 'pick-plain own-drag' }, 'Drag it on the drawing to move it, or use the arrows.'),
       movable && el('div', { class: 'own-nudge', role: 'group', 'aria-label': 'Move the mark' }, [['\u2190', 'left', -0.5, 0], ['\u2191', 'up', 0, -0.5], ['\u2193', 'down', 0, 0.5], ['\u2192', 'right', 0.5, 0]].map(([sign, word, dx, dy]) =>
-        el('button', { type: 'button', class: 'pill own-arrow', 'aria-label': `Move ${word} half a millimetre`, title: `Move ${word}`, 'data-focus': `nudge:${word}`, onclick: () => { const mv = moveMark(d, ui.open, placement.x + dx, placement.y + dy); if (mv) ctx.onApply(mv.patch, mv.what, { merge: `own:move${ui.open}`, show: null }); else say('It cannot go further that way.', true); } }, sign))),
+        el('button', { type: 'button', class: 'pill own-arrow', 'aria-label': `Move ${word} half a millimetre`, title: `Move ${word}`, 'data-focus': `nudge:${word}`, onclick: () => { const mv = moveMark(d, ui.open, placement.x + dx, placement.y + dy); if (mv) ctx.onApply(mv.patch, mv.what, { merge: `own:move${ui.open}`, show: null, thread: `own:mark${ui.open}` }); else say('It cannot go further that way.', true); } }, sign))),
       el('p', { class: 'pick-sub', id: 'own-size' }, 'Size', sizeNow && el('span', { class: 'pick-now' }, ` ${sizeNow}`)),
       pills('own-size', Object.entries(MARK_OPTIONS.size).map(([k, name]) => pill(`size:${k}`, name, m.size === k && !M.mm, () => put({ size: k, mm: 0 }, `Mark size: ${name.toLowerCase()}`)))),
       range && range[1] > range[0] + 0.15 && slider('own:mm', 'Letter height', range[0], range[1], 0.1, placement.letter, (v) => `${v} mm`, (v) => put({ mm: v }, `Mark size: ${v} mm letters`, { merge: `own:mm${index}`, show: false })),

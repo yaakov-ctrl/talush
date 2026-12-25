@@ -8,6 +8,7 @@ import { normalizePersonal, derivePersonal, validatePersonal, useEngine } from '
 import { claspOf, dateHour, isElectric, METAL_BANDS, LEATHERS } from './catalog.js';
 import { normalizeKnock, deriveKnock, knockIssues } from './consequences.js'; // knock-on effects: where one part meets another
 import { buckleOf, buckleWidthOf } from './catalog.js';
+import { normalizeDetails, deriveDetails, validateDetails } from './details.js'; // free design: any colour, placed details, editable texts
 
 const round1 = (n) => Math.round(n * 10) / 10;
 const oneOf = (value, map, fallback) => (Object.hasOwn(map, value) ? value : fallback);
@@ -54,12 +55,13 @@ export function normalize(input = {}) {
   if (out.dialFinish !== 'guilloche' && out.dialArt !== 'flinque') out.patternMake = def.patternMake;
   out.engraving = String(out.engraving);
   if (OTHER_HOUSES.test(out.engraving)) out.engraving = '';
-  out.engraving = out.engraving.slice(0, 40);
+  out.engraving = out.engraving.slice(0, 60); // TEXT_LIMITS.engraving: a long line is fitted (smaller, then onto the next line), never cut
   out.customWork = String(out.customWork);
   if (OTHER_HOUSES.test(out.customWork)) out.customWork = '';
   out.customWork = out.customWork.slice(0, 600);
   normalizePersonal(out, OTHER_HOUSES, source); // the client's own words and marks
   normalizeKnock(out); // knock-on effects: choices that only mean something beside another are dropped quietly
+  normalizeDetails(out, OTHER_HOUSES, source); // free design: colours as exact codes, the details list, the edited texts
   return out;
 }
 
@@ -124,6 +126,7 @@ export function derive(design) {
   derived.buckle = buckleOf(d); derived.buckleWidth = buckleWidthOf(d);
   Object.assign(derived, deriveKnock(d, derived)); // knock-on effects: the crown, the pushers and the room they take (crown, topExtra, overallLength)
   derived.personal = derivePersonal(d, derived); // where the client's words and marks really go, and what fits
+  derived.details = deriveDetails(d, derived); // free design: every placed detail, measured on this watch
   return derived;
 }
 
@@ -282,7 +285,7 @@ export function validate(design) {
   if (BEZELS[d.bezel].needsMetal && !x.material.metal && d.bezel === 'gemset') {
     error('gem-metal', `Stones are held by metal pushed over them, and ${x.material.name} cannot be pushed: it would crack. A metal bezel ring on this case can carry them, as custom work.`, { bezel: 'smooth', gem: 'none' }, 'Smooth bezel');
   }
-  if (d.bezel === 'gemset' && d.gem === 'none') warn('gem-missing', 'A gem-set bezel has been chosen without stones.', { gem: 'lab-diamond' }, 'Laboratory diamonds');
+  if (d.bezel === 'gemset' && d.gem === 'none' && !x.details.some((p) => p.kind === 'stones' && p.host === 'bezel')) warn('gem-missing', 'A gem-set bezel has been chosen without stones.', { gem: 'lab-diamond' }, 'Laboratory diamonds');
   const onBezel = d.gemSetting === 'bezel' || d.gemSetting === 'baguette';
   if (!onBezel && d.gem === 'none') warn('gem-missing', 'A stone setting has been chosen without stones.', { gem: 'lab-diamond' }, 'Laboratory diamonds');
   if (onBezel && d.gem !== 'none' && d.bezel !== 'gemset') error('gem-bezel', 'Stones require a gem-set bezel.', { bezel: 'gemset' }, 'Gem-set bezel');
@@ -292,7 +295,7 @@ export function validate(design) {
   if (d.dialFinish === 'enamel' && d.dateWindow) warn('enamel-date', 'Cutting a window into enamel risks cracking the dial.', { dateWindow: false }, 'No date');
   if (d.dialFinish === 'enamel') info('enamel', 'Grand feu enamel is kiln-fired; rejects are common and affect price and time.');
   if (c.lowTorque && d.caseDiameter > 40 && ['sword', 'mercedes', 'cathedral'].includes(d.handStyle)) {
-    error('torque', 'This quartz movement lacks the torque to drive broad hands of this length.', { handStyle: 'baton' }, 'Baton hands');
+    error('torque', 'A battery or light-powered movement is too weak to turn wide hands this long, so the hands become slim bars.', { handStyle: 'baton' }, 'Baton hands');
   }
   if (d.lume !== 'none' && d.handLume !== 'plain' && ['leaf', 'dauphine', 'breguet', 'openworked'].includes(d.handStyle)) {
     warn('lume-hands', `${OPTIONS.handStyle[d.handStyle]} hands are too slender to carry much lume.`, { handStyle: 'sword' }, 'Sword hands');
@@ -323,6 +326,7 @@ export function validate(design) {
   everythingRules(d, x, { error, warn, info });
 
   validatePersonal(d, x, add);
+  validateDetails(d, x, add, (issue) => issues.push(issue)); // free design: only physics refuses (walls, sizes, what a material lets a setter do)
   issues.push(...knockIssues(d, x, { slimmest: slimTool })); // knock-on effects: every place two parts meet (consequences.js)
 
   return issues;

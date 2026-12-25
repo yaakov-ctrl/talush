@@ -5,6 +5,7 @@ import { photoPicker, photoRow } from './order.js';
 
 const WHO = { maker: 'Watchmaker', client: 'Client', owner: 'Trait' };
 export const STAY_HERE = 'Keep payment and contact on Trait. Money paid anywhere else is not held or protected.';
+const HID = 'Trait hid contact details in this message. Keeping contact here is what protects you both.';
 const OUTSIDE = 'This message mentions paying outside Trait. Money paid elsewhere is not held or protected.';
 
 /**
@@ -17,6 +18,7 @@ const OUTSIDE = 'This message mentions paying outside Trait. Money paid elsewher
 export function thread(ctx, { id, makerId, role, title, closed, who, unread = 0, messages: fixed, onNew }) {
   const list = el('div', { class: 'thread-log', 'aria-live': 'polite' }, loading('Opening the conversation…'));
   const status = statusLine();
+  const badge = unread > 0 && el('span', { class: 'badge badge--new' }, `${unread} new`);
   const input = el('textarea', { class: 'thread-input', rows: 2, maxlength: 2000, 'aria-label': 'Your message', placeholder: 'Write a message…' });
   const send = el('button', { class: 'btn small' }, 'Send');
   const photos = photoPicker(undefined, 'Add photo');
@@ -25,9 +27,10 @@ export function thread(ctx, { id, makerId, role, title, closed, who, unread = 0,
 
   const line = (m) => {
     if (m.from === 'system') return el('p', { class: 'message message--system' }, el('span', {}, m.text), el('span', { class: 'message-meta' }, date(m.createdAt, true)));
-    return el('div', { class: `message message--${m.from === role ? 'mine' : 'theirs'}` },
+    return el('div', { class: `message message--${m.from === role ? 'mine' : 'theirs'}${m.from === 'owner' ? ' message--trait' : ''}` },
       m.text && el('p', { class: 'message-text' }, m.text), photoRow(m.photos),
-      m.flag && el('p', { class: 'message-flag', role: 'note' }, OUTSIDE),
+      m.flag && el('p', { class: 'message-flag', role: 'note' }, m.flag === 'contact' ? HID : OUTSIDE),
+      m.original && el('p', { class: 'message-flag', role: 'note' }, `Original, seen by Trait only: ${m.original}`),
       el('p', { class: 'message-meta' }, `${m.from === role ? 'You' : WHO[m.from] ?? 'Trait'} · ${date(m.createdAt, true)}`));
   };
 
@@ -53,7 +56,7 @@ export function thread(ctx, { id, makerId, role, title, closed, who, unread = 0,
       if (stopped || !ctx.alive()) return;
       const changed = JSON.stringify(messages) !== seen;
       show(messages);
-      if (changed && messages.some((m) => m.from !== role && m.from !== 'system')) api.orders.read(id, makerId).catch(() => { /* the mark is kept next time */ });
+      if (changed && messages.some((m) => m.from !== role && m.from !== 'system')) api.orders.read(id, makerId).then(() => setTimeout(() => badge?.remove?.(), 4000)).catch(() => { /* the mark is kept next time */ });
     } catch (e) {
       if (stopped || !ctx.alive() || seen !== null) return; // a failed background refresh keeps what is shown
       list.replaceChildren(failure(e, refresh));
@@ -71,6 +74,7 @@ export function thread(ctx, { id, makerId, role, title, closed, who, unread = 0,
         input.value = '';
         photos.clear();
         fresh = 0;
+        badge?.remove?.();
         await refresh();
       });
     },
@@ -84,7 +88,7 @@ export function thread(ctx, { id, makerId, role, title, closed, who, unread = 0,
     ctx.onLeave(stop);
   }
   return {
-    node: el('section', { class: `thread${closed ? ' thread--closed' : ''}` }, el('h3', {}, title, unread > 0 && el('span', { class: 'badge badge--new' }, `${unread} new`)), who ?? '', list,
+    node: el('section', { class: `thread${closed ? ' thread--closed' : ''}` }, el('h3', {}, title, badge), who ?? '', list,
       closed ? el('p', { class: 'thread-closed', role: 'note' }, closed)
         : [form, photos.node, el('p', { class: 'meta thread-hint' }, STAY_HERE), status]),
     stop, refresh,

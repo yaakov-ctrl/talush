@@ -6,7 +6,7 @@
 // engraving, raised for applied metal). Nothing is extruded, nothing floats, nothing casts a shadow of its own.
 import * as THREE from '../vendor/three.module.js';
 import { SYMBOLS } from './catalog.js';
-import { LETTERING, markLook, backItems, platePath, armSpans } from './personalart.js';
+import { LETTERING, markLook, backItems, platePath, armSpans, visualOrder } from './personalart.js';
 
 // ---------- the uploaded logo, decoded once ----------
 const images = new Map();
@@ -23,14 +23,16 @@ export function whenLogo(url, then) {
 }
 
 // ---------- painting, in millimetres, y down ----------
-function words(g, str, x, y, letter, font, arc, { outline = false, lone = false, w = 0 } = {}) {
+function words(g, str, x, y, letter, font, arc, { outline = false, lone = false, w = 0, width = 0 } = {}) {
   const L = LETTERING[font] ?? LETTERING.serif, size = letter / 0.7, gap = size * L.spacing;
   g.font = `${L.style} ${L.weight} ${size}px ${L.family}`;
   g.textBaseline = 'alphabetic'; g.textAlign = 'center';
   g.lineWidth = letter * 0.07; g.lineJoin = 'round';
   const put = (t, px, py) => (outline ? g.strokeText(t, px, py) : g.fillText(t, px, py));
   if (arc) {
-    const chars = [...str], widths = chars.map((ch) => g.measureText(ch).width + gap), total = widths.reduce((s, v) => s + v, 0);
+    const chars = visualOrder(str), own = chars.map((ch) => g.measureText(ch).width + gap), sum = own.reduce((s, v) => s + v, 0);
+    // a fitted run takes exactly the width the engine gave it, as in the flat drawing
+    const widths = width > 0 && sum > 0 ? own.map((v) => v + (width - sum) / chars.length) : own, total = width > 0 && sum > 0 ? width : sum;
     const cx = arc.cx ?? 0, cy = arc.cy ?? 0, r = arc.r + (arc.top ? -letter / 2 : letter / 2);
     let at = -total / 2;
     chars.forEach((ch, i) => {
@@ -60,7 +62,9 @@ function words(g, str, x, y, letter, font, arc, { outline = false, lone = false,
   }
   if (L.ringed && !lone) { g.lineWidth = letter * 0.1; g.beginPath(); g.arc(x, y, w / 2 - letter * 0.07, 0, Math.PI * 2); g.stroke(); g.lineWidth = letter * 0.07; }
   if (L.squeeze && !lone) { g.translate(x, 0); g.scale(L.squeeze, 1); g.translate(-x, 0); }
-  if ('letterSpacing' in g) g.letterSpacing = `${gap}px`;
+  let space = gap;
+  if (width > 0 && !lone && chars.length) { g.letterSpacing = `${gap}px`; const now = g.measureText(str).width; if (now > 0) space = gap + (width - now) / chars.length; }
+  if ('letterSpacing' in g) g.letterSpacing = `${space}px`;
   put(str, x, y + letter / 2);
   if ('letterSpacing' in g) g.letterSpacing = '0px';
   g.restore();
@@ -80,10 +84,10 @@ function picture(g, image, colour, x, y, w, h) {
   g.drawImage(c, x - iw / 2, y - ih / 2, iw, ih);
 }
 /** The mark itself, in one colour: no painted edge and no painted shadow (the height map gives the relief). */
-function shape(g, p, colour, { x = 0, y = 0, arc = null, image = null, rot = 0, outline = false, alpha = 1 } = {}) {
+function shape(g, p, colour, { x = 0, y = 0, arc = null, image = null, rot = 0, outline = false, alpha = 1, width = 0 } = {}) {
   g.save(); g.globalAlpha = alpha; g.fillStyle = g.strokeStyle = colour;
   if (rot) { g.translate(x, y); g.rotate((rot * Math.PI) / 180); g.translate(-x, -y); }
-  if (p.kind === 'text') words(g, p.text, x, y, p.letter, p.font, arc, { outline, w: p.w });
+  if (p.kind === 'text') words(g, p.text, x, y, p.letter, p.font, arc, { outline, w: p.w, width });
   else if (p.kind === 'logo') { if (ready(image)) picture(g, image, colour, x, y, p.w, p.h); }
   else { sign(g, p.symbol, x, y, p.w / 2, outline); if (p.symbol === 'circle' && p.text) words(g, p.text, x, y, p.letter, ['stacked', 'ringed', 'stencil', 'condensed'].includes(p.font) ? 'serif' : p.font, null, { outline, lone: true }); }
   g.restore();
@@ -127,7 +131,7 @@ const solid = (o) => {
 function strike(root, from, dir, accept = solid) {
   ray.set(new THREE.Vector3(...from), new THREE.Vector3(...dir).normalize());
   ray.far = 200;
-  for (const h of ray.intersectObject(root, true)) if (accept(h.object)) return h;
+  for (const h of ray.intersectObject(root, true)) if (accept(h.object, h)) return h;
   return null;
 }
 const touch = (root, from, dir) => strike(root, from, dir)?.point ?? null;
@@ -242,7 +246,7 @@ export function addPersonal(env) {
       const fn = hit.face?.normal?.clone().transformDirection(hit.object.matrixWorld);
       if (fn) tilt = (Math.acos(Math.min(1, Math.abs(fn.dot(n)))) * 180) / Math.PI;
     }
-    laid.push({ index: p.index, place: p.place, centre: c.toArray(), normal: n.toArray(), gap, tilt, host: hit ? partTag(hit.object) : null, ...extra });
+    laid.push({ index: p.index, place: p.place, centre: c.toArray(), normal: n.toArray(), gap, tilt, host: hit ? partTag(hit.object) ?? env.partAt?.(hit) ?? null : null, ...extra });
   };
   const top = (px, py, fallback, highest) => { const hit = touch(root, [px, py, 40], [0, 0, -1]); return hit ? Math.min(hit.z, highest) : fallback; };
 
@@ -307,6 +311,42 @@ export function addPersonal(env) {
         drape(w, h, mat, [xOut, 0, zFlank], [[0, -1, 0], [0, 0, 1], [-1, 0, 0]], { cols: 18, rows: 2, reach: 2.5 }, 'case');
         note(p, [xOut - 0.03, 0, zFlank], [-1, 0, 0], { wrapped: true });
       }
+    } else if (p.place === 'rotor') {
+      // the rotor: cut into its heavy rim, and carried by the rotor itself, so the mark swings with it behind the glass
+      let rotor = null;
+      root.traverse((o) => { if (o.userData.rotor) rotor = o; });
+      if (rotor) {
+        const R = rotor.userData.rotor, rm = R * 0.865, w = p.w + 1.2, h = Math.max(p.h * 1.7, 1.2) + 0.5;
+        const mat = skin(w, h, (g, heights) => cut(g, p, { ...look, relief: 'sunk' }, heights, { arc: p.kind === 'text' ? { r: rm, top: false, cx: 0, cy: -rm } : null, image, outline: look.outline }), { metal: true, rough: 0.45 });
+        const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), mat);
+        m.position.set(0, -rm, 0.9 + 0.02); m.castShadow = false; m.receiveShadow = false; m.renderOrder = 2; m.userData.personal = true;
+        rotor.add(m); rotor.updateMatrixWorld(true);
+        const c = m.getWorldPosition(new THREE.Vector3()), n = new THREE.Vector3(0, 0, 1).transformDirection(rotor.matrixWorld);
+        const under = (o) => { if (o === m || !o.isMesh) return false; for (let q = o; q; q = q.parent) if (q === rotor) return true; return false; };
+        const hit = strike(root, c.clone().addScaledVector(n, 3).toArray(), n.clone().negate().toArray(), under);
+        laid.push({ index: p.index, place: 'rotor', centre: c.toArray(), normal: n.toArray(), gap: hit ? c.clone().sub(hit.point).dot(n) : null, tilt: hit?.face ? (Math.acos(Math.min(1, Math.abs(hit.face.normal.clone().transformDirection(hit.object.matrixWorld).dot(n)))) * 180) / Math.PI : null, host: hit ? 'movement' : null });
+      }
+    } else if (p.place === 'buckle' && env.buckle?.frame) {
+      // the buckle or clasp: cut into the face the engine named (personal.js buckleField), wrapped over it where the bar is round.
+      // It reads upright with the watch turned over and 12 o'clock up, as the words on the back do.
+      const B = p.buckle, side = env.buckle.side;
+      side.updateMatrixWorld(true);
+      const toRoot = (v) => v.clone().applyMatrix4(side.matrixWorld), dirRoot = (v) => v.clone().transformDirection(side.matrixWorld);
+      const onBuckle = (o, h) => solid(o) && (env.partAt?.(h) ?? partTag(o)) === 'buckle';
+      let best = null;
+      // a pin buckle's bar is found by feeling along the strap for the highest metal; a cover is flat where the engine says
+      for (const dv of B.type === 'pin' ? [0, -0.15, 0.15, -0.3, 0.3, -0.45, 0.45, -0.6, 0.6, -0.8, 0.8, -1, 1, -1.2, 1.2] : [0]) {
+        const q = env.buckle.frame(B.v + dv, B.u, 8), N = dirRoot(q.f.N), hit = strike(root, toRoot(q.p).toArray(), N.clone().negate().toArray(), onBuckle);
+        if (hit && (!best || hit.distance < best.hit.distance - 0.03)) best = { hit, q, N };
+      }
+      if (best) {
+        const { hit, q, N } = best, T = dirRoot(q.f.T);
+        const up = T.clone().multiplyScalar(T.y < -0.15 ? -1 : T.y > 0.15 ? 1 : -1), X = up.clone().cross(N).normalize();
+        const w = p.w + 0.8, h = Math.max(p.h * 1.5, 0.9) + 0.3;
+        const mat = skin(w, h, (g, heights) => cut(g, p, { ...look, relief: 'sunk' }, heights, { image, outline: look.outline }), { metal: true, rough: 0.45 });
+        drape(w, h, mat, hit.point.toArray(), [X.toArray(), up.toArray(), N.toArray()], { cols: 12, rows: B.round ? 8 : 3, reach: B.round ? 0.7 : 0.4, lift: 0.025 }, 'buckle');
+        note(p, hit.point.clone().addScaledVector(N, 0.025).toArray(), N.toArray(), { wrapped: true, from: 3, up: up.toArray() });
+      }
     } else if (p.place === 'crown' && env.crown?.group) {
       // the end of the crown: a small flat polished disc, as a signed crown has, and the mark cut into it, centred on the crown's own axis
       const { group: cg, length, r, style, metal } = env.crown;
@@ -333,7 +373,7 @@ export function addPersonal(env) {
     const mat = skin(side, side, (g, heights) => {
       for (const it of items) {
         if (it.p) { const look = markLook(d, it.p, ctx); cut(g, it.p, look, heights, { x: it.x ?? 0, y: it.y, arc: it.arc, image, rot: it.rot ?? 0, outline: look.outline }); }
-        else shape(g, { kind: 'text', text: it.text, font: it.font, letter: it.h }, tones(words, heights), { x: 0, y: it.y, arc: it.arc });
+        else shape(g, { kind: 'text', text: it.text, font: it.font, letter: it.h }, tones(words, heights), { x: 0, y: it.y, arc: it.arc, width: it.width });
       }
     }, { metal: true, rough: 0.5 });
     drape(side, side, mat, [0, 0, zBack], [[-1, 0, 0], [0, 1, 0], [0, 0, -1]], { cols: 20, rows: 20, reach: 0.7, lift: 0.035 }, 'case');

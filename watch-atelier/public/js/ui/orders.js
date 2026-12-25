@@ -10,6 +10,7 @@ import { thread } from './thread.js';
 import { countryName } from '../countries.js';
 import { makerLine, regionPicker } from './makers.js';
 import { orderPanel, howPaymentWorks, demoNote, photoRow, cash } from './order.js';
+import { makerPageLink } from './makerpage.js';
 
 // ---------- offers ----------
 const weeksWords = (n) => `${n} week${n === 1 ? '' : 's'}`;
@@ -43,22 +44,25 @@ export function offerFacts(q) {
 }
 
 /** Two or more offers, field by field. */
-function sideBySide(quotes) {
+function sideBySide(quotes, open) {
   if (quotes.length < 2) return '';
-  const rows = quotes.map(offerRows);
+  const rows = quotes.map((q) => [['Country', countryName(q.makerCountry) || 'Not given'], ['Checked by Trait', open ? 'Demo: nobody is checked' : q.makerVerified ? 'Verified' : 'Not verified'], ...offerRows(q)]);
   return el('div', { class: 'offer-compare', role: 'region', 'aria-label': 'Offers side by side', tabindex: 0 },
     el('table', {}, el('thead', {}, el('tr', {}, el('th', { scope: 'col' }, ''), quotes.map((q) => el('th', { scope: 'col' }, q.maker)))),
       el('tbody', {}, rows[0].map(([label], i) => el('tr', {}, el('th', { scope: 'row' }, label), rows.map((r) => el('td', {}, r[i][1])))))));
 }
 
 /** A watchmaker as a client may know them: years, specialities, availability, past work. */
-function workshopProfile(q) {
+function workshopProfile(q, ctx) {
   const facts = [q.makerYears != null && `${q.makerYears} years at the bench`, q.makerAvailability?.state === 'busy' ? `Busy until ${date(q.makerAvailability.until)}` : 'Accepting work'].filter(Boolean).join(' · ');
+  const bare = !q.makerAbout && !q.makerSpecialities?.length && !q.makerWork?.length && !q.makerPage;
   return el('details', { class: 'offer-about' }, el('summary', {}, 'About this workshop'),
     el('p', { class: 'meta' }, facts),
+    bare && el('p', { class: 'meta' }, 'This workshop has not written about itself yet. Ask them in a message.'),
     q.makerSpecialities?.length ? el('p', { class: 'chips offer-specialities' }, q.makerSpecialities.map((s) => el('span', { class: 'badge' }, s))) : '',
     q.makerAbout && el('p', {}, q.makerAbout),
-    q.makerWork?.length ? el('div', { class: 'offer-work' }, q.makerWork.map((w) => el('figure', {}, photoRow([w]), w.caption && el('figcaption', { class: 'meta' }, w.caption)))) : '');
+    q.makerWork?.length ? el('div', { class: 'offer-work' }, q.makerWork.map((w) => el('figure', {}, photoRow([w]), w.caption && el('figcaption', { class: 'meta' }, w.caption)))) : '',
+    q.makerPage && ctx ? makerPageLink(ctx, q.makerId, 'Read their story and see their work', 'order') : '');
 }
 
 /** Things a client should know before choosing, said once and plainly. Nothing here is legal advice. */
@@ -126,7 +130,8 @@ export async function drawOrder(ctx) {
     const talkTo = (quote) => {
       open?.stop();
       selection.set({ makerId: quote.makerId });
-      open = thread(ctx, { id: r.id, makerId: quote.makerId, role: 'client', title: `Conversation with ${quote.maker}`, who: makerLine(quote, r.openMakers), unread: quote.unread });
+      open = thread(ctx, { id: r.id, makerId: quote.makerId, role: 'client', title: `Conversation with ${quote.maker}`, unread: quote.unread,
+        who: el('div', { class: 'thread-who' }, makerLine(quote, r.openMakers), quote.makerPage ? makerPageLink(ctx, quote.makerId, 'Their page', 'order') : '') });
       talk.replaceChildren(open.node);
       for (const b of ctx.root.querySelectorAll('.offer-message')) b.setAttribute('aria-pressed', String(b.dataset.maker === quote.makerId));
     };
@@ -144,16 +149,16 @@ export async function drawOrder(ctx) {
         el('div', { class: 'offer-head' }, el('div', { class: 'offer-who' }, el('h4', {}, q.maker), makerLine(q, r.openMakers)),
           accepted ? el('span', { class: 'badge badge--verified offer-chosen' }, '✓ Your watchmaker') : awarded ? el('span', { class: 'badge' }, 'Not chosen') : q.expired ? el('span', { class: 'badge' }, 'Expired') : ''),
         offerFacts(q),
-        workshopProfile(q),
+        workshopProfile(q, ctx),
         !awarded && howPaymentWorks({ terms: q.terms, currency: q.currency, total: Math.round(q.price * 100), provider: r.payments, role: 'client' }),
         !awarded && el('div', { class: 'offer-actions' }, messageButton(q, 'Message'),
           q.expired ? el('p', { class: 'meta' }, 'This offer has passed its date. Ask the watchmaker to confirm it.')
-            : confirmButton('Accept this offer', `Confirm ${q.maker} at ${money(q.price, q.currency)}`, () => act((c) => c.accept(r.id, q.id)))));
+            : confirmButton('Accept this offer', `Confirm ${q.maker} at ${money(q.price, q.currency)}`, () => act((c) => c.accept(r.id, q.id)), 'btn small primary')));
     };
     // A watchmaker who asked something before making an offer.
     const question = (q) => el('article', { class: 'offer offer--question' },
       el('div', { class: 'offer-head' }, el('div', { class: 'offer-who' }, el('h4', {}, q.maker), makerLine(q, r.openMakers)), el('span', { class: 'badge' }, 'Asked a question')),
-      el('div', { class: 'offer-actions' }, messageButton(q, 'Read and answer')));
+      workshopProfile(q, ctx), el('div', { class: 'offer-actions' }, messageButton(q, 'Read and answer')));
 
     const offersTitle = quotes.length ? `${quotes.length} ${quotes.length === 1 ? 'offer' : 'offers'} to compare` : 'Awaiting offers';
     // Offers from several countries can be looked at one country at a time.
@@ -184,7 +189,7 @@ export async function drawOrder(ctx) {
           el('div', { class: 'order-main' }, orderPanel({ r, role: 'client', reload: load }), talk),
           el('aside', { class: 'order-side' }, el('div', { class: 'sheet-art' }, svg(renderTop(design), 'portrait'), referenceFigure(r.reference, 'Your reference photo')),
             chosen && el('section', { class: 'offer offer--accepted' }, el('div', { class: 'offer-head' }, el('div', { class: 'offer-who' }, el('h4', {}, chosen.maker), makerLine(chosen, r.openMakers)), el('span', { class: 'badge badge--verified offer-chosen' }, '✓ Your watchmaker')),
-              el('details', {}, el('summary', {}, 'The offer you accepted'), offerFacts(chosen)), workshopProfile(chosen)),
+              el('details', {}, el('summary', {}, 'The offer you accepted'), offerFacts(chosen)), workshopProfile(chosen, ctx)),
             el('details', { class: 'frozen-fold' }, el('summary', {}, 'Frozen specification'), frozen))),
         ...sheet);
       if (chosen) talkTo(chosen);
@@ -196,11 +201,11 @@ export async function drawOrder(ctx) {
         el('div', { class: 'sheet-art' }, svg(renderTop(design), 'portrait'), referenceFigure(r.reference, 'Your reference photo')),
         el('div', { class: 'order-main' },
           el('section', { class: 'offers' }, el('h3', {}, offersTitle),
-            el('p', { class: 'meta' }, 'Accepting an offer chooses your watchmaker. You then pay Trait, which holds the money and releases it as you approve the work.'),
+            el('p', { class: 'meta' }, `${r.invited ? `You asked ${r.invited} by name. ` : ''}Accepting an offer chooses your watchmaker. You then pay Trait, which holds the money and releases it as you approve the work.`),
             demoNote(r.payments),
-            sideBySide(quotes),
-            byCountry || '',
-            quotes.length || r.questions?.length ? offerList : empty('No offers yet. They will appear here as verified watchmakers reply.', el('button', { type: 'button', class: 'btn small', onclick: () => load() }, 'Check again')),
+            sideBySide(quotes, r.openMakers),
+            byCountry ? el('div', { class: 'offer-filter' }, el('span', { class: 'eyebrow' }, 'Show offers from'), byCountry) : '',
+            quotes.length || r.questions?.length ? offerList : empty(r.openMakers ? 'No offers yet. In this demo, example watchmakers answer within a minute.' : r.invited ? `No offers yet. ${r.invited} was asked by name.` : 'No offers yet. They will appear here as verified watchmakers reply.', el('button', { type: 'button', class: 'btn small', onclick: () => load() }, 'Check again')),
             from,
             beforeYouAccept(design)),
           talk, frozen)),

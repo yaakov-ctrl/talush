@@ -184,6 +184,7 @@ export function createOrders({ db, save, dataDir, payments, limiter, limits, own
     let match;
     if (path === '/api/owner' && m === 'GET') return send(200, market.ownerOverview(db, user)), true;
     if ((match = path.match(/^\/api\/owner\/orders\/([\w-]+)$/)) && m === 'GET') return send(200, market.ownerOrder(db, user, match[1])), true;
+    if ((match = path.match(/^\/api\/owner\/orders\/([\w-]+)\/note$/)) && m === 'POST') return await change(200, market.ownerNote, match[1], await body()), true;
     if ((match = path.match(/^\/api\/owner\/orders\/([\w-]+)\/resolve$/)) && m === 'POST') return await change(200, market.resolveDispute, match[1], await body()), true;
     if ((match = path.match(/^\/api\/owner\/makers\/([\w-]+)\/verify$/)) && m === 'POST') {
       if (user?.role !== 'owner') throw new MarketError(user ? 403 : 401, user ? 'Only Trait can do this' : 'Please sign in');
@@ -212,6 +213,21 @@ export function createOrders({ db, save, dataDir, payments, limiter, limits, own
       else await change(200, market.markRead, id, data.makerId || undefined);
       return true;
     }
+    // Watchmaker pages, the directory and reviews. Every rule (who may read what) is in market.js.
+    if (path === '/api/watchmakers' && m === 'GET') {
+      const query = new URL(req.url, 'http://localhost').searchParams;
+      return send(200, market.listMakers(db, user, { country: query.get('country') ?? '', technique: query.get('technique') ?? '' })), true;
+    }
+    if ((match = path.match(/^\/api\/watchmakers\/([\w-]+)$/)) && m === 'GET') return send(200, market.makerPage(db, user, match[1])), true;
+    if (path === '/api/profile/page') {
+      if (m === 'GET') return send(200, market.myPage(db, user)), true;
+      return await change(200, market.savePage, await body()), true;
+    }
+    if ((match = path.match(/^\/api\/orders\/([\w-]+)\/rate$/)) && m === 'POST') return await change(201, market.leaveReview, match[1], await body()), true;
+    if ((match = path.match(/^\/api\/orders\/([\w-]+)\/rate\/reply$/)) && m === 'POST') return await change(200, market.replyReview, match[1], await body()), true;
+    if (path === '/api/owner/pages' && m === 'GET') return send(200, market.ownerPages(db, user)), true;
+    if ((match = path.match(/^\/api\/owner\/reviews\/([\w-]+)\/hide$/)) && m === 'POST') return await change(200, market.hideReview, match[1], (await body()).hidden !== false), true;
+    if ((match = path.match(/^\/api\/owner\/makers\/([\w-]+)\/page$/)) && m === 'POST') return await change(200, market.blockPage, match[1], await body()), true;
     if (path === '/api/profile/portfolio') {
       if (m === 'GET') return send(200, market.listPortfolio(db, user)), true;
       return await change(201, market.addPortfolio, await body()), true;

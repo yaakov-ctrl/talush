@@ -191,12 +191,12 @@ export const SYMBOLS = {
 /** A logo is stored with the design as a small PNG data URL: at most this many characters, at most 256 px a side. */
 export const MARK_IMAGE_MAX = 24000;
 export const MARKS_MAX = 6;
-export const TEXT_LIMITS = { engraving: 40, engraving2: 40, engraving3: 40, mark: 20 };
+export const TEXT_LIMITS = { engraving: 60, engraving2: 60, engraving3: 60, mark: 20 }; // a long line is never cut: it is made smaller, then continued on the next line (personal.js backOf)
 /** The choices inside one mark (a letter, a word, a symbol or the client's logo, placed somewhere on the watch). */
 export const MARK_OPTIONS = {
   kind: { text: 'Letters or a word', symbol: 'Symbol', logo: 'Your own logo' },
   symbol: Object.fromEntries(Object.entries(SYMBOLS).map(([k, v]) => [k, v.name])),
-  place: { auto: 'Best place', dial12: 'Dial, under 12', dial6: 'Dial, above 6', dialCentre: 'Dial, centre line', bridge: 'On a bridge', plaque: 'On a small plaque', ring: 'Chapter ring, at 12', bezel: 'Bezel, at 6', flank: 'Side of the case', crown: 'End of the crown', back: 'Back of the watch', rotor: 'On the rotor', free: 'Anywhere on the front', backFree: 'Anywhere on the back' },
+  place: { auto: 'Best place', dial12: 'Dial, under 12', dial6: 'Dial, above 6', dialCentre: 'Dial, centre line', bridge: 'On a bridge', plaque: 'On a small plaque', ring: 'Chapter ring, at 12', bezel: 'Bezel, at 6', flank: 'Side of the case', crown: 'End of the crown', buckle: 'Buckle or clasp', back: 'Back of the watch', rotor: 'On the rotor', free: 'Anywhere on the front', backFree: 'Anywhere on the back' },
   font: { block: 'Block capitals', serif: 'Serif', script: 'Italic (script is drawn as italic serif)', condensed: 'Condensed capitals', stencil: 'Stencil capitals', stacked: 'Stacked initials', ringed: 'Monogram in a circle' },
   technique: { printed: 'Printed', applied: 'Applied metal', engraved: 'Engraved', cutout: 'Cut through', enamel: 'Enamel-filled', glass: 'Under the glass' },
   size: { small: 'Small', medium: 'Medium', bold: 'Bold' },
@@ -207,7 +207,7 @@ export const MARK_OPTIONS = {
   relief: { auto: 'As it is made', flush: 'Flush', raised: 'Raised', sunk: 'Sunk' },
 };
 Object.assign(OPTIONS, {
-  engravingFont: { block: MARK_OPTIONS.font.block, serif: MARK_OPTIONS.font.serif, script: 'Script (drawn as italic serif)' }, engravingLayout: { straight: 'Straight lines', arc: 'Around the edge' },
+  engravingFont: { block: MARK_OPTIONS.font.block, serif: MARK_OPTIONS.font.serif, script: 'Script (drawn as italic serif)' }, engravingLayout: { straight: 'Straight lines', arc: 'On an arc' },
 });
 // `marks` is a list of up to MARKS_MAX marks, kept as JSON text so that every design value stays a plain value; `markImage` is the client's one logo.
 Object.assign(DEFAULT_DESIGN, { engraving2: '', engraving3: '', engravingFont: 'serif', engravingLayout: 'straight', marks: '', markImage: '' });
@@ -324,8 +324,19 @@ Object.assign(OPTIONS, {
   buckleFinish: { auto: 'Matched to the case', polished: 'Mirror polished', brushed: 'Brushed' },
   /** How much a strap narrows from the case to the buckle. A pull-through fabric strap never narrows. */
   strapTaper: { classic: 'Narrows by 2 mm', straight: 'Same width all along', strong: 'Narrows by 4 mm' },
+  /** The loops that hold the loose end of a strap: one sewn in place by the buckle, one free to slide. */
+  strapKeepers: { both: 'One fixed, one sliding', fixed: 'One fixed loop', sliding: 'One sliding loop', two: 'Two sliding loops' },
+  /** The holes the buckle's pin goes through: how many, and how far apart. */
+  strapHoles: { six: '6 holes, 6 mm apart', five: '5 holes, 7 mm apart', eight: '8 holes, 5 mm apart', ten: '10 holes, 4 mm apart' },
+  /** How far the loose end runs past the buckle, and how the end is cut. */
+  strapTail: { regular: 'Regular', short: 'Short', long: 'Long' },
+  strapTip: { pointed: 'Pointed', round: 'Round', square: 'Square' },
 });
-Object.assign(DEFAULT_DESIGN, { buckleShape: 'classic', buckleMetal: 'match', buckleFinish: 'auto', strapTaper: 'classic' });
+Object.assign(DEFAULT_DESIGN, { buckleShape: 'classic', buckleMetal: 'match', buckleFinish: 'auto', strapTaper: 'classic', strapKeepers: 'both', strapHoles: 'six', strapTail: 'regular', strapTip: 'pointed' });
+/** The pin holes of a strap: [count, millimetres apart]. */
+export const strapHolesOf = (d) => ({ five: [5, 7], eight: [8, 5], ten: [10, 4] }[d.strapHoles] ?? [6, 6]);
+/** How far the loose end runs past the buckle, in millimetres more or less than the usual cut. */
+export const strapTailOf = (d) => ({ short: -8, long: 10 }[d.strapTail] ?? 0);
 /** Buckle volume in cubic centimetres: a pin buckle is a small frame, a folding clasp carries two blades and a cover. */
 const BUCKLE_CC = { pin: 0.4, folding: 1.1, butterfly: 1.2, micro: 1.4, dive: 1.6 };
 /**
@@ -340,8 +351,9 @@ export function buckleOf(d) {
   const metal = !own ? caseMetal : coating !== 'none' ? 'steel-316l' : d.buckleMetal;
   const material = CASE_MATERIALS[metal] ?? CASE_MATERIALS['steel-316l'];
   const tone = !own && !CASE_MATERIALS[d.caseMaterial]?.metal ? 'dlc-black' : coating;
-  const color = { 'dlc-black': '#1b1c1f', 'pvd-gold': '#d9b45b', 'pvd-rose': '#d39c82' }[tone] ?? material.color;
-  const name = tone === 'none' ? material.name : `${OPTIONS.coating[tone].toLowerCase()} over ${material.name}`;
+  const tint = /^#[0-9a-f]{6}$/i.test(d.buckleTint ?? '') ? d.buckleTint : !own && /^#[0-9a-f]{6}$/i.test(d.caseTint ?? '') ? d.caseTint : ''; // free design: any colour, or the case's own
+  const color = tint || ({ 'dlc-black': '#1b1c1f', 'pvd-gold': '#d9b45b', 'pvd-rose': '#d39c82' }[tone] ?? material.color);
+  const name = tint ? `coloured coating over ${material.name}` : tone === 'none' ? material.name : `${OPTIONS.coating[tone].toLowerCase()} over ${material.name}`;
   const finish = d.buckleFinish && d.buckleFinish !== 'auto' ? d.buckleFinish : 'auto';
   return { type, metal, material, coating: tone, color, name, own: Boolean(own), finish, grams: Math.max(1, Math.round((BUCKLE_CC[type] ?? 0.4) * material.density)) };
 }
@@ -353,3 +365,15 @@ export function buckleWidthOf(d) {
   return d.lugWidth - ({ straight: 0, strong: 4 }[d.strapTaper] ?? 2);
 }
 // ---------- buckle and clasp (end) ----------
+
+// ---------- free design (begin): any colour on any part, placed details, editable standard texts (rules and drawing in details.js) ----------
+// Every default below is the watch as it was before the field existed: '' follows the catalogue.
+Object.assign(OPTIONS, {
+  /** How a freely coloured case is coated. Read only when caseTint holds a colour. */
+  caseTintKind: { cerakote: 'Ceramic coating (Cerakote)', pvd: 'Coloured PVD', lacquer: 'Lacquer', anodised: 'Anodised' },
+});
+/** Free colours, each an exact '#rrggbb' or '' (details.js TINTS says what each one colours). */
+export const TINT_DEFAULTS = { handTint: '', handTipTint: '', handLumeTint: '', secondsTint: '', markerTint: '', lumeTint: '', bezelTint: '', chapterTint: '', caseTint: '', crownTint: '', pusherTint: '', bridgeTint: '', rotorTint: '', stitchTint: '', liningTint: '', buckleTint: '' };
+// `details` is a list of placed decorative elements and `texts` a map of edited standard lines, both kept as JSON text.
+Object.assign(DEFAULT_DESIGN, { ...TINT_DEFAULTS, caseTintKind: 'cerakote', details: '', texts: '' });
+// ---------- free design (end) ----------

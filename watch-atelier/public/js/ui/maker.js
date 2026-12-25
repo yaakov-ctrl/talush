@@ -12,14 +12,27 @@ import { thread } from './thread.js';
 import { offerFacts } from './orders.js';
 import { profileForm } from './auth.js';
 import { countryName, countryList } from '../countries.js';
-import { orderPanel, howPaymentWorks, demoNote, photoPicker, photoRow, cash, DEMO_PAYMENT } from './order.js';
+import { orderPanel, howPaymentWorks, demoNote, cash, DEMO_PAYMENT } from './order.js';
 
 export function drawMakerWelcome(ctx) {
   ctx.root.replaceChildren(...pageHead('For watchmakers', 'Build watches clients have already designed', 'Every request is a checked, buildable specification. Send an offer. The client pays Trait, and Trait pays you as the client approves your work.').filter(Boolean),
     el('div', { class: 'actions' },
-      el('button', { type: 'button', class: 'btn primary', onclick: () => signIn('makers', 'maker') }, 'Watchmaker sign in'),
-      el('button', { type: 'button', class: 'btn line', onclick: () => signIn('makers', 'maker', 'join') }, 'Join as a watchmaker')),
-    session.user ? el('p', { class: 'sub' }, 'You are signed in as a client. Sign out to use a watchmaker account.') : '');
+      el('button', { type: 'button', class: 'btn primary', onclick: () => signIn('makers', 'maker', 'join') }, 'Join as a watchmaker'),
+      el('button', { type: 'button', class: 'btn line', onclick: () => signIn('makers', 'maker') }, 'Watchmaker sign in')),
+    session.user ? el('p', { class: 'sub' }, 'You are signed in as a client. Sign out to use a watchmaker account.') : '',
+    el('ol', { class: 'mk-steps' }, [
+      ['Join, and be checked', 'Tell us about your workshop. A person at Trait approves each workshop by hand. Until then you see no designs.'],
+      ['Read real requests', 'Each request is a full build sheet: every part, size and tolerance, already checked to fit and run.'],
+      ['Send a sealed offer', 'Your price, lead time and terms. Only the client sees it. Other watchmakers never do.'],
+      ['Build, and show your work', 'Drawing, movement, final photos: the client approves each step on the order page.'],
+      ['Be paid as you go', `The client pays Trait. Each payment is released to you when its step is approved, and reaches your bank ${RULES.payoutHoldDays} days later.`],
+    ].map(([title, about]) => el('li', {}, el('strong', {}, title), el('span', {}, about)))),
+    el('dl', { class: 'mk-facts' }, [
+      ['Trait’s fee', `${RULES.feePercent}% of each payment released to you. Joining and sending offers cost nothing.`],
+      ['Your page', 'Your story, your bench and your past work, on a page of your own that clients read before they choose.'],
+      ['If the client goes silent', `After you ship, the final payment is released ${RULES.autoConfirmDays} days later without their answer.`],
+      ['If something goes wrong', 'Either side can ask Trait to step in. Trait reads the whole record and decides.'],
+    ].map(([k, v]) => el('div', {}, el('dt', {}, k), el('dd', {}, v)))));
 }
 
 const METALS = {
@@ -38,6 +51,7 @@ const jobRow = (ctx, r, extra) => {
     el('div', { class: 'order-row-body' }, el('h3', {}, r.title), el('p', { class: 'spec-line' }, specLine(design)),
       el('p', { class: 'route' }, productionRoute(design).name),
       el('p', { class: 'meta' }, `${r.client?.name ?? 'Client'} · ${date(r.createdAt)}${r.reference ? ' · reference photo' : ''}${r.offersFrom?.length ? ` · offers asked from ${countryList(r.offersFrom)}` : ''}`),
+      r.askedForYou && el('p', {}, el('span', { class: 'badge badge--turn' }, 'This client asked for you by name')),
       extra, el('button', { type: 'button', class: 'btn small', onclick: () => openJob(ctx, r.id) }, 'Open the sheet')));
 };
 const offerNote = (r) => r.myQuote && el('p', {}, el('span', { class: 'badge badge--quoted' }, `Your offer: ${money(r.myQuote.price, r.myQuote.currency)}, ${r.myQuote.weeks} weeks`),
@@ -58,13 +72,19 @@ const sort = (list) => {
   };
 };
 
-async function withList(ctx, head, retry, show) {
+const waitingCard = () => el('section', { class: 'dash-now' }, el('h3', {}, 'Waiting to be verified'),
+  el('p', { class: 'meta' }, 'Trait approves each workshop by hand. Until then you cannot see requests. Use the time to build your page: it is what clients read before they choose, and it helps Trait know you.'),
+  el('div', { class: 'ord-buttons' }, el('a', { class: 'btn primary', href: '#mypage' }, 'Build my page'), el('a', { class: 'btn', href: '#workshop' }, 'Workshop details')));
+async function withList(ctx, head, retry, show, waiting) {
   ctx.root.replaceChildren(...head, loading('Fetching commissions…'));
   try {
     const list = await (await backend()).commissions.list();
     if (ctx.alive()) await show(list);
   } catch (e) {
-    if (ctx.alive()) ctx.root.replaceChildren(...head, failure(e, retry));
+    if (!ctx.alive()) return;
+    // A workshop Trait has not approved yet sees no designs. It is told so, and what it can do meanwhile.
+    if (session.user && !session.user.verified && /waiting to be verified/.test(e.message)) ctx.root.replaceChildren(...head, (waiting ?? waitingCard)());
+    else ctx.root.replaceChildren(...head, failure(e, retry));
   }
 }
 
@@ -133,21 +153,30 @@ export function drawDashboard(ctx) {
     const totals = moneyTotals([...s.active, ...s.completed, ...s.cancelled]);
     const heldWords = totals.length ? totals.map((t) => cash(t.held, t.currency)).join(' + ') : 'Nothing yet';
     const tile = (href, label, count, note) => el('a', { class: 'dash-tile', href: `#${href}` }, el('span', { class: 'dash-count' }, String(count)), el('span', { class: 'dash-label' }, label), note && el('span', { class: 'meta' }, note));
-    const now = turn.length ? el('section', { class: 'dash-now' }, el('h3', {}, 'Your turn'), el('div', { class: 'order-list' }, turn.map((r) => jobRow(ctx, r, orderNote(r)))))
-      : s.requests.length ? el('section', { class: 'dash-now' }, el('h3', {}, 'New requests'), el('p', { class: 'meta' }, `${s.requests.length} design${s.requests.length === 1 ? '' : 's'} waiting for your offer.`), el('a', { class: 'btn primary', href: '#requests' }, 'See the requests'))
-        : el('section', { class: 'dash-now' }, el('h3', {}, 'Nothing needs you right now'), el('p', { class: 'meta' }, 'New requests and messages appear here.'));
+    // Everything that wants the watchmaker's attention, most pressing first: a commission just won, steps to do, unread messages, new requests.
+    const won = s.active.filter((r) => r.order.step === 'deposit');
+    const parts = [
+      won.length && el('section', { class: 'dash-now dash-won' }, el('h3', {}, won.length === 1 ? `You won this commission: ${won[0].title}` : `You won ${won.length} commissions`),
+        el('p', { class: 'meta' }, 'The client accepted your offer. The deposit comes next: start once Trait holds it.'), el('div', { class: 'order-list' }, won.map((r) => jobRow(ctx, r, orderNote(r))))),
+      turn.length && el('section', { class: 'dash-now' }, el('h3', {}, 'Your turn'), el('div', { class: 'order-list' }, turn.map((r) => jobRow(ctx, r, orderNote(r))))),
+      unread.length && el('section', { class: 'dash-now' }, el('h3', {}, `${unread.reduce((sum, r) => sum + r.unread, 0)} unread message${unread.reduce((sum, r) => sum + r.unread, 0) === 1 ? '' : 's'}`), el('a', { class: 'btn primary', href: '#makers-messages' }, 'Read them')),
+      s.requests.length && el('section', { class: 'dash-now' }, el('h3', {}, 'New requests'), el('p', { class: 'meta' }, `${s.requests.length} design${s.requests.length === 1 ? '' : 's'} waiting for your offer.`), el('a', { class: 'btn primary', href: '#requests' }, 'See the requests')),
+      s.declined.length && el('p', { class: 'meta dash-lost' }, `${s.declined.length} of your offers went to another watchmaker. `, el('a', { href: '#orders' }, 'See them')),
+    ].filter(Boolean);
+    const now = parts.some((p) => p.tagName === 'SECTION') ? parts : [el('section', { class: 'dash-now' }, el('h3', {}, 'Nothing needs you right now'), el('p', { class: 'meta' }, 'New requests and messages appear here.')), ...parts];
     const where = !u.country && el('p', { class: 'country-ask', role: 'note' }, 'Your country is not given. Clients who choose a country will not see you. ', el('a', { href: '#workshop' }, 'Add your country'));
-    ctx.root.replaceChildren(...head, where || '', now,
+    ctx.root.replaceChildren(...head, where || '', ...now,
       el('div', { class: 'dash-tiles' },
         tile('requests', 'New requests', s.requests.length),
         tile('orders', 'My offers', s.sent.length, s.expired.length ? `${s.expired.length} expired` : null),
         tile('orders', 'Active builds', s.active.length, turn.length ? `${turn.length} waiting for you` : null),
         tile('orders', 'Completed', s.completed.length),
         tile('makers-messages', 'Messages', unread.reduce((sum, r) => sum + r.unread, 0), 'unread'),
-        tile('money', 'Money', heldWords, 'held by Trait for you')),
+        tile('money', 'Money', heldWords, 'held by Trait for you'),
+        tile('mypage', 'My page', 'Story', 'what clients read about you')),
       el('section', { class: 'order-group', id: 'makers-messages' }, el('h3', {}, 'Messages'),
         unread.length ? el('div', { class: 'order-list' }, unread.map((r) => jobRow(ctx, r, el('p', {}, newBadge(r))))) : empty('No unread messages.')));
-    ctx.root.querySelector('a[href="#makers-messages"]')?.addEventListener('click', (e) => { e.preventDefault(); ctx.root.querySelector('#makers-messages').scrollIntoView({ behavior: 'smooth' }); });
+    for (const a of ctx.root.querySelectorAll('a[href="#makers-messages"]')) a.addEventListener('click', (e) => { e.preventDefault(); ctx.root.querySelector('#makers-messages').scrollIntoView({ behavior: 'smooth' }); });
   });
 }
 
@@ -184,15 +213,15 @@ export function drawMoney(ctx) {
     const figure = (label, amount, currency, note) => el('div', { class: 'ord-figure' }, el('dt', {}, label), el('dd', {}, cash(amount, currency)), note && el('span', { class: 'meta' }, note));
     ctx.root.replaceChildren(...head, demoNote(provider), payout || '',
       ...(totals.length ? totals.map((t) => el('dl', { class: 'ord-money money-totals' },
-        figure('Held by Trait', t.held, t.currency, 'released when the client approves'), figure('Released to you', t.released, t.currency, 'on its way to your account'),
+        figure('Held by Trait', t.held, t.currency, 'released when the client approves'), figure('Released to you', t.released, t.currency, `sent to your bank ${RULES.payoutHoldDays} days after release`),
         figure('Paid out', t.paidOut, t.currency), figure('Still to be paid by clients', t.coming, t.currency))) : [empty('No payments yet. They appear here when a client accepts your offer.')]),
       el('p', { class: 'meta' }, `Trait keeps ${fee}% of each payment released to you. Amounts released and paid out are shown after that fee.`),
       ...orders.map((r) => el('section', { class: 'order-group money-order' },
         el('h3', {}, el('button', { type: 'button', class: 'quiet', onclick: () => openJob(ctx, r.id) }, r.title), ' ', el('span', { class: 'meta' }, orderLine(r, 'maker'))),
         el('ul', { class: 'ord-payments' }, r.order.money.payments.map((p) => el('li', { class: `ord-payment ord-payment--${p.state}` },
           el('span', { class: 'ord-payment-name' }, p.name), el('span', { class: 'ord-payment-amount' }, cash(p.amount, r.order.money.currency)),
-          el('span', { class: 'ord-payment-state' }, `${STATE[p.state] ?? p.state}${p.frozen ? ' · frozen by a dispute' : ''}`),
-          el('span', { class: 'meta ord-payment-rule' }, p.state === 'released' || p.state === 'paid_out' ? `You receive ${cash(p.amount - p.refunded - p.fee, r.order.money.currency)} after the ${r.order.money.feePercent}% fee.` : p.state === 'refunded' || p.state === 'void' ? '' : `Released ${p.releases}.`)))))));
+          el('span', { class: 'ord-payment-state' }, `${p.refunded && p.state !== 'refunded' ? `${cash(p.refunded, r.order.money.currency)} refunded to the client · ${cash(p.amount - p.refunded, r.order.money.currency)} ${(STATE[p.state] ?? p.state).toLowerCase()}` : STATE[p.state] ?? p.state}${p.frozen ? ' · frozen by a dispute' : ''}`),
+          el('span', { class: 'meta ord-payment-rule' }, p.state === 'released' || p.state === 'paid_out' ? `${cash(p.amount - p.refunded, r.order.money.currency)} less the ${r.order.money.feePercent}% fee (${cash(p.fee, r.order.money.currency)}): you receive ${cash(p.amount - p.refunded - p.fee, r.order.money.currency)}.` : p.state === 'refunded' || p.state === 'void' ? '' : `Released ${p.releases}.`)))))));
   });
 }
 
@@ -239,7 +268,7 @@ function quoteForm(r, done) {
   field('Offer valid until', el('input', { name: 'validUntil', type: 'date', min: day(0), max: day(RULES.offerDays), required: true, value: t.validUntil && t.validUntil >= day(0) ? t.validUntil : day(30) })),
   field('Drawing fee if the client cancels, optional', el('input', { name: 'designFee', type: 'number', min: 0, step: 'any', value: t.designFee ? t.designFee / 100 : '' }), false, `Kept from the deposit if the client cancels after your drawing and before approving it. At most ${RULES.designFeeMax}% of the price.`),
   field('What is included', el('textarea', { name: 'included', class: 'plain-text', rows: 2, maxlength: 400, placeholder: 'Box, papers, strap, buckle, engraving…' }, t.included ?? ''), true),
-  field('Shipping', el('input', { name: 'shipping', maxlength: 200, placeholder: 'Carrier and service. Always insured, with a signature.', value: t.shipping ?? '' }), true),
+  field('Shipping', el('input', { name: 'shipping', maxlength: 200, required: true, placeholder: 'Carrier and service. Always insured, with a signature.', value: t.shipping ?? '' }), true),
   field('If the client cancels after the drawing is approved', el('textarea', { name: 'cancelTerms', class: 'plain-text', rows: 2, maxlength: 400, placeholder: 'For example: parts already ordered and hours worked are not refunded.' }, t.cancelTerms ?? ''), true, 'Shown to the client before they accept. Trait decides by these terms.'),
   field('Reservations and confirmations', el('textarea', { name: 'notes', class: 'plain-text', rows: 3, maxlength: 400 }, q?.notes ?? ''), true, 'Say what you would change, what you must verify first, and how you handle the open points on the sheet.'),
   el('label', { class: 'check wide' }, el('input', { type: 'checkbox', name: 'confirmed', required: true }), 'I have read the watchmaker’s sheet and can make this watch, or have written my reservations above'),
@@ -296,7 +325,8 @@ export async function drawJob(ctx) {
       r.myQuote ? [el('p', { class: 'meta' }, r.myQuote.expired ? 'This offer has passed its date. Send it again to confirm it.' : 'This is what the client sees. Sending the form again replaces it.'), offerFacts(r.myQuote)]
         : el('p', { class: 'meta' }, 'Only the client sees your offer. Other watchmakers never do. A question first? Write to the client below.'),
       demoNote(r.payments),
-      quoteForm(r, () => load('Your offer has been sent to the client.')),
+      r.myQuote ? el('details', { class: 'ord-more job-revise', open: r.myQuote.expired }, el('summary', {}, r.myQuote.expired ? 'Send the offer again' : 'Change my offer'), quoteForm(r, () => load('Your offer has been sent to the client.')))
+        : quoteForm(r, () => load('Your offer has been sent to the client.')),
       howPaymentWorks({ terms: r.myQuote?.terms ?? { deposit: RULES.deposit.usual, progress: RULES.progress.usual, final: 100 - RULES.deposit.usual - RULES.progress.usual }, currency: r.myQuote?.currency, total: r.myQuote ? Math.round(r.myQuote.price * 100) : 0, feePercent: r.feePercent, provider: r.payments, role: 'maker' }))
       : el('section', { class: 'job-stage job-stage--lost' }, el('h3', {}, 'Not selected'),
         el('p', {}, 'The client chose another watchmaker for this commission. Your offer and the conversation are closed, and the client’s reference photo is no longer shown.'));
@@ -304,31 +334,10 @@ export async function drawJob(ctx) {
     ctx.root.replaceChildren(back(), ...head, status,
       el('div', { class: 'sheet job-sheet' },
         el('div', { class: 'sheet-art' }, svg(renderTop(design), 'portrait'), referenceFigure(r.reference)),
-        el('div', {}, sheetFacts, work)),
-      ...spec, talk.node);
+        el('div', {}, sheetFacts, work, talk.node)),
+      ...spec);
   }
   await load();
-}
-
-/** Photos of past work, with a caption each. Clients see them on your offers. */
-function portfolioEditor(ctx) {
-  const status = statusLine(), grid = el('div', { class: 'offer-work' });
-  const picker = photoPicker(1, 'Choose a photo');
-  const caption = el('input', { maxlength: 80, placeholder: 'A caption: what it is, and when', 'aria-label': 'Caption' });
-  const draw = (list) => grid.replaceChildren(...(list.length ? list.map((w) => el('figure', {}, photoRow([w]), el('figcaption', { class: 'meta' }, w.caption || 'No caption'),
-    el('button', { type: 'button', class: 'quiet', onclick: (e) => busyWhile(e.target, status, async () => draw(await (await backend()).portfolio.remove(w.id))) }, 'Remove')))
-    : [el('p', { class: 'meta' }, 'No photos yet.')]));
-  backend().then((api) => api.portfolio.list()).then((list) => { if (ctx.alive()) draw(list); }).catch((e) => { status.textContent = e.message; });
-  const add = el('button', { type: 'button', class: 'btn small', onclick: () => busyWhile(add, status, async () => {
-    if (picker.busy()) throw new Error('The photo is still being added. Please wait a moment.');
-    const [id] = picker.ids();
-    if (!id) throw new Error('Choose a photo first.');
-    draw(await (await backend()).portfolio.add(id, caption.value));
-    picker.clear();
-    caption.value = '';
-  }) }, 'Add to my profile');
-  return el('section', { class: 'profile-card' }, el('h3', {}, 'Past work'), el('p', { class: 'meta' }, `Up to ${RULES.portfolio} photos. Clients you send an offer to can see them.`),
-    grid, el('div', { class: 'portfolio-add' }, picker.node, caption, add), status);
 }
 
 /** Specialities, years, and whether you are taking work. */
@@ -370,7 +379,9 @@ export function drawWorkshop(ctx) {
     el('section', { class: 'profile-card' }, el('h3', {}, 'Your details'),
       u.email && el('p', { class: 'meta' }, `Signed in as ${u.email}. The address cannot be changed here.`),
       profileForm(u, () => ctx.go('workshop'))),
-    detailsForm(ctx), portfolioEditor(ctx),
+    detailsForm(ctx),
+    el('section', { class: 'profile-card' }, el('h3', {}, 'My page'), el('p', { class: 'meta' }, 'Your story, your portrait, your bench and your past work, on a page of your own. Clients read it before they choose.'),
+      el('a', { class: 'btn primary', href: '#mypage' }, 'Build my page')),
     demo ? el('p', { class: 'ord-demo', role: 'note' }, DEMO_PAYMENT) : '',
     el('button', { type: 'button', class: 'btn small profile-signout', onclick: () => ctx.signOut() }, 'Sign out'));
 }

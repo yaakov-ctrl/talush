@@ -62,3 +62,65 @@ reports, item by item, what it verified in a real browser and what it could not.
 27. The watch pictures must have the depth of the photo-quality pictures made in chat.
     Photo-quality pictures for the starting designs are being generated into
     public/img/watches/ (index.json maps id to file); use them where they exist.
+
+## G. Added later by the client (items 28 onward, in the order given)
+28. Brand name chosen: "Trait". Type direction: "think about Swatch... more new age, not old
+    cigar". Light AND dark mode. Simple, intuitive, minimum confusion, "not a bunch of words
+    and colors".
+29. Zoom "really in" on the watch.
+30. Product page: click the watch itself to change that part. "Similar ideas" prominent.
+31. Chat must not assume 18K gold or any tier; ask or assume a sound middle and say so. Size is
+    flexible. Every component goes through a process once the look is agreed (movement origin
+    Swiss / Japanese / Chinese, etc.).
+32. Colours: say a colour, then play with it smartly. Not "7 million bullets of colour".
+33. The site must say with "super clarity": the system makes sure the watch can really be
+    produced, and verified watchmakers send proposals.
+34. Home page was "way too boring, no watch photos": photo-led, exciting.
+35. My designs: one card per watch, versions inside. "Keep the same logic on versions, it is
+    good."
+36. Movement in plain words: how it runs (battery / automatic / hand-wound) and where it is
+    made (Switzerland, Japan, China...). "Must be like this."
+37. Every component shows what watch buyers actually care about (research it). "Add
+    everything. Don't decide over yourself. Edit smartly so it's not overwhelming."
+38. Watchmakers are "reliable and verified", from all over the world; the client chooses where
+    offers come from.
+39. Engraving on the side, the back, the dial (logo or sign). "They need to see how that
+    looks." "I need to see exactly 100% how that's going to look." The chat never says "Done"
+    for something that is not drawn.
+40. Knock-on effects: "put the crown on top" must consider the strap and the top. "Adjust,
+    come up with ideas, ask questions."
+41. 3D: tilt up and down, move, full screen; click parts in 3D; a way to just look with no
+    highlights ("give me this option to choose how to look").
+42. The buckle must be changeable.
+43. Home copy: "Short! Catchy!" Three points: design anything; it works (every part checked);
+    it gets made (by verified professionals).
+44. "Save to my designs" button in a clear place; clicking it starts a new collection (card).
+45. Personalisation: more options; a W on the front with NO plate below; "Can I describe it?";
+    the crown-end engraving must look real (sunk into a flat end, upright, centred). Two
+    attempts were rejected: "This is not a fix."
+46. Watchmaker side: complete logic aligned with what the customer sees; communication;
+    payment and when it goes through; trust on one side, security on the other; the watchmaker
+    uploads his work process; the customer talks to him through the site.
+47. The facts strip note row "is a mess": tidy.
+48. Why is the 3D less real than the home-page photos? Wants: download a "super high-quality
+    photo similar to the homepage" of the design to share and get feedback; and see the design
+    at that quality on the product page after changes.
+49. Every watchmaker has a page about himself that he builds: own picture, workshop pictures,
+    experience, story text; inspired by how serious watchmakers present themselves.
+50. Full flexibility: "I do [not want] fixed colours, fixed stuff. Just give all the options."
+    "Full flexibility as long as it's doable for the watchmaker. In anything." Failures seen:
+    white tooth-shaped inlays on the case side (got a zigzag engraving + note); purple hands
+    (drawn blue); numbers as lions (kept numerals); a lion drawing on the dial (drew a crown
+    as stand-in: never use stand-ins); crystals (dumped into a note, then swapped for lab
+    diamonds); "one blue crystal, one white" alternating (not drawn).
+51. Ideas "very limited, need to be much more creative" (white sporty watch with a wild touch
+    of colours only coloured the hands and stitching). "Bolder" must be visibly bold.
+52. "Remove the quartz and 100 m, don't replace it with anything": the chat talked about the
+    movement and removed nothing. Every printed text is removable. The chat must never ignore
+    a request.
+53. Caseback "Yoav & Noam 2026" was cut off on the arc ("oav & Noam 202") while the chat said
+    it was fine. Text always fits; the chat checks the real result.
+54. Chat replies: no unrelated lines (the wrist-size sentence after unrelated requests), short,
+    and say whether a limit is the drawing's or physics'.
+55. Still unanswered by us: "My backpack is 400" (meaning unclear); the domain for "Trait";
+    hosting is free while testing, pay only when live.

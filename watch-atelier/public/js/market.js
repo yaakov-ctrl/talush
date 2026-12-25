@@ -256,6 +256,7 @@ export function addUpload(db, user, { id = uid(), mime, size, url }) {
  * An image is private. Its owner always sees it. A reference photo: verified watchmakers while the commission is open,
  * then only the chosen one. A photo in a conversation or on a milestone: the two people in that conversation, and Trait.
  * A photo of past work on a watchmaker's profile: clients that watchmaker has written or made an offer to, and Trait.
+ * A photo on a watchmaker's published page: any signed-in client, and Trait. Never other watchmakers, never the public.
  */
 export function getUpload(db, user, id) {
   signedIn(user);
@@ -264,6 +265,7 @@ export function getUpload(db, user, id) {
     || (user.role === 'owner' && Boolean(upload.at || upload.pf))
     || (user.role === 'maker' && db.commissions.some((c) => c.referenceId === upload.id && keepsAccess(db, c, user)))
     || (upload.at && inThread(db, user, upload.at))
+    || (upload.pf && user.role === 'client' && pageVisible(db, db.users.find((u) => u.id === upload.pf)))
     || (upload.pf && user.role === 'client' && db.commissions.some((c) => c.clientId === user.id && (c.quotes.some((q) => q.makerId === upload.pf) || Object.hasOwn(c.threads, upload.pf)))));
   return allowed ? upload : fail(404, 'Image not found');
 }
@@ -297,10 +299,12 @@ const offersFrom = (c) => (Array.isArray(c.offersFrom) ? c.offersFrom.filter((co
 /** A watchmaker with no country on file matches only "anywhere". */
 const inRegion = (c, user) => { const from = offersFrom(c); return !from.length || from.includes(countryCode(user.country)); };
 const hasThread = (c, key) => Object.hasOwn(c.threads, key) && c.threads[key].length > 0;
+/** The client asked this watchmaker by name, from their page. They see the request whatever countries were chosen. */
+const invited = (c, user) => Array.isArray(c.invited) && c.invited.includes(user.id);
 function canSee(db, c, user) {
   if (user.role === 'client') return c.clientId === user.id;
   if (user.role !== 'maker') return false; // Trait's own account reads orders through the owner functions only
-  return isVerified(db, user) && (Boolean(myQuote(c, user)) || (c.status === 'open' && (inRegion(c, user) || hasThread(c, user.id))));
+  return isVerified(db, user) && (Boolean(myQuote(c, user)) || (c.status === 'open' && (inRegion(c, user) || hasThread(c, user.id) || invited(c, user))));
 }
 /** Check a client's choice of countries. Nothing, 'anywhere' or an empty list means anywhere. */
 function regionList(value) {
@@ -317,7 +321,7 @@ const makerFacts = (db, makerId) => {
   return {
     makerCountry: countryCode(maker?.country), makerVerified: Boolean(maker?.verified) && db.openMakers !== true, makerAbout: text(maker?.bio, 600),
     makerYears: Number.isInteger(maker?.years) ? maker.years : null, makerSpecialities: Array.isArray(maker?.specialities) ? maker.specialities : [],
-    makerAvailability: availability(maker), makerWork: portfolioOf(db, maker),
+    makerAvailability: availability(maker), makerWork: portfolioOf(db, maker), makerPage: pageVisible(db, maker),
   };
 };
 /** Photos and new messages: the client, and makers while it is open; after the award only the chosen maker. */
@@ -345,11 +349,14 @@ function view(db, c, user) {
         const maker = db.users.find((u) => u.id === key);
         return { makerId: key, maker: maker?.workshop || maker?.name || 'Watchmaker', ...makerFacts(db, key), unread: unreadIn(c, key, user) };
       }),
-    } : { myQuote: myQuote(c, user) ? quoteView(myQuote(c, user)) : null, unread: unreadIn(c, user.id, user) }),
-    acceptedQuoteId: c.acceptedQuoteId ?? null, offersFrom: offersFrom(c), ...(db.openMakers === true && { openMakers: true }),
+    } : { myQuote: myQuote(c, user) ? quoteView(myQuote(c, user)) : null, unread: unreadIn(c, user.id, user), ...(invited(c, user) && { askedForYou: true }) }),
+    acceptedQuoteId: c.acceptedQuoteId ?? null, offersFrom: offersFrom(c), ...(client && c.invited?.length && { invited: db.users.find((u) => u.id === c.invited[0])?.workshop || db.users.find((u) => u.id === c.invited[0])?.name || 'A watchmaker' }), ...(db.openMakers === true && { openMakers: true }),
     order: party ? orderView(db, c) : null, payments: settings(db).provider, feePercent: settings(db).feePercent,
   });
 }
+
+/** Names the studio gives a first sketch. A commission needs a name of its own. */
+export const PLACEHOLDER_NAMES = /^(your words|untitled(?: piece| watch)?|my watch|new watch|watch)$/i;
 
 export function createCommission(db, user, body) {
   as(user, 'client');
@@ -359,6 +366,19 @@ export function createCommission(db, user, body) {
   if (errors.length) fail(422, `This design cannot be made: ${errors[0].message}`);
   if (db.commissions.filter((c) => c.clientId === user.id).length >= LIMITS.commissions) fail(409, 'You have reached the limit of commissions');
   const from = regionList(body.offersFrom);
+  const title = text(body.title, 60) || 'Untitled piece';
+  if (body.title !== undefined && PLACEHOLDER_NAMES.test(text(body.title, 60))) fail(400, 'Give this watch a name of its own before you send it: the watchmakers will know it by that name');
+  const counts = makerCounts(db);
+  if (from.length && body.wait !== true && !body.invite && !from.some((code) => counts.countries[code])) {
+    fail(409, 'No watchmaker in the countries you chose can send offers yet. Choose Anywhere, or send it anyway and wait');
+  }
+  // A watchmaker asked for by name must be one whose page the client can read.
+  let invite = [];
+  if (body.invite !== undefined && body.invite !== null) {
+    const maker = db.users.find((u) => u.id === body.invite && u.role === 'maker');
+    if (!maker || !isVerified(db, maker)) fail(400, 'That watchmaker cannot be asked right now');
+    invite = [maker.id];
+  }
   let referenceId = null;
   if (body.reference) {
     // Accepts the id or the url returned by upload(), and only for the client's own image.
@@ -367,11 +387,11 @@ export function createCommission(db, user, body) {
     referenceId = upload.id;
   }
   const c = {
-    id: uid(), clientId: user.id, createdAt: now(), status: 'open', title: text(body.title, 60) || 'Untitled piece',
-    notes: text(body.notes, 500), design, referenceId, quotes: [], acceptedQuoteId: null, threads: {}, offersFrom: from,
+    id: uid(), clientId: user.id, createdAt: now(), status: 'open', title,
+    notes: text(body.notes, 500), design, referenceId, quotes: [], acceptedQuoteId: null, threads: {}, offersFrom: from, ...(invite.length && { invited: invite }),
   };
   db.commissions.unshift(c);
-  event(db, c, 'commission.created', user);
+  event(db, c, 'commission.created', user, invite.length ? { invited: invite[0] } : {});
   return view(db, c, user);
 }
 
@@ -422,12 +442,13 @@ export const RULES = {
   finalMin: 20, // % that must stay for the final payment, held until delivery
   designFeeMax: 10, // % of the price a watchmaker may keep for the drawing if the client cancels before approving it
   payDays: 7, reviewDays: 7, // how long a client has to pay or to answer before Trait is alerted
+  payoutHoldDays: 3, // days a released payment waits before it is sent to the watchmaker's bank, so a dispute can still stop it. Server: PAYOUT_HOLD_DAYS.
   autoConfirmDays: 21, // days after shipping when delivery is confirmed without the client (the only automatic release)
   offerDays: 180, // an offer can be valid at most this long
   maxPhotos: 4, questions: 5, changes: 20, updates: 20, portfolio: 8,
 };
 /** Settings the server (or the browser demo) hangs on the data without storing them: fee, payment provider, payout rule. */
-const settings = (db) => ({ feePercent: RULES.feePercent, provider: 'demo', requirePayout: false, mail: false, ...(db.config ?? {}) });
+const settings = (db) => ({ feePercent: RULES.feePercent, provider: 'demo', requirePayout: false, mail: false, payoutHoldDays: RULES.payoutHoldDays, ...(db.config ?? {}) });
 
 const DAY = 864e5;
 const whole = (v) => (typeof v === 'number' || (typeof v === 'string' && v.trim() !== '') ? Number(v) : NaN);
@@ -482,7 +503,7 @@ export function quoteCommission(db, user, id, body) {
   as(user, 'maker');
   const c = findCommission(db, user, id);
   if (c.status !== 'open') fail(409, 'This commission is closed');
-  if (!inRegion(c, user)) fail(403, 'The client now asks for offers from other countries, so your offer cannot be changed');
+  if (!inRegion(c, user) && !invited(c, user)) fail(403, 'The client now asks for offers from other countries, so your offer cannot be changed');
   if (settings(db).requirePayout && !user.payout?.ready) fail(409, 'Set up your payouts first, so that you can be paid');
   const price = whole(body?.price), weeks = whole(body?.weeks);
   if (!(price > 0 && price < 1e7)) fail(400, 'Invalid price');
@@ -523,7 +544,7 @@ export function acceptQuote(db, user, id, quoteId) {
     payments: PAYMENTS.filter((key) => amounts[key] > 0).map((key) => ({ id: uid(), key, amount: amounts[key], state: 'not_due', refunded: 0, fee: 0 })),
     ledger: [], changes: [],
   };
-  say(c, `Offer accepted: ${quote.maker}, ${money(total, quote.currency)}, ${quote.weeks} weeks.`);
+  say(c, `Offer accepted: ${quote.maker}, ${money(total, quote.currency)}, ${weeksOf(quote.weeks)}.`);
   event(db, c, 'offer.accepted', user, { quote: quoteId, total, currency: quote.currency }, ['maker']);
   advance(db, c);
   return view(db, c, user);
@@ -559,12 +580,21 @@ const PAYMENTS = ['deposit', 'progress', 'final'];
 const PAYMENT_NAMES = { deposit: 'Deposit', progress: 'Second payment', final: 'Final payment' };
 const WHEN_RELEASED = {
   deposit: 'when the client approves the drawing',
-  progress: 'as soon as it is paid: the client approved the movement and case first',
+  progress: 'at once when it is paid. It is only asked for after the client approves the movement and case',
   final: `when the client confirms delivery, or ${RULES.autoConfirmDays} days after shipping`,
+};
+/** What the conversation says when a step is finished: a whole sentence, not a label. */
+const DONE = {
+  drawing: 'The watchmaker sent the technical drawing.', drawing_ok: 'The client approved the drawing.', parts: 'The parts are ordered.',
+  case_dial: 'The case and dial are finished.', movement: 'The movement is fitted and regulated.', movement_ok: 'The client approved the movement and case.',
+  assembly: 'The watch is assembled.', final_photos: 'The watchmaker sent the final photos.', final_ok: 'The client approved the final photos.',
 };
 const stepIndex = (key) => STEPS.findIndex((s) => s.key === key);
 const payment = (o, key) => o.payments.find((p) => p.key === key);
-const money = (amount, currency) => `${(amount / 100).toLocaleString('en-US', { minimumFractionDigits: amount % 100 ? 2 : 0, maximumFractionDigits: 2 })} ${currency}`;
+const SIGNS = { USD: '$', EUR: '€', ILS: '₪' };
+/** Money in words, written as the pages write it: €450, CHF 4,200. */
+const money = (amount, currency) => `${SIGNS[currency] ?? `${currency} `}${(amount / 100).toLocaleString('en-US', { minimumFractionDigits: amount % 100 ? 2 : 0, maximumFractionDigits: 2 })}`;
+const weeksOf = (n) => `${n} ${n === 1 ? 'week' : 'weeks'}`;
 const disputed = (o) => o.dispute?.status === 'open';
 /** A step with nothing to do is passed over: a payment of nothing, and the approval that only exists to trigger it. */
 const skipped = (o, s) => (s.kind === 'pay' && !payment(o, s.pay)) || (Boolean(s.needs) && !payment(o, s.needs));
@@ -624,6 +654,7 @@ function release(db, c, p) {
   p.releasedAt = now();
   p.fee = Math.round(net * o.feePercent / 100);
   delete p.frozen;
+  delete p.recalled;
   entry(o, 'release', p, net - p.fee);
   if (p.fee) entry(o, 'fee', p, p.fee);
   say(c, `${PAYMENT_NAMES[p.key]} released to the watchmaker: ${money(net - p.fee, o.currency)}${p.fee ? ` after Trait’s ${o.feePercent}% fee` : ''}.`);
@@ -639,6 +670,22 @@ function refund(db, c, p, amount, why) {
   event(db, c, 'money.refunded', null, { payment: p.id, key: p.key, amount, currency: o.currency, why }, ['client']);
 }
 const held = (o) => o.payments.filter((p) => p.state === 'held');
+/**
+ * A payment released to the watchmaker but not yet sent to their bank is taken back into Trait's hands when a dispute
+ * opens: it is still within reach, so Trait can still decide about it. If the order goes on, it is released again.
+ */
+function recall(db, c, p) {
+  const o = c.order;
+  if (p.state !== 'released' || p.transferRef) return;
+  entry(o, 'recall', p, p.amount - p.refunded - p.fee, 'Dispute opened before it was paid out');
+  if (p.fee) entry(o, 'fee_back', p, p.fee);
+  p.state = 'held';
+  p.fee = 0;
+  p.recalled = true;
+  delete p.releasedAt;
+  say(c, `${PAYMENT_NAMES[p.key]} taken back into Trait’s hands until the dispute is decided: ${money(p.amount - p.refunded, o.currency)}.`);
+  event(db, c, 'money.recalled', null, { payment: p.id, key: p.key, amount: p.amount - p.refunded, currency: o.currency }, ['maker']);
+}
 
 /** What the order's money looks like right now. Both sides are given exactly this. */
 function moneyView(o) {
@@ -652,7 +699,7 @@ function moneyView(o) {
     toMaker: sum(gone, (p) => p.amount - p.refunded - p.fee), frozen: o.payments.some((p) => p.frozen),
     payments: o.payments.map((p) => ({
       id: p.id, key: p.key, name: PAYMENT_NAMES[p.key], amount: p.amount, state: p.state, refunded: p.refunded, fee: p.fee, frozen: Boolean(p.frozen),
-      releases: WHEN_RELEASED[p.key], paidAt: p.paidAt ?? null, releasedAt: p.releasedAt ?? null, paidOutAt: p.paidOutAt ?? null,
+      net: p.amount - p.refunded - p.fee, releases: WHEN_RELEASED[p.key], paidAt: p.paidAt ?? null, releasedAt: p.releasedAt ?? null, paidOutAt: p.paidOutAt ?? null,
     })),
     ledger: o.ledger.map(({ id, at, type, key, amount, note }) => ({ id, at, type, key, amount, ...(note && { note }) })),
   };
@@ -689,7 +736,8 @@ function orderView(db, c) {
   });
   const maker = db.users.find((u) => u.id === o.makerId);
   return {
-    makerId: o.makerId, maker: maker?.workshop || maker?.name || 'Watchmaker', acceptedAt: o.acceptedAt, terms: o.terms, weeks: o.weeks,
+    makerId: o.makerId, maker: maker?.workshop || maker?.name || 'Watchmaker', makerPage: pageVisible(db, maker), acceptedAt: o.acceptedAt, terms: o.terms, weeks: o.weeks,
+    review: o.review ? { rating: o.review.rating, text: o.review.text, at: o.review.at, reply: o.review.reply ?? null, ...(o.review.hidden && { hidden: true }) } : null,
     step: STEPS[o.at].key, steps, next: nextAction(o), money: moneyView(o), shipBy: o.shipBy, shipping: o.shipping ?? null,
     revision: o.revision, warrantyUntil: o.warrantyUntil ?? null,
     changes: o.changes, dispute: o.dispute ?? null, cancelled: o.cancelled ?? null,
@@ -752,7 +800,7 @@ export function postStep(db, user, id, body) {
     rec.by = 'maker';
     if (shipping) o.shipping = { ...shipping, at: now() };
     say(c, s.shipping ? `Shipped with ${shipping.carrier}, tracking ${shipping.tracking}, insured for ${money(shipping.insuredValue, o.currency)}.`
-      : s.readings ? `Testing done: ${readings.rate >= 0 ? '+' : ''}${readings.rate} s/day${readings.waterBar ? `, water tested to ${readings.waterBar} bar` : ''}.` : `${s.label}.`);
+      : s.readings ? `Testing done: ${readings.rate >= 0 ? '+' : ''}${readings.rate} s/day${readings.waterBar ? `, water tested to ${readings.waterBar} bar` : ''}.` : DONE[s.key] ?? `${s.label}.`);
     advance(db, c);
   }
   return view(db, c, user);
@@ -768,7 +816,7 @@ export function reviewStep(db, user, id, body) {
   if (body?.approve === true) {
     rec.doneAt = now();
     rec.by = 'client';
-    say(c, `${s.label}.`);
+    say(c, DONE[s.key] ?? `${s.label}.`);
     event(db, c, 'step.approved', user, { step: s.key }, ['maker']);
     if (s.release) release(db, c, payment(o, s.release));
     advance(db, c);
@@ -866,7 +914,8 @@ export function moneyOps(db) {
       const base = { orderId: c.id, paymentId: p.id, key: p.key, currency: o.currency, chargeRef: p.ref ?? '', destination: maker?.payout?.accountId ?? null };
       if (p.refunded > (p.refundSent ?? 0)) ops.push({ ...base, kind: 'refund', amount: p.refunded - (p.refundSent ?? 0), idempotencyKey: `${p.id}:refund:${p.refundSent ?? 0}` });
       const net = p.amount - p.refunded - p.fee;
-      if (p.state === 'released' && !p.transferRef && net > 0) ops.push({ ...base, kind: 'release', amount: net, idempotencyKey: `${p.id}:release` });
+      const waits = disputed(o) || (Date.parse(p.releasedAt) || 0) + settings(db).payoutHoldDays * DAY > clock();
+      if (p.state === 'released' && !p.transferRef && net > 0 && !waits) ops.push({ ...base, kind: 'release', amount: net, idempotencyKey: `${p.id}:release` });
       if (p.state === 'released' && p.transferRef) ops.push({ ...base, kind: 'payout', amount: net, transferRef: p.transferRef, releasedAt: p.releasedAt });
     }
   }
@@ -906,7 +955,7 @@ export function proposeChange(db, user, id, body) {
   const change = { id: uid(), by: user.role, text: words, status: 'asked', createdAt: now() };
   if (user.role === 'maker') Object.assign(change, priced(body), { status: 'priced' });
   o.changes.push(change);
-  say(c, `${user.role === 'maker' ? 'The watchmaker proposed' : 'The client asked for'} a change: ${words}${change.status === 'priced' ? ` (${money(change.price, o.currency)}, ${change.weeks} extra weeks)` : ''}`);
+  say(c, `${user.role === 'maker' ? 'The watchmaker proposed' : 'The client asked for'} a change: ${words}${change.status === 'priced' ? ` (${money(change.price, o.currency)}, ${weeksOf(change.weeks)} more)` : ''}`);
   event(db, c, 'change.proposed', user, { change: change.id }, [user.role === 'maker' ? 'client' : 'maker']);
   return view(db, c, user);
 }
@@ -926,7 +975,7 @@ export function answerChange(db, user, id, changeId, body) {
   if (body?.withdraw === true && change.by === user.role) close('withdrawn', 'The change request was withdrawn.');
   else if (change.status === 'asked' && user.role === 'maker') {
     if (body?.decline === true) close('declined', 'The watchmaker cannot make this change.');
-    else { Object.assign(change, priced(body), { status: 'priced' }); say(c, `The watchmaker priced the change: ${money(change.price, o.currency)}, ${change.weeks} extra weeks.`); }
+    else { Object.assign(change, priced(body), { status: 'priced' }); say(c, `The watchmaker priced the change: ${money(change.price, o.currency)}${change.weeks ? ` and ${weeksOf(change.weeks)} more` : ', no extra time'}.`); }
   } else if (change.status === 'priced' && user.role === 'client') {
     if (body?.accept === true) {
       const last = payment(o, 'final');
@@ -935,7 +984,7 @@ export function answerChange(db, user, id, changeId, body) {
       o.total += change.price;
       if (o.shipBy && change.weeks) o.shipBy = new Date(Date.parse(o.shipBy) + change.weeks * 7 * DAY).toISOString();
       o.weeks += change.weeks;
-      close('accepted', `Change accepted by both: ${money(change.price, o.currency)} added to the final payment${change.weeks ? `, ${change.weeks} more weeks` : ''}.`);
+      close('accepted', `Change accepted by both: ${money(change.price, o.currency)} added to the final payment${change.weeks ? `, ${weeksOf(change.weeks)} more` : ''}.`);
     } else if (body?.accept === false) close('declined', 'The client declined the change. The order goes on as agreed.');
     else fail(400, 'Accept or decline the change');
   } else fail(403, 'It is not your turn on this change request');
@@ -954,10 +1003,11 @@ function closeOrder(db, c, by, why, words) {
 }
 function openCase(db, c, user, kind, why) {
   const o = c.order;
+  for (const p of o.payments) recall(db, c, p);
   for (const p of held(o)) p.frozen = true;
   o.dispute = { id: uid(), kind, by: user.role, reason: why, at: now(), status: 'open', frozen: held(o).reduce((sum, p) => sum + p.amount - p.refunded, 0) };
   const who = user.role === 'maker' ? 'The watchmaker' : user.role === 'client' ? 'The client' : 'The payment provider';
-  say(c, `${who} ${kind === 'cancel' ? 'asked to cancel' : 'opened a dispute'}: ${why} Trait will look into it. Held payments are frozen.`);
+  say(c, `${who} ${kind === 'cancel' ? 'asked to cancel' : 'opened a dispute'}: ${why} Trait will look into it. ${o.dispute.frozen ? `${money(o.dispute.frozen, o.currency)} is frozen until it decides.` : 'No money is held right now.'}`);
   event(db, c, 'dispute.opened', user.id ? user : null, { kind, reason: why, frozen: o.dispute.frozen }, ['owner', ...(user.role === 'maker' ? ['client'] : user.role === 'client' ? ['maker'] : ['client', 'maker'])]);
 }
 
@@ -1010,7 +1060,7 @@ const ownerCase = (db, c) => {
   const quote = c.quotes.find((q) => q.id === c.acceptedQuoteId);
   return copy({
     id: c.id, title: c.title, notes: c.notes, design: c.design, status: c.status, createdAt: c.createdAt, client: person(c.clientId), maker: person(o.makerId),
-    quote: quote ? quoteView(quote) : null, order: orderView(db, c), messages: messageList(db, c.threads[o.makerId] ?? []),
+    quote: quote ? quoteView(quote) : null, order: orderView(db, c), messages: messageList(db, c.threads[o.makerId] ?? [], true),
   });
 };
 
@@ -1032,6 +1082,18 @@ export function ownerOrder(db, user, id) {
   return ownerCase(db, c);
 }
 
+/** Trait writes a line into the order's conversation. Both sides read it there, marked as Trait's. */
+export function ownerNote(db, user, id, body) {
+  as(user, 'owner');
+  const c = db.commissions.find((x) => x.id === id && x.order) ?? fail(404, 'Order not found');
+  const words = text(body?.text, 1000);
+  if (!words) fail(400, 'Write the note first');
+  const key = c.order.makerId, list = Object.hasOwn(c.threads, key) ? c.threads[key] : (c.threads[key] = []);
+  list.push({ id: uid(), from: 'owner', text: words, createdAt: now() });
+  event(db, c, 'owner.note', user, {}, ['client', 'maker']);
+  return ownerCase(db, c);
+}
+
 /**
  * Trait's decision on a dispute. `continue`: nothing moves and the order goes on. `release`: what is held goes to the
  * watchmaker. `refund`: what is held goes back to the client and the order ends. `split`: `refund` (minor units) goes
@@ -1043,21 +1105,24 @@ export function resolveDispute(db, user, id, body) {
   const o = c.order;
   if (!disputed(o)) fail(409, 'This order has no open dispute');
   const decision = body?.decision, note = text(body?.note, 600);
-  if (!['continue', 'release', 'refund', 'split'].includes(decision)) fail(400, 'Choose a decision');
+  if (!['continue', 'release', 'refund', 'split', 'close'].includes(decision)) fail(400, 'Choose a decision');
   if (!note) fail(400, 'Write the reason for your decision: both sides will read it');
   const frozen = held(o), total = frozen.reduce((sum, p) => sum + p.amount - p.refunded, 0);
+  if (!total && decision !== 'continue' && decision !== 'close') fail(409, 'No money is held on this order, so there is nothing to release or refund');
+  if (decision === 'close' && total) fail(409, 'Money is held on this order: decide where it goes');
   let back = decision === 'refund' ? total : decision === 'split' ? whole(body.refund) : 0;
   if (decision === 'split' && !(Number.isInteger(back) && back > 0 && back < total)) fail(400, 'For a split, the refund must be more than nothing and less than what is held');
   o.dispute = { ...o.dispute, status: 'resolved', decision, note, refunded: back, resolvedAt: now() };
-  say(c, `Trait decided: ${{ continue: 'the order goes on as agreed', release: 'the held payments go to the watchmaker', refund: 'the held payments go back to the client', split: 'the held payments are shared' }[decision]}. ${note}`);
+  say(c, `Trait decided: ${{ continue: 'the order goes on as agreed', release: 'the held payments go to the watchmaker', refund: 'the held payments go back to the client', split: 'the held payments are shared', close: 'the order ends here' }[decision]}. ${note}`);
   event(db, c, 'dispute.resolved', user, { decision, refund: back, note }, ['client', 'maker']);
   for (const p of frozen) {
     delete p.frozen;
     const part = Math.min(back, p.amount - p.refunded);
     if (part > 0) { refund(db, c, p, part, 'Decided by Trait'); back -= part; }
-    if (decision !== 'continue' && p.state === 'held') release(db, c, p);
+    // If the order goes on, what had already been released before the dispute goes back to the watchmaker.
+    if ((decision !== 'continue' || p.recalled) && p.state === 'held') release(db, c, p);
   }
-  const ends = decision === 'refund' || decision === 'split' || (decision === 'release' && (o.dispute.kind === 'cancel' || body?.close === true));
+  const ends = decision === 'refund' || decision === 'split' || decision === 'close' || (decision === 'release' && (o.dispute.kind === 'cancel' || body?.close === true));
   if (ends) closeOrder(db, c, user, note, 'The order is closed.');
   else paidStep(db, c); // a payment that arrived while the order was frozen
   return ownerCase(db, c);
@@ -1118,7 +1183,8 @@ export function removePortfolio(db, user, id) {
 const OFF_PLATFORM = /\b(pay\s?pal|venmo|zelle|cash\s?app|western\s+union|money\s?gram|revolut|wise\s+transfer|wire\s+(?:me|transfer|the)|bank\s+transfer|bank\s+details|iban|swift\s+code|bitcoin|btc|usdt|crypto|pay\s+(?:me\s+)?(?:directly|outside|privately)|off[\s-]?platform)\b|\b[A-Z]{2}\d{2}(?:\s?[A-Z0-9]{4}){3,}/i;
 export const mentionsOutsidePayment = (words) => OFF_PLATFORM.test(String(words ?? ''));
 
-const messageList = (db, list) => copy(list).map((m) => (m.photos ? { ...m, photos: photoList(db, m.photos) } : m));
+/** Messages as the two sides read them. What Trait hid from a message is only ever given to Trait (`full`). */
+const messageList = (db, list, full = false) => copy(list).map(({ original, ...m }) => ({ ...m, ...(m.photos && { photos: photoList(db, m.photos) }), ...(full && original && { original }) }));
 const unreadIn = (c, key, user) => {
   const list = Object.hasOwn(c.threads, key) ? c.threads[key] : [];
   const seen = c.reads?.[`${key}|${user.id}`] ?? 0;
@@ -1170,12 +1236,271 @@ export function sendMessage(db, user, id, body, makerId, photos) {
   if (messages.length >= LIMITS.messages) fail(409, 'This conversation is full');
   if (messages.filter((m) => m.from === user.role).length >= LIMITS.messagesPerSender) fail(409, 'You have reached the message limit for this conversation');
   const attached = attach(db, user, c, key, photos);
-  const flag = mentionsOutsidePayment(words);
-  const message = { id: uid(), from: user.role, text: words, createdAt: now(), ...(attached.length && { photos: attached }), ...(flag && { flag: 'outside-payment' }) };
+  // Addresses, links and phone numbers are taken out before the message is delivered. Trait keeps the original.
+  const shown = maskContacts(words);
+  const flag = mentionsOutsidePayment(words) ? 'outside-payment' : shown !== words ? 'contact' : null;
+  const message = { id: uid(), from: user.role, text: shown, createdAt: now(), ...(attached.length && { photos: attached }), ...(flag && { flag }), ...(shown !== words && { original: words }) };
   if (!Object.hasOwn(c.threads, key)) c.threads[key] = messages;
   messages.push(message);
   if (!c.reads || typeof c.reads !== 'object') c.reads = {};
   c.reads[`${key}|${user.id}`] = messages.length;
   event(db, c, flag ? 'message.flagged' : 'message.sent', user, { thread: key, message: message.id }, [user.role === 'maker' ? 'client' : 'maker', ...(flag ? ['owner'] : [])]);
   return messageList(db, [message])[0];
+}
+
+// ---------- watchmaker pages: a watchmaker's own story, shown to signed-in clients ----------
+// Everything on a page is written by the watchmaker and shown as such. Only Trait's own facts (verified, builds, reviews) are not.
+export const TECHNIQUES = ['Hand engraving', 'Guilloché', 'Grand feu enamel', 'Skeletonising', 'Restoration', 'Case making', 'Dial making', 'Hand finishing',
+  'Anglage', 'Movement design', 'Complications', 'Gem setting', 'Hand-made hands', 'Heat bluing', 'Regulation'];
+export const PAGE = {
+  story: 4000, storyMin: 150, headline: 120, city: 60, note: 600, how: 1500, training: 10, honours: 10, techniques: 12, languages: 8, bench: 8, work: 12,
+};
+const HONOURS = ['award', 'membership', 'press'];
+const VIDEO = /^https:\/\/(?:www\.)?(?:youtube\.com\/watch\?v=[\w-]{6,20}|youtu\.be\/[\w-]{6,20}|vimeo\.com\/\d{6,12})$/;
+// A page is not a place for contact details: clients reach a watchmaker through Trait.
+const CONTACT = [
+  [/[\w.+-]+@[\w-]+\.[a-z]{2,}/i, 'an e-mail address'],
+  [/\b(?:https?:\/\/|www\.)\S+|\b[\w-]+\.(?:com|net|org|ch|de|fr|it|uk|io|co|jp|watch|shop|store)\b/i, 'a web address'],
+  [/(?:\+|\b00)?\d(?:[\s().-]?\d){8,}/, 'a phone number'],
+  [/(?:^|\s)@\w{3,}|\b(?:whats\s?app|telegram|instagram|facebook|wechat|signal me|dm me|call me|e-?mail me)\b/i, 'a way to reach you outside Trait'],
+];
+export const HIDDEN = '[hidden by Trait]';
+/** The same words with e-mail addresses, web addresses and phone numbers taken out. */
+export function maskContacts(words) {
+  let s = String(words ?? '');
+  for (const [pattern] of CONTACT.slice(0, 3)) s = s.replace(new RegExp(pattern.source, `${pattern.flags.replace('g', '')}g`), HIDDEN);
+  return s;
+}
+/** What in these words would take a client off the platform, or null. */
+export function contactIn(words) {
+  const s = String(words ?? '');
+  for (const [pattern, what] of CONTACT) if (pattern.test(s)) return what;
+  return mentionsOutsidePayment(s) ? 'payment outside Trait' : null;
+}
+const longText = (v, max) => (typeof v === 'string' ? v.replace(/\r/g, '').replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim().slice(0, max) : '');
+const rows = (v, max, read) => (Array.isArray(v) ? v : []).slice(0, 200).map(read).filter(Boolean).slice(0, max);
+const pagePhotoIds = (p) => [p?.portrait, p?.cover, ...(p?.bench ?? []).map((b) => b.id), ...(p?.work ?? []).map((w) => w.id)].filter(Boolean);
+
+/** A watchmaker's page as it is kept: only checked values, only their own photos. Nothing is published here. */
+function readPage(db, user, body, before = {}) {
+  const b = body && typeof body === 'object' ? body : {};
+  const photo = (value) => {
+    if (value === undefined || value === null || value === '') return null;
+    const id = typeof value === 'object' ? value.id : value;
+    const upload = db.uploads.find((u) => u.ownerId === user.id && !u.at && (!u.pf || u.pf === user.id) && (u.id === id || uploadUrl(u) === id));
+    return upload ? upload.id : fail(400, 'Photo not found. Please add it again');
+  };
+  const number = (v, min, max, label) => {
+    if (v === undefined || v === null || v === '') return null;
+    const n = Number(v);
+    return Number.isFinite(n) && n >= min && n <= max ? n : fail(400, `${label} must be ${min} to ${max}`);
+  };
+  const year = (v) => { const n = number(v, 1900, new Date(clock()).getUTCFullYear(), 'The year'); return n === null ? null : Math.round(n); };
+  const page = {
+    status: before.status === 'published' ? 'published' : 'draft',
+    portrait: photo(b.portrait), cover: photo(b.cover),
+    city: text(b.city, PAGE.city), headline: text(b.headline, PAGE.headline), story: longText(b.story, PAGE.story),
+    training: rows(b.training, PAGE.training, (t) => { const what = text(t?.text, 160); return what && { text: what, years: text(t?.years, 20) }; }),
+    techniques: [...new Set(rows(b.techniques, 40, (t) => text(t, 40)))].slice(0, PAGE.techniques),
+    techniquesNote: longText(b.techniquesNote, PAGE.note), inHouse: longText(b.inHouse, PAGE.note), sourced: longText(b.sourced, PAGE.note),
+    bench: rows(b.bench, PAGE.bench, (p) => { const id = photo(p?.id ?? p); return id && { id, caption: text(p?.caption, 80) }; }),
+    work: rows(b.work, PAGE.work, (w) => { const id = photo(w?.id); return id && { id, title: text(w?.title, 80), year: year(w?.year), text: longText(w?.text, 400), techniques: text(w?.techniques, 120) }; }),
+    honours: rows(b.honours, PAGE.honours, (h) => { const what = text(h?.text, 160); return what && { kind: HONOURS.includes(h?.kind) ? h.kind : 'award', text: what, year: year(h?.year) }; }),
+    languages: [...new Set(rows(b.languages, 20, (l) => text(l, 30)))].slice(0, PAGE.languages),
+    leadMin: number(b.leadMin, 1, 156, 'Lead time in weeks'), leadMax: number(b.leadMax, 1, 156, 'Lead time in weeks'),
+    priceMin: number(b.priceMin, 0, 9999999, 'The price'), priceMax: number(b.priceMax, 0, 9999999, 'The price'),
+    currency: CURRENCIES.includes(b.currency) ? b.currency : 'EUR',
+    how: longText(b.how, PAGE.how), video: text(b.video, 200),
+    ...(before.blocked && { blocked: before.blocked }), ...(before.publishedAt && { publishedAt: before.publishedAt }), updatedAt: now(),
+  };
+  if (page.video && !VIDEO.test(page.video)) fail(400, 'The video must be a YouTube or Vimeo link that starts with https://');
+  if (page.leadMin !== null && page.leadMax !== null && page.leadMin > page.leadMax) fail(400, 'The shortest lead time is longer than the longest');
+  if (page.priceMin !== null && page.priceMax !== null && page.priceMin > page.priceMax) fail(400, 'The lowest price is above the highest');
+  const ids = pagePhotoIds(page);
+  if (new Set(ids).size !== ids.length) fail(400, 'A photo is used twice. Please use each photo once');
+  return page;
+}
+const PAGE_TEXTS = [['headline', 'Headline'], ['story', 'My story'], ['techniquesNote', 'Techniques'], ['inHouse', 'Made in-house'], ['sourced', 'Sourced'], ['how', 'How I work with clients'], ['city', 'City']];
+/** Where a page gives contact details or asks for payment elsewhere: [{field, label, what}]. */
+function pageWarnings(page) {
+  const out = [];
+  const check = (field, label, words) => { const what = contactIn(words); if (what) out.push({ field, label, what }); };
+  for (const [field, label] of PAGE_TEXTS) check(field, label, page[field]);
+  page.training.forEach((t) => check('training', 'Training and experience', t.text));
+  page.honours.forEach((h) => check('honours', 'Awards, memberships and press', h.text));
+  page.bench.forEach((p) => check('bench', 'Workshop photos', p.caption));
+  page.work.forEach((w) => check('work', 'Past work', `${w.title} ${w.text} ${w.techniques}`));
+  return out.filter((w, i) => out.findIndex((x) => x.field === w.field) === i);
+}
+/** What is still missing before a page may be published. */
+function pageMissing(user, page) {
+  return [
+    !countryCode(user.country) && 'your country',
+    page.story.length < PAGE.storyMin && `your story (at least ${PAGE.storyMin} characters, a few sentences)`,
+    !(page.portrait || page.cover) && 'a portrait or a photo of your workshop',
+    !page.work.length && 'at least one piece of past work, with a photo',
+  ].filter(Boolean);
+}
+/** How complete a page is, with a plain prompt for each thing still to add. */
+function pageProgress(page) {
+  const checks = [
+    [page.portrait, 'Add a portrait: clients trust faces.'], [page.cover, 'Add a photo of your workshop.'], [page.headline, 'Write one line that says what you make.'],
+    [page.story.length >= PAGE.storyMin, 'Tell your story: how you came to watchmaking.'], [page.training.length, 'Add where you trained and worked.'],
+    [page.techniques.length, 'Choose your techniques.'], [page.work.length >= 3, 'Show at least three past pieces.'], [page.bench.length, 'Show your bench and tools.'],
+    [page.how, 'Say how you work with clients.'], [page.languages.length, 'Add the languages you speak.'],
+    [page.leadMin !== null || page.leadMax !== null, 'Give your usual lead time.'], [page.priceMin !== null || page.priceMax !== null, 'Give your usual price range.'], [page.city, 'Add your city.'],
+  ];
+  return { percent: Math.round(checks.filter(([ok]) => ok).length / checks.length * 100), prompts: checks.filter(([ok]) => !ok).map(([, prompt]) => prompt) };
+}
+const EMPTY_PAGE = () => readPage({ uploads: [] }, { id: '' }, {});
+const pageOf = (u) => (u?.page && typeof u.page === 'object' ? { ...EMPTY_PAGE(), ...u.page } : null);
+/** A photo on a page: a stored upload, or (demo watchmakers only) one of the site's own drawings. */
+const pagePhoto = (db, id) => {
+  if (id && typeof id === 'object') return id.art ? { art: id.art } : null;
+  const upload = db.uploads.find((u) => u.id === id);
+  return upload ? { id: upload.id, url: uploadUrl(upload) } : null;
+};
+function pageContent(db, page) {
+  return {
+    ...page, portrait: pagePhoto(db, page.portrait), cover: pagePhoto(db, page.cover),
+    bench: page.bench.map((p) => ({ ...p, photo: pagePhoto(db, p.art ? p : p.id) })).filter((p) => p.photo),
+    work: page.work.map((w) => ({ ...w, photo: pagePhoto(db, w.art ? w : w.id) })).filter((w) => w.photo),
+  };
+}
+/** Clients see a page when it is published, not taken down, and the watchmaker is verified (in the demo nobody is checked). */
+const pageVisible = (db, maker) => Boolean(maker?.role === 'maker' && maker.page?.status === 'published' && !maker.page.blocked && isVerified(db, maker));
+
+/** The watchmaker's own page, for the builder: the draft, what is missing, and how complete it is. */
+export function myPage(db, user) {
+  as(user, 'maker');
+  const page = pageOf(user) ?? EMPTY_PAGE();
+  return copy({
+    page: pageContent(db, page), ...pageProgress(page), missing: pageMissing(user, page), warnings: pageWarnings(page),
+    published: page.status === 'published', blocked: page.blocked ?? null, verified: isVerified(db, user), exists: Boolean(user.page),
+  });
+}
+/**
+ * Keep the page. `publish: true` publishes it, `publish: false` takes it back to a draft; left out, its state stays.
+ * A page that names contact details or payment elsewhere is kept, with warnings, but cannot be published.
+ */
+export function savePage(db, user, body) {
+  as(user, 'maker');
+  const before = pageOf(user) ?? {};
+  const page = readPage(db, user, body?.page, before);
+  const warnings = pageWarnings(page), missing = pageMissing(user, page);
+  if (body?.publish === true) {
+    if (page.blocked) fail(403, 'Trait has taken this page down. Write to Trait to have it looked at again');
+    if (missing.length) fail(400, `Before publishing, add ${missing.join(', ')}`);
+    if (warnings.length) fail(400, `Please take out ${warnings[0].what} (${warnings[0].label}). Clients reach you through Trait`);
+    if (page.status !== 'published') { page.status = 'published'; page.publishedAt = now(); event(db, null, 'page.published', user, { maker: user.id }); }
+  } else if (body?.publish === false && page.status === 'published') {
+    page.status = 'draft';
+    event(db, null, 'page.unpublished', user, { maker: user.id });
+  }
+  // Photos the page shows are tied to it; ones it no longer shows are dropped (the server sweeps the files).
+  const keep = new Set([...pagePhotoIds(page), ...(Array.isArray(user.portfolio) ? user.portfolio.map((p) => p.id) : [])]);
+  for (const id of pagePhotoIds(page)) db.uploads.find((u) => u.id === id).pf = user.id;
+  const dropped = new Set(pagePhotoIds(before).filter((id) => typeof id === 'string' && !keep.has(id)));
+  if (dropped.size) db.uploads = db.uploads.filter((u) => !(dropped.has(u.id) && u.ownerId === user.id));
+  user.page = page;
+  return myPage(db, user);
+}
+
+const delivered = (c) => Boolean(c.order) && !c.order.cancelled && STEPS[c.order.at]?.key === 'warranty';
+const reviewView = (db, c, all = false) => {
+  const r = c.order?.review;
+  if (!r || (r.hidden && !all)) return null;
+  const client = db.users.find((u) => u.id === c.clientId);
+  return { id: c.id, rating: r.rating, text: r.text, at: r.at, by: String(client?.name ?? 'Client').split(/\s+/)[0], reply: r.reply ?? null, ...(r.hidden && { hidden: true }) };
+};
+/** What Trait itself knows about a watchmaker: builds through Trait and reviews by clients whose watch was delivered. */
+function trackRecord(db, maker) {
+  const mine = db.commissions.filter((c) => c.order?.makerId === maker.id);
+  const reviews = mine.map((c) => reviewView(db, c)).filter(Boolean).sort((a, b) => b.at.localeCompare(a.at));
+  return {
+    builds: mine.filter(delivered).length, active: mine.filter((c) => !c.order.cancelled && !delivered(c)).length, reviews,
+    rating: reviews.length ? Math.round(reviews.reduce((sum, r) => sum + r.rating, 0) / reviews.length * 10) / 10 : null,
+  };
+}
+const makerHead = (db, u) => ({
+  id: u.id, name: u.name, workshop: u.workshop ?? '', country: countryCode(u.country), verified: Boolean(u.verified) && db.openMakers !== true,
+  ...(db.openMakers === true && { open: true }), years: Number.isInteger(u.years) ? u.years : null, availability: availability(u),
+});
+/**
+ * A watchmaker's page as others read it. Clients: only a published page of a verified watchmaker. The watchmaker: their own,
+ * draft or not (the preview). Trait: any. Other watchmakers: never.
+ */
+export function makerPage(db, user, makerId) {
+  signedIn(user);
+  const maker = db.users.find((u) => u.id === makerId && u.role === 'maker');
+  const page = pageOf(maker);
+  const allowed = maker && page && (user.id === maker.id || user.role === 'owner' || (user.role === 'client' && pageVisible(db, maker)));
+  if (!allowed) fail(404, 'This watchmaker has no page yet');
+  return copy({ ...makerHead(db, maker), bio: text(maker.bio, 600), page: pageContent(db, page), ...trackRecord(db, maker), live: pageVisible(db, maker) });
+}
+/** The directory, for signed-in clients (and Trait): verified watchmakers with a published page. */
+export function listMakers(db, user, filter = {}) {
+  signedIn(user);
+  if (user.role !== 'client' && user.role !== 'owner') fail(403, 'The directory is for clients');
+  const country = countryCode(text(filter.country, 60)), technique = text(filter.technique, 40).toLowerCase();
+  return copy(db.users.filter((u) => pageVisible(db, u)).map((u) => {
+    const page = pageContent(db, pageOf(u)), record = trackRecord(db, u);
+    return { ...makerHead(db, u), city: page.city, headline: page.headline, portrait: page.portrait, cover: page.cover ?? page.work[0]?.photo ?? null,
+      techniques: page.techniques, builds: record.builds, rating: record.rating, reviews: record.reviews.length };
+  }).filter((m) => (!country || m.country === country) && (!technique || m.techniques.some((t) => t.toLowerCase() === technique)))
+    .sort((a, b) => b.reviews - a.reviews || b.builds - a.builds || (a.workshop || a.name).localeCompare(b.workshop || b.name)));
+}
+
+/** A client's review of the watchmaker, once, and only after the watch was delivered. */
+export function leaveReview(db, user, id, body) {
+  as(user, 'client');
+  const c = db.commissions.find((x) => x.id === id && x.clientId === user.id) ?? fail(404, 'Order not found');
+  if (!delivered(c)) fail(409, 'You can leave a review once your watch is delivered');
+  if (c.order.review) fail(409, 'You have already reviewed this order');
+  const rating = Number(body?.rating), words = longText(body?.text, 600);
+  if (!(Number.isInteger(rating) && rating >= 1 && rating <= 5)) fail(400, 'Choose 1 to 5 stars');
+  if (words.length < 10) fail(400, 'Please write a sentence or two');
+  if (contactIn(words)) fail(400, `Please leave out ${contactIn(words)}`);
+  c.order.review = { rating, text: words, at: now() };
+  say(c, `The client left a review: ${rating} of 5.`);
+  event(db, c, 'review.left', user, { rating }, ['maker']);
+  return view(db, c, user);
+}
+/** The watchmaker may answer a review once. */
+export function replyReview(db, user, id, body) {
+  as(user, 'maker');
+  const c = db.commissions.find((x) => x.id === id && x.order?.makerId === user.id) ?? fail(404, 'Order not found');
+  const r = c.order.review ?? fail(409, 'There is no review to answer yet');
+  if (r.reply) fail(409, 'You have already answered this review');
+  const words = longText(body?.text, 600);
+  if (words.length < 2) fail(400, 'Write your answer first');
+  if (contactIn(words)) fail(400, `Please leave out ${contactIn(words)}`);
+  r.reply = { text: words, at: now() };
+  event(db, c, 'review.answered', user, {}, ['client']);
+  return view(db, c, user);
+}
+/** Trait hides an abusive review, or shows it again. It stays on the order for both parties. */
+export function hideReview(db, user, id, hidden = true) {
+  as(user, 'owner');
+  const c = db.commissions.find((x) => x.id === id && x.order?.review) ?? fail(404, 'Review not found');
+  if (hidden) c.order.review.hidden = true; else delete c.order.review.hidden;
+  event(db, c, hidden ? 'review.hidden' : 'review.shown', user);
+  return ownerPages(db, user);
+}
+/** Trait takes a page down (`blocked: true`, with a reason the watchmaker reads) or lets it be published again. */
+export function blockPage(db, user, makerId, body) {
+  as(user, 'owner');
+  const maker = db.users.find((u) => u.id === makerId && u.role === 'maker' && u.page) ?? fail(404, 'This watchmaker has no page');
+  if (body?.blocked === false) delete maker.page.blocked;
+  else { maker.page.blocked = { at: now(), note: text(body?.note, 300) || 'It does not meet Trait’s rules.' }; maker.page.status = 'draft'; }
+  event(db, null, body?.blocked === false ? 'page.allowed' : 'page.taken_down', user, { maker: maker.id });
+  return ownerPages(db, user);
+}
+/** Pages and reviews, for Trait. */
+export function ownerPages(db, user) {
+  as(user, 'owner');
+  return copy({
+    pages: db.users.filter((u) => u.role === 'maker' && u.page).map((u) => ({ id: u.id, name: u.name, workshop: u.workshop ?? '', status: u.page.status, blocked: u.page.blocked ?? null, verified: isVerified(db, u), warnings: pageWarnings(pageOf(u)).length })),
+    reviews: db.commissions.filter((c) => c.order?.review).map((c) => ({ ...reviewView(db, c, true), title: c.title, maker: db.users.find((u) => u.id === c.order.makerId)?.workshop ?? '' })),
+  });
 }

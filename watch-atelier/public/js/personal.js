@@ -2,7 +2,7 @@
 // Pure functions, shared by browser, server and tests. engine.js calls normalizePersonal, derivePersonal and
 // validatePersonal; the drawings, the 3D model, the panels, the chat and the watchmaker's sheet all read
 // derivePersonal, so what is shown, what is said and what is sent to the watchmaker can never disagree.
-import { OPTIONS, SYMBOLS, MARK_OPTIONS, MARKS_MAX, MARK_IMAGE_MAX, TEXT_LIMITS, BEZELS } from './catalog.js';
+import { OPTIONS, SYMBOLS, MARK_OPTIONS, MARKS_MAX, MARK_IMAGE_MAX, TEXT_LIMITS, BEZELS, METAL_BANDS, claspOf, buckleWidthOf } from './catalog.js';
 
 const round1 = (n) => Math.round(n * 10) / 10;
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
@@ -20,6 +20,21 @@ export const isMarkImage = (v) => typeof v === 'string' && v.length <= MARK_IMAG
 
 /** Width one character takes, as a share of the letter height (capital height), spacing included. Estimates, kept on the safe side. */
 export const ADVANCE = { block: 1.0, serif: 0.75, script: 0.68, condensed: 0.7, stencil: 1.05, stacked: 0.85, ringed: 0.75 };
+// ---------- how wide the words really are: the site's own typefaces, measured once at the size they are drawn (one character per glyph, space to tilde: (code - 33) / 80 of the type size) ----------
+const EM = { sans: "65>YN\\Y066AN5<5CNNNNNNNNNN55NNNKgVRZWPN\\X6NVIeX]N`ROPVWoVSQ8F8RF:MPKPM=KN44M7dNOPPCG>NL^LLG777N",
+  serif: "37>OO`Z177DI4=4AOOOOOOOOOO56IIIDhZUY^TP]a<D\\Qo^_R_UMV^XnZXT:A;IBIELCMEFHM75L7bNJMLA?<KJ\\IJC:4:I",
+  italic: "36>OObW177CI4<3AOOOOOOOUOO66IIIDiWSW\\SO[_<CYOl[]P]TLS\\VkWUR:?:IAIHF?H@?CI86H6^LEJFA<;JFVGFB:49I" };
+const FACE = { block: ['sans', 0.06, 1], serif: ['serif', 0.02, 1], script: ['italic', 0, 1], condensed: ['sans', 0.04, 0.7], stencil: ['sans', 0.08, 1.02], stacked: ['serif', 0, 1], ringed: ['serif', 0.02, 1] };
+/**
+ * The width of a run of words, in mm, for letters `letter` mm tall (capital height), in one of the letterings.
+ * The drawings set every run of the back to exactly this width, so what is measured here is what is drawn.
+ */
+export function textWidth(text, font, letter = 1) {
+  const [face, gap, squeeze] = FACE[font] ?? FACE.serif, table = EM[face];
+  let em = 0;
+  for (const ch of String(text ?? '')) { const c = ch.codePointAt(0); em += (c >= 32 && c < 127 ? (table.charCodeAt(c - 32) - 33) / 80 : 0.86) + gap; }
+  return (em * squeeze * letter) / 0.7;
+}
 /** The smallest letter (capital height, mm) each technique can make and an eye can read. */
 export const MIN_LETTER = { engraved: 0.8, printed: 0.6, applied: 1.2, cutout: 2.0, enamel: 1.5, glass: 0.6 };
 /** What a mark has when nothing else is said: no plate, straight, made as its technique gives. Only what differs is stored. */
@@ -33,7 +48,7 @@ export const PERSONAL_FIELDS = ['engraving', 'engraving2', 'engraving3', 'engrav
 /** As cut or printed: block lettering is set in capitals. */
 export const lettered = (text, font) => (font === 'block' ? String(text).toUpperCase() : String(text));
 
-const VIEW = { dial12: 'front', dial6: 'front', dialCentre: 'front', bridge: 'front', plaque: 'front', ring: 'front', bezel: 'front', free: 'front', flank: 'side', crown: 'side', back: 'back', rotor: 'back', backFree: 'back' };
+const VIEW = { dial12: 'front', dial6: 'front', dialCentre: 'front', bridge: 'front', plaque: 'front', ring: 'front', bezel: 'front', free: 'front', flank: 'side', crown: 'side', buckle: 'side', back: 'back', rotor: 'back', backFree: 'back' };
 const ON_DIAL = ['printed', 'applied', 'engraved', 'cutout', 'enamel', 'glass'], ON_PLATE = ['engraved', 'applied', 'enamel'];
 const TECH = { dial12: ON_DIAL, dial6: ON_DIAL, dialCentre: ON_DIAL, plaque: ON_PLATE, ring: ['printed', 'engraved'] };
 /** The ways a mark can really be made in a place. A bare letter over an openworked movement has no dial to sit on: it is a cut-out letter on fine arms, a print under the glass, or a bridge of its own. */
@@ -45,10 +60,10 @@ export function waysFor(place, mark, skel) {
 }
 const PLACES = Object.keys(VIEW);
 /** How much of the time a place is in view when the watch is worn: the dial always, the back never. */
-const EXPOSURE = { dial12: 1, dial6: 0.95, free: 0.93, plaque: 0.9, bezel: 0.72, bridge: 0.7, dialCentre: 0.6, ring: 0.5, flank: 0.35, crown: 0.3, back: 0.2, backFree: 0.2, rotor: 0.15 };
+const EXPOSURE = { dial12: 1, dial6: 0.95, free: 0.93, plaque: 0.9, bezel: 0.72, bridge: 0.7, dialCentre: 0.6, ring: 0.5, flank: 0.35, crown: 0.3, buckle: 0.12, back: 0.2, backFree: 0.2, rotor: 0.15 };
 const WHERE = {
   dial12: 'on the dial, under 12', dial6: 'on the dial, above 6', dialCentre: 'on the dial, just below the centre', bridge: 'on a bridge of the movement', plaque: 'on a small plaque',
-  ring: 'on the chapter ring at 12', bezel: 'on the bezel at 6', flank: 'on the left side of the case', crown: 'on the end of the crown', back: 'on the back of the watch', rotor: 'on the rotor, seen through the glass back',
+  ring: 'on the chapter ring at 12', bezel: 'on the bezel at 6', flank: 'on the left side of the case', crown: 'on the end of the crown', buckle: 'on the buckle', back: 'on the back of the watch', rotor: 'on the rotor, seen through the glass back',
   free: 'on the front', backFree: 'on the back',
 };
 const LOOK = { front: 'the front view', back: 'the Back view', side: 'the Side view' };
@@ -196,7 +211,9 @@ function tryPlace(d, x, f, m0, place, taken) {
   const circle = m.kind === 'symbol' && m.symbol === 'circle';
   const text = m.kind === 'text' || circle ? lettered(m.text, m.font) : '', n = count(text);
   const front = view === 'front', want = m.mm > 0 ? m.mm : SIZE_MM[m.size] * (front ? f.scale : 1);
-  const [wPer, hPer] = perLetter(m.font, n);
+  let [wPer, hPer] = perLetter(m.font, n);
+  // letters in a row are as wide as they really are (a W is twice an I); the serif faces are drawn a little wider at small sizes, so they get that air
+  if (text && !['stacked', 'ringed'].includes(m.font)) wPer = textWidth(text, m.font, 1) * (['serif', 'script'].includes(m.font) ? 1.15 : 1.04);
   const out = { place, view, technique, kind: m.kind, text, symbol: m.kind === 'symbol' ? m.symbol : null, font: m.font, size: m.size, color: m.color, tint: m.tint, outline: m.outline, relief: m.relief, backing: m.backing, rot: 0, made: madeOf(technique, m.kind, false), minH, ok: false, notes: [], where: WHERE[place], look: LOOK[view] };
   const no = (why) => ({ ...out, why });
   if (taken.places.has(place) && !place.startsWith('dial') && !place.endsWith('ree')) return no(`${WHERE[place][0].toUpperCase()}${WHERE[place].slice(1)} already carries one of your marks.`);
@@ -266,7 +283,7 @@ function tryPlace(d, x, f, m0, place, taken) {
     };
     const words = onBack ? backOf(d, f) : null;
     const obs = onBack
-      ? [...(words.on && words.layout === 'straight' ? [{ x: 0, y: 0, hw: (Math.max(...words.lines.map(count)) * ADVANCE[words.font] * words.h) / 2, hh: (words.lines.length * words.h * 1.75) / 2, name: 'your words' }] : []), ...(taken.backBoxes ?? [])]
+      ? [...(words.on && words.layout === 'straight' ? words.set.map((it) => ({ x: 0, y: it.y, hw: it.width / 2, hh: it.h * 0.85, name: 'your words' })) : []), ...(taken.backBoxes ?? [])]
       : [...obstacles(d, f).filter((o) => !(glass && o.name === 'the centre of the hands')), ...taken.boxes.map((o) => ({ name: 'another of your marks', ...o }))];
     const inside = (q, D) => (boxed ? Math.abs(q[0]) + D.bw / 2 <= f.keep * a + 0.01 && Math.abs(q[1]) + D.bh / 2 <= f.keep * b + 0.01
       : [[-1, -1], [1, -1], [-1, 1], [1, 1]].every(([sx, sy]) => Math.hypot(q[0] + (sx * D.bw) / 2, q[1] + (sy * D.bh) / 2) <= R + 0.01));
@@ -313,16 +330,25 @@ function tryPlace(d, x, f, m0, place, taken) {
     return res;
   }
   if (place === 'crown') {
-    if (f.crownStyle === 'cabochon') return no('The end of a cabochon crown is set with a stone, so there is no metal there to engrave.');
     const across = round1(f.crownR * (f.crownStyle === 'onion' ? 1.1 : f.crownStyle === 'conical' ? 1.85 : 1.4)); // the flat end cap, as modelled
     if (m.kind === 'text' && n > 2) return no(`The end of the crown is ${across} mm across: one or two letters, or a symbol, fit there, and yours has ${n} characters.`);
     if (m.kind === 'logo') return no(`The end of the crown is ${across} mm across: too small for a logo to be read.`);
     if (x.crown?.top?.bow) return no('The bow of a pocket-watch crown passes over its end, so a mark there would be hidden. The side of the case or the back has room.');
     // at most six tenths of the end disc, counting every letter as wide as a W (1.35 times its height)
-    const s = fit(across * (n > 1 ? 0.36 : 0.56), m.kind === 'text' ? (across * 0.6 * wPer) / (n * 1.35) : across * 0.6, across * 0.6);
+    const s = fit(across * (n > 1 ? 0.36 : 0.56), across * 0.6, across * 0.6);
     if (!s.legible) return no(`${tooSmall(s, `The end of the crown (${across} mm across)`)}${['large', 'oversize'].includes(d.crownSize) ? '' : ' A large crown has more room, and so does the side of the case.'}`);
     const res = done(s, 0, 0, { across });
+    if (f.crownStyle === 'cabochon') res.notes.push('A cabochon crown carries a stone on its end. With a mark there, the stone gives way to a flat polished metal end that takes the engraving.');
     if (x.crown?.at === 0 && ['bullhead', 'hooded'].includes(x.crown?.top?.style)) res.notes.push('With the crown at 12 the strap end passes over it, so the mark is seen from above, between the lugs.');
+    return res;
+  }
+  if (place === 'buckle') {
+    const B = buckleField(d);
+    if (B.why) return no(B.why);
+    const s = fit(B.cap, B.room, Math.min(B.high * 0.8, B.room));
+    if (!s.legible) return no(`${tooSmall(s, cap(B.name))}${B.type === 'pin' && B.shape !== 'square' ? ' A square buckle has a flat bar with more room, and a folding clasp has a whole cover.' : ''}`);
+    const res = done(s, B.u, 0, { buckle: B, where: `on ${B.name}` });
+    if (B.round) res.notes.push('The bar of this buckle is round, so the letters are small and follow its curve. A square buckle gives them a flat face.');
     return res;
   }
   if (place === 'back') {
@@ -337,10 +363,32 @@ function tryPlace(d, x, f, m0, place, taken) {
   if (place === 'rotor') {
     if (!f.display) return no('The rotor is hidden behind a solid back: it is seen only through a glass back.');
     if (f.c.type !== 'automatic') return no(`${f.c.name} has no rotor: only an automatic movement has one.`);
-    const s = fit(Math.min(2.4, f.windowR * 0.2), f.windowR * 0.95, f.windowR * 0.36);
-    return s.legible ? done(s, 0, f.windowR * 0.5) : no(tooSmall(s, 'The rotor'));
+    // the heavy outer rim of the rotor is the one unbroken band of metal on it: the mark follows its curve
+    const band = f.windowR * 0.19, rm = f.windowR * 0.865, s = fit(Math.min(1.6, band * 0.62), rad(100) * rm, band * 0.72);
+    return s.legible ? done(s, 0, rm, { arc: { r: rm, top: false }, where: 'on the weight of the rotor, seen through the glass back' }) : no(tooSmall(s, `The weight of the rotor (${round1(band)} mm wide)`));
   }
   return no('That place is not known.');
+}
+
+/**
+ * The face of the buckle or clasp that can carry a mark, as the model builds it (render3d.js, buckle and clasp):
+ * { type, band, shape, W, cap (tallest letter, mm), room (mm across), high (the height of the face), u (mm across from the middle), v (mm along, for the model), name } or { why }.
+ */
+export function buckleField(d) {
+  const type = claspOf(d), band = METAL_BANDS.includes(d.strap), W = buckleWidthOf(d), shape = d.buckleShape, base = { type, band, shape, W };
+  if (type === 'pin') {
+    // the far bar of the frame, beside the tongue that rests on its middle
+    const w = W / 2 + 1.7, clear = 0.9;
+    if (shape === 'square') { const room = w + 0.35 - 0.6 - clear; return { ...base, cap: 1.3, high: 1.9, room, u: clear + room / 2, v: 7.45, name: 'the flat bar of the buckle, beside the tongue' }; }
+    const room = Math.max(0, (shape === 'tang' ? w * 0.25 : w * 0.6) - clear);
+    return { ...base, cap: 0.9, high: 1.5, room, u: clear + room / 2, v: 7.5, round: true, name: `the ${shape === 'tang' ? 'narrow tip' : 'rounded bar'} of the buckle, beside the tongue` };
+  }
+  if (type === 'butterfly') {
+    if (!band) return { ...base, why: 'A butterfly clasp on a strap closes underneath it and shows no metal on the outside, so it has no face for a mark. A folding clasp has a cover that carries one.', fix: { clasp: 'folding' }, fixLabel: 'Folding clasp' };
+    return { ...base, cap: 1.6, high: 4.2, room: W * 0.4 - 0.8, u: 0, v: 0, name: 'the small bridge of the clasp' };
+  }
+  if (band) return { ...base, cap: 2.2, high: 8, room: (W + 1.5) * 0.75, u: 0, v: { micro: -1.05, dive: -2.3 }[type] ?? 3.4, name: 'the cover of the clasp' };
+  return { ...base, cap: 1.2, high: 2, room: (W + 2.6) * 0.7, u: 0, v: -0.45, name: 'the cover of the clasp' };
 }
 
 /** How noticeable a placement is, from 0 to 1: how often it is in view, how large it comes out, how it stands against its surface. */
@@ -348,7 +396,7 @@ function visibility(d, p) {
   if (!p.ok) return 0;
   const size = p.kind === 'text' ? p.letter / 2.4 : Math.max(p.w, p.h) / 5.5;
   const polished = d.caseFinish === 'polished';
-  const contrast = p.place === 'free' ? (p.technique === 'glass' ? 0.9 : 1) : p.place.startsWith('dial') ? (p.technique === 'engraved' ? 0.75 : 1) : p.place === 'plaque' ? 1 : p.place === 'bridge' ? (d.bridgeFinish === 'polished' ? 0.55 : 0.75) : p.place === 'ring' ? 0.9 : polished ? 0.7 : 0.85;
+  const contrast = p.place === 'buckle' ? 0.6 : p.place === 'free' ? (p.technique === 'glass' ? 0.9 : 1) : p.place.startsWith('dial') ? (p.technique === 'engraved' ? 0.75 : 1) : p.place === 'plaque' ? 1 : p.place === 'bridge' ? (d.bridgeFinish === 'polished' ? 0.55 : 0.75) : p.place === 'ring' ? 0.9 : polished ? 0.7 : 0.85;
   return Math.round(EXPOSURE[p.place] * Math.min(1, size) ** 0.5 * contrast * 1000) / 1000;
 }
 
@@ -397,29 +445,85 @@ export function placeProblem(design, x, index, place) {
   return p.ok ? '' : p.why;
 }
 
-function backOf(d, f) {
-  const lines = [d.engraving, d.engraving2, d.engraving3].filter(Boolean).map((t) => lettered(t, d.engravingFont));
-  const adv = ADVANCE[d.engravingFont], longest = Math.max(0, ...lines.map(count));
-  const base = { on: lines.length > 0, lines, font: d.engravingFont, plateR: round1(f.plateR), windowR: round1(f.windowR), rr: f.rr };
+/** Split a line in two at the space nearest its middle (by width); null when it has no space to break at. */
+function halve(text, font) {
+  const words = text.split(' ');
+  if (words.length < 2) return null;
+  const whole = textWidth(text, font);
+  let best = null;
+  for (let i = 1; i < words.length; i++) { const head = words.slice(0, i).join(' '), off = Math.abs(textWidth(head, font) - whole / 2); if (!best || off < best.off) best = { off, parts: [head, words.slice(i).join(' ')] }; }
+  return best.parts;
+}
+/** How many leading characters of `text` fit in `room` mm at the smallest letters an engraver can cut. */
+function lead(text, font, room) {
+  let n = 0, w = 0;
+  for (const ch of text) { w += textWidth(ch, font, MIN_LETTER.engraved); if (w > room) break; n += 1; }
+  return n;
+}
+/**
+ * The client's words on the back, fitted: every run is given a field (a stretch of arc, or the width of the plate at its height)
+ * and the letters are made as large as the field allows. A run too long for its field at the smallest legible letter
+ * continues on the next line; only when that is not enough do the words not fit, and the reason is said.
+ * `set` is what is drawn: one entry per run, { text, y, h, arc, width, room } in mm, width <= room always.
+ */
+function backOf(d, f, withMark = false) {
+  const font = d.engravingFont, MIN = MIN_LETTER.engraved, adv = ADVANCE[font];
+  const lines = [d.engraving, d.engraving2, d.engraving3].filter(Boolean).map((t) => lettered(t, font));
+  const base = { on: lines.length > 0, lines, font, plateR: round1(f.plateR), windowR: round1(f.windowR), rr: f.rr, set: [], wrapped: false };
+  const k = (t) => textWidth(t, font, 1);
+  const item = (text, y, h, arc, room) => ({ text, y, h, arc, width: k(text) * h, room: room * 0.97 }); // a hair of air at each end: slanted letters lean past their own width
   if (f.display) {
-    // only the metal ring around the glass can be cut: one run of words over the top
-    const ringW = f.ringBack, rm = f.windowR + 0.5 + ringW / 2;
-    const text = lines.join(' \u00b7 '), n = count(text), length = 2 * Math.PI * rm * 260 / 360;
-    const hMax = clamp(ringW - 0.7, 0, 1.6), h = n ? Math.min(hMax, length / (n * adv)) : hMax;
-    return { ...base, where: 'ring', layout: 'arc', text, ringW: round1(ringW), rm, length: round1(length), h: round1(Math.max(h, 0)), fits: hMax >= MIN_LETTER.engraved ? Math.floor(length / (MIN_LETTER.engraved * adv)) : 0, ok: !base.on || (hMax >= MIN_LETTER.engraved && h >= MIN_LETTER.engraved) };
+    // only the metal ring around the glass can be cut: one run of words over the top, on at most 260 degrees of it
+    const ringW = f.ringBack, rm = f.windowR + 0.5 + ringW / 2, S = rad(260);
+    const text = lines.join(' \u00b7 '), hMax = clamp(ringW - 0.7, 0, 1.6);
+    // letters stand on the inner side of the run: their feet are on radius rm - h/2
+    const hFit = text ? Math.min(hMax, (0.97 * S * rm) / (k(text) + (0.97 * S) / 2)) : hMax, h = hFit >= MIN ? Math.floor(hFit * 20 + 1e-9) / 20 : hFit, room = S * (rm - h / 2), length = S * rm;
+    const ok = !base.on || (hMax >= MIN && h >= MIN - 1e-9);
+    const fits = hMax < MIN ? 0 : !ok ? lead(lines[0], font, S * (rm - MIN / 2)) : Math.floor(length / (MIN * adv));
+    return { ...base, where: 'ring', layout: 'arc', text, ringW: round1(ringW), rm, length: round1(length), h: Math.round(Math.max(h, 0) * 100) / 100, fits, ok, set: base.on && ok ? [item(text, 0, h, { r: rm, top: true }, room)] : [] };
   }
-  const arc = d.engravingLayout === 'arc';
-  // straight: every line across the middle; around the edge: first line over the top, second under, third across the middle
-  const width = arc ? rad(170) * f.rr * 0.62 : f.rr * 1.5;
-  const hMax = arc ? Math.min(f.rr * 0.15, 1.8) : Math.min(f.rr * 0.19, 2.2);
-  const h = longest ? Math.min(hMax, width / (longest * adv)) : hMax;
-  return { ...base, where: 'plate', layout: arc ? 'arc' : 'straight', text: lines.join(' \u00b7 '), length: round1(width), h: round1(h), fits: Math.floor(width / (MIN_LETTER.engraved * adv)), ok: !base.on || h >= MIN_LETTER.engraved };
+  const arc = d.engravingLayout === 'arc', rr = f.rr;
+  const hMax = arc ? Math.min(rr * 0.15, 1.8) : Math.min(rr * 0.19, 2.2);
+  const S = rad(150), r = rr * 0.57, Rf = rr * 0.74; // each arc keeps to 150 degrees, so the two never meet at 3 and 9; straight lines stay inside the small print of the rim
+  const chord = (R, y, h) => 2 * Math.sqrt(Math.max(0, R * R - (Math.abs(y) + h / 2) ** 2)) - 0.3;
+  /** Lay `runs` out at the largest letter that fits them all; { h, set } with h below MIN when they do not fit. */
+  const lay = (runs) => {
+    // letter heights are tried in steps of a twentieth of a millimetre, so the height that is said is the height that is drawn
+    for (let h = Math.max(MIN, Math.floor(hMax * 20 + 1e-9) / 20); ; h = Math.max(Math.round((h - 0.05) * 100) / 100, MIN)) {
+      let set;
+      if (arc) {
+        // first run over the top, second under, third straight across the middle (clear of the feet of the arcs)
+        set = runs.map((t, i) => (i === 0 ? item(t, 0, h, { r, top: true }, S * (r - h / 2)) : i === 1 ? item(t, 0, h, { r, top: false }, S * (r + h / 2)) : item(t, withMark ? rr * 0.2 : 0, h, null, chord(r - h / 2 - 0.4, withMark ? rr * 0.2 : 0, h))));
+      } else {
+        const gap = h * 1.75, y0 = (withMark ? rr * 0.16 : 0) - ((runs.length - 1) * gap) / 2;
+        set = runs.map((t, i) => item(t, y0 + i * gap, h, null, chord(Rf, y0 + i * gap, h)));
+      }
+      if (set.every((it) => it.width <= it.room)) return { h, set };
+      if (h <= MIN) return { h: Math.min(...set.map((it) => (it.room / Math.max(it.width, 1e-6)) * h)), set };
+    }
+  };
+  let runs = [...lines], got = lay(runs), wrapped = false;
+  // too long at the smallest letter: the longest run that can be broken continues on the next line
+  while (base.on && got.h < MIN && runs.length < (arc ? 3 : 4)) {
+    const order = got.set.map((it, i) => [it.width / it.room, i]).sort((p, q) => q[0] - p[0]);
+    const at = order.map(([, i]) => i).find((i) => halve(runs[i], font));
+    if (at == null) break;
+    runs = [...runs.slice(0, at), ...halve(runs[at], font), ...runs.slice(at + 1)];
+    const next = lay(runs);
+    if (next.h <= got.h) break;
+    got = next; wrapped = true;
+  }
+  const ok = !base.on || got.h >= MIN - 1e-9;
+  const width = arc ? S * r : chord(Rf, 0, MIN);
+  const fits = !ok ? Math.max(1, Math.min(...got.set.filter((it) => it.width > it.room).map((it) => lead(it.text, font, it.room)))) : Math.floor(width / (MIN * adv));
+  return { ...base, where: 'plate', layout: arc ? 'arc' : 'straight', text: lines.join(' \u00b7 '), length: round1(width), h: Math.round(got.h * 100) / 100, fits, ok, wrapped: wrapped && ok, set: base.on && ok ? got.set : [] };
 }
 
 /** Everything about the personalisation that follows from the watch: sizes, what fits, where each mark really goes. */
 export function derivePersonal(d, x) {
   const f = frame(d, x);
-  return { back: backOf(d, f), marks: placeAll(d, x, f), frame: f };
+  const marks = placeAll(d, x, f);
+  return { back: backOf(d, f, marks.some((p) => p.ok && p.place === 'back')), marks, frame: f };
 }
 
 /** Physics only. `add(level, id, message, fix, fixLabel)` as in engine.validate. */
@@ -435,6 +539,7 @@ export function validatePersonal(d, x, add) {
   } else if (back.on && !back.ok) {
     add('error', 'back-length', `A line on the back of this ${d.caseDiameter} mm watch has ${back.length} mm of room: ${back.fits} characters fit at the smallest legible size (${MIN_LETTER.engraved} mm), and your longest line has ${Math.max(...back.lines.map(count))}.`, Object.fromEntries(['engraving', 'engraving2', 'engraving3'].map((k) => [k, cut(d[k], back.fits)])), `Shorten to ${back.fits} characters`);
   }
+  if (back.on && back.ok && back.wrapped) add('info', 'back-wrapped', `Your words are long for the back of this ${d.caseDiameter} mm watch, so they continue on the next line: every letter is there, ${back.h} mm tall.`);
   if (back.on && d.caseMaterial === 'bronze' && d.caseback === 'solid') add('info', 'back-metal', 'The back of a bronze watch is steel or titanium, so your engraving is cut into that.');
 
   // a mark that cannot go where it was asked moves to the most noticeable place that works, and says why
@@ -469,6 +574,17 @@ export function markName(m) {
 export function markSentence(p) {
   const size = p.kind === 'text' ? `in ${p.letter} mm letters` : `${round1(Math.max(p.w, p.h))} mm across`;
   return `${cap(markName(p.mark ?? p))} is ${p.made ?? p.technique} ${p.where}, ${size}${p.short ? ` (${p.short})` : ''}. Look at ${p.look}${p.view === 'front' ? '' : ' (the tabs above the watch)'}.`;
+}
+
+/** One or two sentences for the client about the words on the back, read from what the engine fitted: every run that is drawn, quoted in full, and its letter height. */
+export function backSentence(back) {
+  if (!back?.on) return '';
+  if (!back.ok || !back.set.length) return `Your words do not fit the back at a size that can be read: ${back.fits} characters fit on a line.`;
+  const q = (t) => `\u201c${t}\u201d`, runs = back.set.map((it) => q(it.text));
+  const how = back.where === 'ring' ? `around the metal ring of the glass back: ${runs[0]}`
+    : back.layout === 'arc' ? `on the back: ${runs[0]} over the top${runs[1] ? `, ${runs[1]} under it` : ''}${runs[2] ? ` and ${runs[2]} across the middle` : ''}`
+      : `on the back, ${runs.length === 1 ? `in one line: ${runs[0]}` : `in ${runs.length} lines: ${runs.join(', ')}`}`;
+  return `Your words are engraved ${how}, every letter inside its field, ${back.h} mm tall.${back.wrapped ? ' They are long for this back, so they continue on the next line.' : ''} Look at the Back view (the tabs above the watch).`;
 }
 
 /** What is personalised, as rows of [label, value]. Empty when nothing is. */
@@ -527,7 +643,7 @@ export function honestReply(message, changed) {
 const SYMBOL_WORDS = [[/\bstar of david|magen david\b/, 'starofdavid'], [/\bstar\b/, 'star'], [/\bheart\b/, 'heart'], [/\banchor\b/, 'anchor'], [/\bcrown (symbol|shape|sign|mark|emblem)|\ba (small |little |tiny |big |large )?crown\b(?! (at|on the|end|to|position|guard))/, 'crown'], [/\bcross\b/, 'cross'], [/\bcrescent|half[- ]moon\b/, 'crescent'], [/\bhamsa|hand of (fatima|miriam)\b/, 'hamsa'], [/\binfinity\b/, 'infinity']];
 const PLACE_WORDS = [
   [/\bcase ?back|on the back|back of the (watch|case)|\bthe back\b/, 'back'], [/\brotor\b/, 'rotor'], [/\bbezel\b/, 'bezel'],
-  [/\b(end|tip|top|face) of the crown|crown (end|tip|cap)|\b(on|onto|to) the crown\b/, 'crown'], [/\b(side|flank|edge) of the (case|watch)|on the (side|flank)|case (side|flank)\b/, 'flank'],
+  [/\b(on|onto|to|into) (the |my |its )?(buckle|clasp)\b|\b(buckle|clasp) (engraving|mark|logo|initials?)\b/, 'buckle'], [/\b(end|tip|top|face) of the crown|crown (end|tip|cap)|\b(on|onto|to) the crown\b/, 'crown'], [/\b(side|flank|edge) of the (case|watch)|on the (side|flank)|case (side|flank)\b/, 'flank'],
   [/\bbridges?\b(?! (shaped|in the shape|of its own))/, 'bridge'], [/\bchapter ring\b/, 'ring'],
   [/\b(under|below|beneath) (the )?12\b/, 'dial12'], [/\b(above|over) (the )?(6|six)\b/, 'dial6'], [/\b(centre|center|middle) (line|of the dial)|centred line|centered line\b/, 'dialCentre'],
 ];
@@ -716,6 +832,19 @@ export function readPersonal(brief, design, x, { about = null } = {}) {
     return { patch, focus: i, lead, design: { ...d2, ...patch }, alts: i >= 0 ? alternates(placed(d2, i), f) : [] };
   };
 
+  // "can I describe it?": yes, here
+  if (/^\s*(can|may|could) i (just )?(describe|tell you|say|explain)\b[^.]{0,40}\??\s*$/.test(words)) return { patch: {}, focus: -1, answer: true, lead: 'Yes. Say it here in your own words: what it is, where it goes, how big, and what it is made of. For example: \u201ca big W in the middle, no plate, blued steel\u201d. It is drawn at once.' };
+  // the words on the back: asked about, or laid out another way
+  const backNow = x?.personal?.back ?? derivePersonalFor(design, x).back;
+  if (backNow.on && /\b(cut[- ]?off|truncated|clipped|chopped|missing letters?|all (of it |the letters? )?(there|fit|fits)|does it (all )?fit|is it (all |complete)|whole (text|line|name))\b/.test(words)) {
+    const n = backNow.set.reduce((sum, it) => sum + count(it.text.replace(/ /g, '')), 0);
+    return { patch: {}, focus: 'back', answer: true, lead: backNow.ok ? `Nothing is cut off: all ${n} characters are drawn. ${backSentence(backNow)}` : backSentence(backNow) };
+  }
+  if (backNow.on && /\b(it|words?|text|engraving|inscription|dedication|names?|lines?)\b/.test(words) && !/\b(mark|letter|logo|monogram|symbol)\b/.test(words)) {
+    const lay = /\b(on an? arc|arc(hed)?|around the (edge|rim|back)|curved?|in a (circle|curve))\b/.test(words) ? 'arc' : /\b(straight|in (straight )?lines?|across the middle|not curved)\b/.test(words) ? 'straight' : null;
+    if (lay && !quoted(raw) && !design.marks) return lay === design.engravingLayout || design.caseback === 'display' ? { patch: {}, focus: 'back', answer: true, lead: design.caseback === 'display' ? 'With a glass back the words already run around the metal ring beside the glass.' : `The words on the back are already ${lay === 'arc' ? 'on an arc' : 'in straight lines'}.` } : { patch: { engravingLayout: lay }, focus: 'back', lead: '' };
+  }
+  const wantsLogo = /\b(my|our|own|the) (logo|emblem|crest|coat of arms|sign|signature mark)\b|\bupload\b[^.]{0,20}\b(logo|mark|sign)\b/.test(words) && !marks.some((m) => m.kind === 'logo');
   // remove
   const plateTalk = /\b(plates?|plaques?|backing|cartouche)\b/.test(words);
   if (!plateTalk && /\b(remove|delete|drop|no|without|take (off|away))\b[^.]{0,30}\b(mark|logo|monogram|initials?|letter|symbol|personali[sz]ation)\b/.test(words) && marks.length) {
@@ -726,7 +855,7 @@ export function readPersonal(brief, design, x, { about = null } = {}) {
   }
 
   // an existing mark: more noticeable, bigger, smaller, moved
-  if (marks.length && /\b(more|better|easier)\b[^.]{0,30}\b(noticeable|visible|prominent|see|seen|find|stand out)|\bcan(not|'t| not) see\b|\bsomewhere (beautiful|better|nicer|more)|\b(better|nicer|beautiful|interesting) (place|spot|way)\b|\bstand out\b/.test(words)) {
+  if (marks.length && !wantsLogo && /\b(more|better|easier)\b[^.]{0,30}\b(noticeable|visible|prominent|see|seen|find|stand out)|\bcan(not|'t| not) see\b|\bsomewhere (beautiful|better|nicer|more)|\b(better|nicer|beautiful|interesting) (place|spot|way)\b|\bstand out\b/.test(words)) {
     const now = placed(design, last), better = choices(design, x, last, { bigger: true }).filter((p) => p.score > (now?.score ?? 0) + 0.02);
     if (!better.length) return { patch: {}, focus: last, lead: `${cap(markName(marks[last]))} is already in the most noticeable place this watch has, at the largest size that fits.` };
     const pick = better[0];
@@ -739,11 +868,18 @@ export function readPersonal(brief, design, x, { about = null } = {}) {
     text = m?.[1] ?? null;
     if (!text && box) { const caps = [...raw.matchAll(/\b[A-Z][A-Z0-9.&]{0,5}\b/g)].map((t) => t[0]).filter((t, i, all) => !(i === 0 && all.length > 1 && /^(A|I)$/.test(t)) && !/^(A|I)$/.test(t) || all.length === 1); text = caps.find((t) => raw.indexOf(t) > 0 || caps.length === 1) ?? null; if (text && /^(A|I)$/.test(text) && raw.trim().split(/\s+/).length > 1 && raw.trim().startsWith(text)) text = null; }
   }
-  if (text) text = cleanText(text, 40);
+  // words for the back said without quotation marks: "engrave Yoav & Noam 2026 on the caseback", "my wedding date 12.06.2026 engraved around the back"
+  if (!text && place === 'back') {
+    const m = raw.match(/\b(?:engrave|inscribe|write|put|add|cut|carve|etch)\s+(?:the (?:words?|text|names?|line) )?(.{1,60}?)\s+(?:engraved\s+)?(?:on|onto|around|in|into|to|across)\s+(?:the\s+|my\s+)?(?:case ?back|back\b)/i);
+    const said = m?.[1] && !/^(it|this|that|them|something|a (letter|word|name|date|symbol|mark)|my (name|initials|logo)|an? \w+)$/i.test(m[1].trim()) && !first(SYMBOL_WORDS, m[1].toLowerCase()) ? m[1].trim() : null;
+    text = said ?? raw.match(/\b\d{1,2}[./-]\d{1,2}[./-]\d{2,4}\b/)?.[0] ?? null;
+  }
+  if (text) text = cleanText(text, 60);
   const symbol = first(SYMBOL_WORDS, words);
   const again = marks.length && ((text && marks[last].kind === 'text' && marks[last].text.toLowerCase() === text.toLowerCase()) || (!text && symbol && marks[last].kind === 'symbol' && marks[last].symbol === symbol));
-  const fresh = (text || symbol) && !again && (about === 'new' || !box || /\b(add|another|second|new|also)\b/.test(words));
-  if (marks.length && about !== 'new' && !fresh) {
+  // a description that names other letters or another symbol is another mark, unless it says to change this one
+  const fresh = (text || symbol) && !again && (about === 'new' || !box || /\b(add|another|second|new|also)\b/.test(words) || !/\b(change|replace|swap|turn|make) (it|this|that|the (mark|letters?|symbol))\b|\binstead\b/.test(words));
+  if (marks.length && about !== 'new' && !fresh && !wantsLogo) {
     const p = placed(design, last), attrs = markAttrs(words, f, p);
     if (place && /\b(move|put|place|shift|relocate|on|to)\b/.test(words) && !attrs.at) attrs.place = place;
     const refers = box || again || plateTalk || /\b(it|mark|letters?|lettering|logo|monogram|initials?|symbol|instead|outlined?|stencil)\b/.test(words) || attrs.technique === 'glass';
@@ -775,7 +911,7 @@ export function readPersonal(brief, design, x, { about = null } = {}) {
   }
 
   // a logo
-  if (/\b(my|our|own|the) (logo|emblem|crest|coat of arms|sign|signature mark)\b|\bupload\b[^.]{0,20}\b(logo|mark|sign)\b/.test(words)) {
+  if (wantsLogo || /\b(my|our|own|the) (logo|emblem|crest|coat of arms|signature mark)\b/.test(words)) {
     if (!design.markImage) return { patch: {}, focus: -1, needsLogo: true, wants: { kind: 'logo', place: place ?? 'auto', size: size ?? 'medium' }, lead: 'Yes. I need the picture of your logo first: press \u201cPersonalise\u201d under the watch, choose \u201cYour own logo\u201d and upload it (PNG, JPEG or SVG). It must be your own mark. As soon as it is uploaded it is drawn on the watch.' };
     return done([...marks, { kind: 'logo', text: '', symbol: 'star', place: place ?? 'auto', font: 'serif', technique: tech && tech !== 'glass' ? tech : 'printed', size: size ?? 'medium', color: 'auto' }].slice(-MARKS_MAX), Math.min(marks.length, MARKS_MAX - 1));
   }
@@ -787,7 +923,10 @@ export function readPersonal(brief, design, x, { about = null } = {}) {
   // words for the back: a dedication, a date, a sentence
   const long = text && (count(text) > TEXT_LIMITS.mark || (place === 'back' && (count(text) > 3 || /[ ,]/.test(text))));
   if (text && (long || (place === 'back' && !symbol && count(text) > 2) || (!place && /\b(dedicat|inscri)/.test(words)))) {
-    const lines = text.split(/\s*[/|]\s*/).slice(0, 3);
+    let lines = text.split(/\s*[/|]\s*/).slice(0, 3);
+    // "add ... under it", "a second line": the words already there stay, and these follow them
+    const had = [design.engraving, design.engraving2, design.engraving3].filter(Boolean);
+    if (had.length && had.length < 3 && /\b(add|also|too|as well|second line|third line|another line|under (it|that|them)|below (it|that|them)|next line)\b/.test(words)) lines = [...had, ...lines].slice(0, 3);
     return { patch: { engraving: lines[0] ?? '', engraving2: lines[1] ?? '', engraving3: lines[2] ?? '', ...(font && { engravingFont: ['block', 'serif', 'script'].includes(font) ? font : 'block' }), ...(/around|arc|edge|circle/.test(words) && { engravingLayout: 'arc' }) }, focus: 'back', lead: '' };
   }
   if (!text && !symbol) return null;

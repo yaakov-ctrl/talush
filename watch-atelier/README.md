@@ -34,24 +34,26 @@ The server must be able to reach `www.googleapis.com` to fetch Google's signing 
 
 How accounts work: the role is chosen at first sign-in, and Google-made watchmaker accounts need verification like any other. Accounts are recognised by Google's account id. If a password account already has the same email, Google is connected only after that password is entered, because those addresses were never verified. If someone else registered your client's address, they cannot sign in with Google until you remove or correct that account by hand (stop the server, then edit `db.json`).
 
-## Photo view (artist's impression)
-Off until the server has a Google Gemini API key. A signed-in user can ask for a photo-style picture of a design; the technical drawing stays the build reference.
+## Photo (the Photo tab)
+Photoreal pictures are off until the server has a Google Gemini API key. A signed-in user can then ask for a photo of the design on screen (three-quarter, front, on the wrist or back) in the studio's Photo tab; the technical drawing stays the build reference. Without a key, and in the static preview, the tab shows a studio still of the 3D model, and the Download menu (drawing as PNG and SVG, 3D picture, share) works everywhere.
 
 ```
 GEMINI_API_KEY=... npm start
 ```
 
 - The model is `gemini-3-pro-image`; set `IMAGE_MODEL` to use another Gemini image model. Calls go to `generativelanguage.googleapis.com` and are billed by Google.
-- The prompt is built from catalogue values only (never the engraving or other typed text). The browser's PNG of the drawing is sent with it.
+- The prompt is built from catalogue values, plus the lettering the client asked to have on the side of the watch being photographed (engraving and marks), quoted and cleaned. The browser sends two pictures it made from the design as references: the drawing (PNG) and a still of the 3D model. Nothing about the person is sent.
+- When Google answers 429 (quota or the project's spending cap) the client is told photos are paused and nothing is taken from their daily photos; raise the cap in Google AI Studio / Cloud billing.
 - Pictures are stored in `DATA_DIR/renders`, readable only by the user who made them, and reused for the same design.
 - Behind an HTTPS proxy also set `NODE_USE_ENV_PROXY=1` (needs a Node version that supports it).
 - Images from Gemini carry Google's invisible SynthID watermark.
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `IMAGE_DAILY_PER_USER` / `IMAGE_DAILY_GLOBAL` | 5 / 50 | new pictures per UTC day |
+| `IMAGE_DAILY_PER_USER` / `MAX_PHOTOS_PER_DAY` (or `IMAGE_DAILY_GLOBAL`) | 8 / 40 | new photos per UTC day, per person and for the whole site: the cost guard (each photo is about $0.13 at Google) |
+| `IMAGE_SIZE` | 2K | photo size asked of Google: 1K, 2K or 4K (3:4) |
 | `IMAGE_CONCURRENCY` | 2 | pictures being made at once |
-| `IMAGE_TIMEOUT_MS` | 120000 | when a request is abandoned |
+| `IMAGE_TIMEOUT_MS` | 180000 | when a request is abandoned |
 | `RENDERS_PER_USER` / `RENDER_GLOBAL_BYTES` | 20 / 1 GB | stored pictures; the oldest are deleted first |
 
 ## Watchmaker verification
@@ -79,6 +81,7 @@ Money rules as built: the client pays Trait, never the watchmaker. The deposit i
 | `PAYMENT_PROVIDER` | `demo` (default: nothing moves) or `stripe`. Stripe is used only when both keys below are set. |
 | `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET` | Stripe keys. The webhook address is `/api/payments/webhook`. |
 | `PLATFORM_FEE_PERCENT` | Trait's fee, 0 to 50. The default of 10 is a placeholder: the owner decides. |
+| `PAYOUT_HOLD_DAYS` | Days a released payment waits before it is sent to the watchmaker's bank, 0 to 30. Default 3. A dispute opened in that time takes the payment back into Trait's hands. |
 | `OWNER_EMAIL`, `OWNER_PASSWORD` | Trait's own account (password of 12 characters or more). It opens the Owner page: watchmakers waiting for approval, disputes, late steps. Nobody can register with that address. |
 | `PUBLIC_URL` | The site's public address, for payment return links. |
 

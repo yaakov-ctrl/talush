@@ -661,6 +661,32 @@ export const KNOWHOW = {
       o('straight', 'Same width all along', 'As wide at the buckle as at the case.', 'Sport and tool watches.', 'A wider, heavier buckle.', 1),
       o('strong', 'Narrows a lot', 'Four millimetres slimmer at the buckle.', 'Dress and vintage looks.', 'A small buckle on a large watch.', 1),
       ] },
+    { key: 'strapKeepers', askFirst: false, question: 'Which loops hold the loose end?', why: 'The loops keep the end of the strap flat against the wrist.',
+      options: [
+      o('both', 'One fixed, one sliding', 'One loop sewn by the buckle and one that slides; the usual pair.', 'Almost any strap.', 'None.', 1),
+      o('fixed', 'One fixed loop', 'A single loop sewn in place by the buckle.', 'Short tails and slim dress straps.', 'A long tail can lift.', 1),
+      o('sliding', 'One sliding loop', 'A single loop that slides along the strap.', 'A cleaner look.', 'It can wander on the wrist.', 1),
+      o('two', 'Two sliding loops', 'Two loops, both free to slide.', 'Long tails and small wrists.', 'Slightly more to adjust.', 1),
+      ] },
+    { key: 'strapHoles', askFirst: false, question: 'How many holes, how far apart?', why: 'Closer holes let the strap fit the wrist more exactly.',
+      options: [
+      o('six', '6 holes, 6 mm apart', 'The usual row of holes.', 'Most wrists.', 'None.', 1),
+      o('five', '5 holes, 7 mm apart', 'Fewer, wider-spaced holes.', 'A plainer strap.', 'A coarser fit.', 1),
+      o('eight', '8 holes, 5 mm apart', 'More holes, closer together.', 'A more exact fit.', 'A busier strap.', 1),
+      o('ten', '10 holes, 4 mm apart', 'Fine steps all along.', 'Wrists that change through the day.', 'The busiest look.', 1),
+      ] },
+    { key: 'strapTail', askFirst: false, question: 'How long is the loose end?', why: 'The loose end should reach the loops without wrapping round the wrist.',
+      options: [
+      o('regular', 'Regular', 'Cut to the wrist size given.', 'Most wrists.', 'None.', 1),
+      o('short', 'Short', 'About 8 mm shorter past the buckle.', 'Small wrists, a tidy end.', 'Less room to let out.', 1),
+      o('long', 'Long', 'About 10 mm longer past the buckle.', 'Wearing over a cuff or a wetsuit.', 'More strap to tuck away.', 1),
+      ] },
+    { key: 'strapTip', askFirst: false, question: 'How is the end cut?', why: 'The cut of the tip is a small detail that sets the style.',
+      options: [
+      o('pointed', 'Pointed', 'A soft point; the classic cut.', 'Dress and everyday straps.', 'None.', 1),
+      o('round', 'Round', 'A full half-circle.', 'Casual and vintage straps.', 'None.', 1),
+      o('square', 'Square', 'Cut straight across, corners eased.', 'Sport and military straps.', 'Corners wear first.', 1),
+      ] },
     { key: 'braceletLinks', askFirst: false, group: 'Bracelet', question: 'How is the bracelet built?', why: 'Bracelet quality is the first thing enthusiasts judge in the hand.',
       enthusiastNote: 'State link type, end links, fixing and taper for every bracelet.',
       options: [

@@ -4,12 +4,17 @@ import { storage } from './dom.js';
 export const session = { api: null, user: null };
 
 export const ready = (async () => {
-  try {
-    const { createBackend } = await import('../api.js');
-    session.api = await createBackend();
-    session.user = await session.api.me();
-  } catch (e) {
-    console.error('Backend unavailable:', e);
+  // One hiccup (a file still loading, a network blip) must not leave the visit without accounts: try once more before saying so.
+  for (let attempt = 0; attempt < 2 && !session.api; attempt += 1) {
+    try {
+      if (attempt) await new Promise((r) => setTimeout(r, 800));
+      const { createBackend } = await import('../api.js');
+      const api = await createBackend();
+      session.user = await api.me();
+      session.api = api;
+    } catch (e) {
+      console.error('Backend unavailable:', e);
+    }
   }
 })();
 

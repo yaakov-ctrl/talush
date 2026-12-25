@@ -5,6 +5,7 @@ import { CALIBERS, CASE_MATERIALS, OPTIONS, LUG_WIDTHS, RANGES, GEMS, BEZELS } f
 import { normalize, derive, autofix } from './engine.js';
 import { knockCosts } from './consequences.js';
 import { personalCosts } from './personal.js';
+import { detailCosts } from './details.js';
 import { claspOf, isElectric, METAL_BANDS, LEATHERS, dateHour } from './catalog.js';
 
 // ---------- notes for the watchmaker ----------
@@ -152,6 +153,7 @@ export function estimate(design) {
   if (d.crownStyle === 'cabochon') add('Crown', [50, 300], 'cabochon-set');
   if (d.engravingMotif !== 'none') add('Engraving', times(ENGRAVING[d.engravingOn], q), `${OPTIONS.engravingMotif[d.engravingMotif]} on the ${OPTIONS.engravingOn[d.engravingOn].toLowerCase()}, ${d.quality === 'standard' ? 'cut by machine' : d.quality === 'haute' ? 'cut by hand' : 'machine-cut and finished by hand'}`);
   for (const [part, range, note] of personalCosts(d, derive(d))) add(part, range, note); // the client's own words and marks
+  for (const [part, range, note] of detailCosts(d, derive(d))) add(part, range, note); // free design: colours, inlays, stones, figures
   for (const [part, range, note] of knockCosts(d)) add(part, range, note); // knock-on effects: a crown at 12, a sideways dial, a larger crown
   add('Finishing and assembly', times(FINISHING[d.quality], PLACE[d.assembly]), `${OPTIONS.quality[d.quality].toLowerCase()} level: assembly, regulation, testing and the hand-finishing hours${d.assembly !== 'any' ? `, in ${OPTIONS.assembly[d.assembly]}` : ''}`);
 
@@ -506,7 +508,8 @@ export function calibreOf(design, { origin, type } = {}) {
     && derive({ ...d, caliber: id }).minCaseD <= d.caseDiameter);
   // Nearest in character first: the same sub-dials and functions, then the same height.
   const far = (o) => (JSON.stringify(o.subdials) === JSON.stringify(c.subdials) ? 0 : 10) + (o.complications.includes('openheart') !== c.complications.includes('openheart') ? 10 : 0)
-    + (o.complications.includes('gmt') !== c.complications.includes('gmt') ? 10 : 0) + Math.abs(o.height - c.height);
+    + (o.complications.includes('gmt') !== c.complications.includes('gmt') ? 10 : 0) + Math.abs(o.height - c.height)
+    + 10 * o.complications.filter((k) => !c.complications.includes(k)).length; // never a moon phase or a gauge nobody asked for
   return list.sort((a, b) => far(a[1]) - far(b[1]))[0]?.[0] ?? null;
 }
 export const GERMAN = 'No German calibre is sold as a loose movement to independent workshops today. A German-made watch at this scale takes a Swiss base, then decorated and regulated in Germany (a three-quarter plate, a swan-neck regulator, blued screws)';
@@ -758,7 +761,8 @@ const blank = () => ({ budget: null, wrist: null, asked: { level: false, size: f
 let memo = blank();
 const copy = (s) => ({ budget: s.budget && typeof s.budget === 'object' ? { ...s.budget } : null, wrist: Number(s.wrist) > 0 ? Number(s.wrist) : null, asked: { ...blank().asked, ...s.asked }, build: { at: Object.hasOwn(PART_LABEL, s.build?.at) ? s.build.at : null, done: { ...(s.build?.done ?? {}) }, ...(Object.hasOwn(PART_LABEL, s.build?.detail) && { detail: s.build.detail }) },
   // knock-on effects: an open question about two parts that meet, and the one suggestion of the last turn
-  ...(s.knock && typeof s.knock === 'object' && { knock: JSON.parse(JSON.stringify(s.knock)) }), ...(s.hint && typeof s.hint === 'object' && { hint: JSON.parse(JSON.stringify(s.hint)) }) });
+  ...(s.knock && typeof s.knock === 'object' && { knock: JSON.parse(JSON.stringify(s.knock)) }), ...(s.hint && typeof s.hint === 'object' && { hint: JSON.parse(JSON.stringify(s.hint)) }),
+  ...(s.flex && typeof s.flex === 'object' && { flex: JSON.parse(JSON.stringify(s.flex)) }) }); // free design: a pending WHERE, the last colour moved, the ideas already shown
 const clientSaid = (h) => (h && typeof h === 'object' ? (['me', 'client', 'user', 'you'].includes(h.who) || h.from === 'client' || h.role === 'user' ? String(h.text ?? h.content ?? '') : null) : String(h ?? ''));
 // Words that only the atelier's own invitations contain: finding one in the conversation means it was asked.
 export const INVITE = { level: 'at three levels', size: 'strip of paper', build: 'component by component' };
@@ -1032,7 +1036,7 @@ export const NOT_SHOWN = 'Not shown in the drawing yet';
 /** The newer choices of a design, each with a default that leaves an older design as it was. */
 export const NEWER_FIELDS = ['accuracy', 'movementDecor', 'hallmark', 'assembly', 'caseOrigin', 'dialOrigin', 'handsOrigin', 'strapOrigin', 'thicknessTarget', 'bezelInsert', 'bezelClicks', 'gemGrade', 'gemCertificate', 'patternMake',
   'datePosition', 'dateDisc', 'markerMake', 'lumeGrade', 'lumeDial', 'handLume', 'crownGuards', 'clasp', 'braceletLinks', 'braceletFix', 'braceletTaper', 'strapBars', 'leatherGrade', 'strapLining', 'strapMake',
-  'buckleShape', 'buckleMetal', 'buckleFinish', 'strapTaper']; // buckle and clasp
+  'buckleShape', 'buckleMetal', 'buckleFinish', 'strapTaper', 'strapKeepers', 'strapHoles', 'strapTail', 'strapTip']; // buckle and clasp
 export const shownAs = (field) => (FACTS.includes(field) ? 'fact' : Object.hasOwn(LATER, field) ? 'later' : 'drawn');
 /** The chosen options of a design that a real watch would show and the drawing does not yet: [{ field, label }]. */
 export function notShown(design) {

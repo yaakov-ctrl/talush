@@ -4,7 +4,7 @@ import { el } from './dom.js';
 import { backend } from './session.js';
 
 /** What "verified" means here, exactly as the system does it: a person at Trait approves each account by hand. */
-export const VERIFIED_MEANS = 'Trait approved this watchmaker by hand before they could see designs or send offers. It is not a guarantee of their work.';
+export const VERIFIED_MEANS = 'A person at Trait looked at this workshop and approved it by hand before it could see designs or send offers. Until then it sees nothing. It is not a guarantee of their work: your payments are held by Trait for that.';
 const DEMO_MEANS = 'Demo only. Nobody has checked this watchmaker.';
 const WITHDRAWN_MEANS = 'Trait has not approved this watchmaker, or has withdrawn its approval. Their offer cannot be accepted.';
 
@@ -68,7 +68,7 @@ export function regionPicker({ value = [], onchange }) {
         el('option', { value: '' }, 'Choose a country'), rest.map(([code, label]) => el('option', { value: code }, label)))
       : el('button', { type: 'button', class: 'chip region-more', onclick: () => { more = true; draw(); row.querySelector('select')?.focus(); } }, 'Other countries…');
     row.replaceChildren(chip('Anywhere', !codes.length, () => choose([])),
-      ...listed.map((code) => chip(countryName(code), codes.includes(code), () => choose(codes.includes(code) ? codes.filter((c) => c !== code) : [...codes, code]))),
+      ...listed.map((code) => chip(counts?.countries?.[code] ? `${countryName(code)} · ${counts.countries[code]}` : countryName(code), codes.includes(code), () => choose(codes.includes(code) ? codes.filter((c) => c !== code) : [...codes, code]))),
       other);
     if (!counts) { count.textContent = ''; return; }
     const { n, text } = matchText(counts, codes);

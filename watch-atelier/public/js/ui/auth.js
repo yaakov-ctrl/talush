@@ -3,9 +3,17 @@
 import { el, pageHead, statusLine, busyWhile, loading, failure } from './dom.js';
 import { session, backend, afterSignIn } from './session.js';
 import { countrySelect } from './makers.js';
+import { currentVersion } from './studio.js';
+import { ground, flatPhoto } from './tint.js';
+import { renderTop } from '../render.js';
+import { normalize } from '../engine.js';
+import { svg, storage } from './dom.js';
 
 const GSI = 'https://accounts.google.com/gsi/client';
 let gsiReady = null;
+// Google's button is set up once per visit: the page hands each new sign-in screen's answer to whichever screen is open.
+const gsi = { started: false, nonce: null, at: 0, hear: null };
+const NONCE_FRESH = 10 * 60_000;
 /** Google's own sign-in script, added once by a script tag (the page's policy admits it only when Google is configured). */
 function loadGoogle() {
   gsiReady ??= new Promise((resolve, reject) => {
@@ -83,6 +91,24 @@ export async function drawAuth(ctx, mode) {
   let role = after?.role ?? 'client';
   const joining = mode === 'join';
   const values = {};
+  // Arriving from "Sign in to save": the screen names the watch and shows it, so it is plain what is being kept.
+  const watch = ['studio', 'dossier'].includes(after?.returnTo) && role === 'client' ? currentVersion() : null;
+  const saving = Boolean(watch);
+  /** The form beside a picture: the client's own watch when one is being saved, else a photograph and the three promises. */
+  const framed = (inner) => {
+    let show;
+    if (saving) {
+      const d = normalize(watch.design);
+      show = ground(el('aside', { class: 'auth-show auth-show--own' }, svg(renderTop(d, { crop: true }), 'auth-show-art'),
+        el('div', { class: 'auth-show-words' }, el('p', { class: 'auth-show-name' }, watch.name), el('p', { class: 'auth-show-line' }, 'Kept in My designs the moment you are in. Nothing about it changes.'))), d);
+    } else {
+      const maker = role === 'maker', pic = flatPhoto(maker ? 'open-lantern' : 'dress');
+      show = el('aside', { class: 'auth-show' }, el('img', { class: 'auth-show-photo', alt: '', width: pic.width, height: pic.height, decoding: 'async', sizes: '(max-width: 899px) 1px, 40vw', srcset: pic.srcset, src: pic.src }),
+        el('ul', { class: 'auth-show-points' }, (maker ? ['Designs arrive checked and complete.', 'You name your price and finish.', 'Payments are held by Trait, then released to you.'] : ['Design anything.', 'Every part is checked.', 'Verified watchmakers build it.']).map((t) => el('li', {}, t))));
+      show.style.setProperty('--tint', maker ? '#D9D4F5' : '#FFD6C2');
+    }
+    return el('div', { class: 'auth-wrap' }, show, inner);
+  };
   let google = null; // {credential, ask:'role'|'password', message} while Google sign-in needs one more answer
   let notice = '';
 
@@ -94,12 +120,20 @@ export async function drawAuth(ctx, mode) {
     afterSignIn.clear();
     const isMaker = session.user.role === 'maker';
     if (session.user.role === 'owner') return ctx.go('owner');
-    const fits = back && (isMaker ? ['makers', 'requests', 'job', 'orders', 'money', 'workshop'].includes(back) : ['studio', 'dossier', 'designs', 'commissions', 'order'].includes(back));
+    const fits = back && (isMaker ? ['makers', 'requests', 'job', 'orders', 'money', 'workshop', 'mypage'].includes(back) : ['studio', 'dossier', 'designs', 'watch', 'commissions', 'order', 'watchmakers', 'inspiration'].includes(back));
+    // Signed in with the other kind of account than the door they came through: say so once, on the page they land on.
+    if (after?.role === 'maker' && !isMaker) storage.set('atelier.flash', 'You are signed in with a client account, so you are in the studio. Watchmaker pages need a watchmaker account.');
+    else if (back && !fits && isMaker) storage.set('atelier.flash', 'You are signed in with a watchmaker account, so you are in your workshop. The studio saves designs for client accounts.');
     ctx.go(fits ? back : isMaker ? 'makers' : 'studio');
   };
 
-  const input = (name, label, attrs = {}) => el('label', { class: 'wide' }, el('span', { class: 'eyebrow' }, label),
-    el('input', { name, value: attrs.type === 'password' ? false : values[name], oninput: (e) => { if (attrs.type !== 'password') values[name] = e.target.value; }, ...attrs }));
+  const input = (name, label, attrs = {}) => {
+    const field = el('input', { name, value: attrs.type === 'password' ? false : values[name], oninput: (e) => { if (attrs.type !== 'password') values[name] = e.target.value; }, ...attrs });
+    if (attrs.type !== 'password') return el('label', { class: 'wide' }, el('span', { class: 'eyebrow' }, label), field);
+    // a password can be shown while it is typed
+    const show = el('button', { type: 'button', class: 'quiet pass-show', 'aria-pressed': 'false', 'aria-label': 'Show the password', onclick: () => { const on = field.type === 'password'; field.type = on ? 'text' : 'password'; show.textContent = on ? 'Hide' : 'Show'; show.setAttribute('aria-pressed', String(on)); } }, 'Show');
+    return el('div', { class: 'wide pass-field' }, el('label', {}, el('span', { class: 'eyebrow' }, label), field), show);
+  };
   const roleChips = () => el('div', { class: 'chips auth-roles', role: 'group', 'aria-label': 'Account type' }, [['client', 'I am a client'], ['maker', 'I am a watchmaker']].map(([value, label]) =>
     el('button', { type: 'button', class: 'chip lock', 'aria-pressed': String(role === value), onclick: () => { role = value; draw(); } }, label)));
   const countryField = () => el('label', { class: 'wide' }, el('span', { class: 'eyebrow' }, 'Country of your workshop'), countrySelect({ value: values.country, required: true, onchange: (e) => { values.country = e.target.value; } }));
@@ -114,7 +148,7 @@ export async function drawAuth(ctx, mode) {
     } catch (e) {
       if (e.code === 'role_required') { google = { ...google, ask: 'role', message: '' }; return draw(); }
       if (e.code === 'password_required') { google = { ...google, ask: 'password', message: e.message }; return draw(); }
-      if (e.status === 401) { google = null; notice = e.message; return draw(); } // expired or refused: start again with a fresh button
+      if (e.status === 401) { google = null; gsi.nonce = null; notice = e.message; return draw(); } // expired or refused: start again with a fresh button
       throw e;
     }
     await arrive();
@@ -122,25 +156,35 @@ export async function drawAuth(ctx, mode) {
 
   function googleButton() {
     const status = statusLine();
-    const slot = el('div', { class: 'google-slot' }, el('p', { class: 'meta' }, 'Loading Google sign-in…'));
+    const slot = el('div', { class: 'google-slot' }, el('p', { class: 'meta google-wait' }, 'Loading Google sign-in…'));
     (async () => {
       try {
-        const [nonce] = await Promise.all([api.googleNonce(), loadGoogle()]);
+        if (!gsi.nonce || Date.now() - gsi.at > NONCE_FRESH) { gsi.nonce = api.googleNonce(); gsi.at = Date.now(); gsi.started = false; }
+        const [nonce] = await Promise.all([gsi.nonce, loadGoogle()]);
         if (!ctx.alive() || !slot.isConnected) return;
-        window.google.accounts.id.initialize({
-          client_id: api.googleClientId, nonce, ux_mode: 'popup', auto_select: false,
-          callback: (reply) => {
-            if (!ctx.alive()) return;
-            if (!reply?.credential) { status.textContent = 'Google did not complete the sign-in. Please try again.'; status.classList.add('form-status--error'); return; }
-            google = { credential: reply.credential };
-            busyWhile(null, status, () => withGoogle());
-          },
-        });
-        slot.replaceChildren();
-        window.google.accounts.id.renderButton(slot, { type: 'standard', theme: 'filled_black', size: 'large', text: 'continue_with', shape: 'rectangular', logo_alignment: 'center', locale: 'en', width: Math.max(200, Math.min(400, Math.floor(slot.clientWidth) || 320)) });
+        gsi.hear = (reply) => {
+          if (!ctx.alive()) return;
+          if (!reply?.credential) { status.textContent = 'Google did not complete the sign-in. Please try again.'; status.classList.add('form-status--error'); return; }
+          google = { credential: reply.credential };
+          // Joining, the kind of account was already chosen above the button: it is not asked a second time.
+          const known = joining && (role === 'client' || (values.workshop?.trim() && values.country));
+          busyWhile(null, status, () => withGoogle(known ? { role, name: (values.name ?? '').trim(), workshop: (values.workshop ?? '').trim(), country: values.country ?? '', bio: (values.bio ?? '').trim() } : {}));
+        };
+        if (!gsi.started) { // once per visit (and per nonce): Google warns when it is set up again
+          window.google.accounts.id.initialize({ client_id: api.googleClientId, nonce, ux_mode: 'popup', auto_select: false, callback: (reply) => gsi.hear?.(reply) });
+          gsi.started = true;
+        }
+        // The button is drawn into its own box, so "Loading" stays in view until Google has really drawn it.
+        const target = el('div', { class: 'google-target' });
+        slot.append(target);
+        const drawn = new MutationObserver(() => { if (target.childElementCount) { drawn.disconnect(); slot.querySelector('.google-wait')?.remove(); } });
+        drawn.observe(target, { childList: true, subtree: true });
+        // Google's light pill on both themes: it reads on the dark page and sits with the site's own pill buttons on the light one.
+        window.google.accounts.id.renderButton(target, { type: 'standard', theme: 'outline', size: 'large', text: 'continue_with', shape: 'pill', logo_alignment: 'center', locale: 'en', width: Math.max(200, Math.min(400, Math.floor(slot.clientWidth) || 320)) });
         // Google's script can load and still fail to draw (a blocked dependency): never leave an empty box.
-        setTimeout(() => { if (ctx.alive() && slot.isConnected && !slot.childElementCount) slot.replaceChildren(el('p', { class: 'form-status form-status--error' }, 'Google sign-in could not be shown in this browser. Please use your email and password.')); }, 4000);
+        setTimeout(() => { drawn.disconnect(); if (ctx.alive() && slot.isConnected && !target.childElementCount) slot.replaceChildren(el('p', { class: 'form-status form-status--error' }, 'Google sign-in could not be shown in this browser. Please use your email and password.')); }, 4000);
       } catch (e) {
+        gsi.nonce = null; // asked for again next time
         if (!ctx.alive()) return;
         slot.replaceChildren(el('p', { class: 'form-status form-status--error' }, e.message === 'blocked'
           ? 'Google sign-in could not be loaded in this browser. Please use your email and password.'
@@ -160,7 +204,7 @@ export async function drawAuth(ctx, mode) {
     const askRole = google.ask === 'role';
     const submit = el('button', { class: 'btn primary wide' }, askRole ? 'Create my account' : 'Connect Google and sign in');
     const cancel = el('button', { type: 'button', class: 'quiet', onclick: () => { google = null; draw(); } }, 'Cancel and go back');
-    if (google.message && !askRole) { status.textContent = google.message; if (/not correct/i.test(google.message)) status.classList.add('form-status--error'); }
+    if (google.message && !askRole && /not correct/i.test(google.message)) { status.textContent = google.message; status.classList.add('form-status--error'); } // the page already says why a password is asked for
     const form = el('form', {
       class: 'form auth-form', onsubmit: (e) => {
         e.preventDefault();
@@ -173,13 +217,13 @@ export async function drawAuth(ctx, mode) {
     askRole ? [input('name', 'Your name (leave empty to use your Google name)', { maxlength: 60, autocomplete: 'name' }), ...(role === 'maker' ? workshopFields() : [])]
       : input('password', 'Password of your existing account', { type: 'password', required: true, maxlength: 200, autocomplete: 'current-password' }),
     submit, status);
-    ctx.root.replaceChildren(el('div', { class: 'auth' },
+    ctx.root.replaceChildren(framed(el('div', { class: 'auth' },
       pageHead('Continue with Google', askRole ? 'One question before we begin' : 'Connect your existing account',
         askRole ? 'This Google account is new here. Tell us how you will use Trait. This cannot be changed later.'
           : 'An account with this email address already exists. Enter its password once to connect Google to it. After that, Google alone signs you in.'),
-      askRole && roleChips(),
+      askRole && !saving && roleChips(),
       askRole && role === 'maker' && el('p', { class: 'meta auth-verify' }, 'Trait approves each watchmaker account by hand before it can see commissions or send offers.'),
-      form, cancel));
+      form, cancel)));
   }
 
   // ---------- email and password, or the demo ----------
@@ -210,18 +254,27 @@ export async function drawAuth(ctx, mode) {
       },
     }, fields, submit, status);
 
-    ctx.root.replaceChildren(el('div', { class: 'auth' },
-      pageHead(demo ? 'Demonstration' : 'Your account', demo ? 'Try Trait' : joining ? 'Join Trait' : 'Welcome back',
-        demo ? null : after?.returnTo === 'dossier' ? 'Your design is kept while you sign in.' : null),
+    const makerDoor = after?.role === 'maker' && !joining;
+    const title = saving ? `Save “${watch.name}”` : demo ? 'Try Trait' : makerDoor ? 'Watchmaker sign in' : joining ? (role === 'maker' ? 'Join as a watchmaker' : 'Join Trait') : 'Welcome back';
+    const sub = demo ? (saving ? 'Enter a name to keep it in this browser.' : null)
+      : saving ? `${joining ? 'Create a free account' : 'Sign in'} to keep it. Your watch stays exactly as it is.`
+        : makerDoor ? 'For workshops that build watches for Trait’s clients. Designing a watch yourself? Sign in here too.'
+          : after?.returnTo === 'dossier' ? 'Your design is kept while you sign in.' : null;
+    ctx.root.replaceChildren(framed(el('div', { class: 'auth' },
+      pageHead('', title, sub),
+      // one screen, two doors: a first-time visitor creates an account, a returning one signs in
+      !demo && el('div', { class: 'auth-tabs', role: 'group', 'aria-label': 'Create an account or sign in' },
+        el('a', { class: 'auth-tab', href: '#join', 'aria-current': joining ? 'page' : false }, 'Create account'),
+        el('a', { class: 'auth-tab', href: '#signin', 'aria-current': joining ? false : 'page' }, 'Sign in')),
       demo && el('p', { class: 'auth-demo', role: 'note' }, 'Demo only. No password or email is asked for or stored. Everything stays in this browser and reaches no real watchmaker or client.'),
-      demo && after?.returnTo === 'dossier' && el('p', { class: 'sub' }, 'Your design is kept while you sign in.'),
-      (demo || joining) && roleChips(),
+      (demo || joining) && !saving && roleChips(),
       !demo && joining && role === 'maker' && el('p', { class: 'meta auth-verify' }, 'Trait approves each watchmaker account by hand before it can see commissions or send offers.'),
       form,
       !demo && api.googleClientId && googleButton(),
-      !demo && el('p', { class: 'auth-switch' }, joining ? 'Already have an account? ' : 'New here? ', el('a', { href: joining ? '#signin' : '#join' }, joining ? 'Sign in' : 'Create an account')),
+      !demo && !api.googleClientId && el('p', { class: 'meta google-off' }, 'Sign-in with Google is not switched on for this site yet. Use your email and a password for now.'),
+      !demo && !api.googleClientId && el('p', { class: 'meta auth-google-off' }, 'Sign-in with Google is not switched on yet. For now, use an email address and a password.'),
       // The demo has no real Trait account, so anyone may look at what the owner sees.
-      demo && el('p', { class: 'auth-switch' }, el('button', { type: 'button', class: 'quiet auth-owner', onclick: () => busyWhile(null, status, async () => { await api.login({ role: 'owner' }); await arrive(); }) }, 'See the owner’s page (demo)'))));
+      demo && el('p', { class: 'auth-switch' }, el('button', { type: 'button', class: 'quiet auth-owner', onclick: () => busyWhile(null, status, async () => { await api.login({ role: 'owner' }); await arrive(); }) }, 'See the owner’s page (demo)')))));
   };
   draw();
 }

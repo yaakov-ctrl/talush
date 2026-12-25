@@ -20,7 +20,8 @@
 import { BEZELS, GEMS, OPTIONS, WR, PRESETS } from './catalog.js';
 import { normalize, derive, validate } from './engine.js';
 import { personalRows } from './personal.js';
-import { buckleOf, buckleWidthOf } from './catalog.js';
+import { detailRows } from './details.js'; // free design: exact colours, placed details and text edits, for the watchmaker
+import { buckleOf, buckleWidthOf, strapHolesOf, strapTailOf } from './catalog.js';
 import { CALIBERS as _CAL, claspOf, markerMakeOf, dateHour, isElectric, METAL_BANDS, LEATHERS, PART_ORIGIN } from './catalog.js';
 import { movementWords, originLabel, originsOf, accuracyPromise, calibreFacts, buyerNotes, notShown, NOT_SHOWN, weightWords } from './guide.js';
 
@@ -225,7 +226,9 @@ function dimensionList(g) {
   add('Strap', 'Width at buckle', buckleWidthOf(d), 'mm', d.strapTaper === 'classic' ? 'proposed' : 'client'); // buckle and clasp: the engine's width, which the buckle is made to
   add('Strap', 'Client wrist circumference', d.wrist, 'cm', 'client');
   if (flex) {
-    add('Strap', 'Long piece length (holes)', r2(d.wrist * 10 * 0.68), 'mm', 'proposed');
+    add('Strap', 'Pin holes', strapHolesOf(d)[0], 'holes', d.strapHoles === 'six' ? 'proposed' : 'client'); // strap details
+    add('Strap', 'Pin hole spacing', strapHolesOf(d)[1], 'mm', d.strapHoles === 'six' ? 'proposed' : 'client');
+    add('Strap', 'Long piece length (holes)', r2(d.wrist * 10 * 0.68 + strapTailOf(d)), 'mm', d.strapTail === 'regular' ? 'proposed' : 'client');
     add('Strap', 'Short piece length (buckle)', r2(d.wrist * 10 * 0.44), 'mm', 'proposed');
   } else {
     add('Strap', d.strap === 'nato' ? 'One-piece strap length' : 'Finished inside length including case', d.strap === 'nato' ? 280 : d.wrist * 10 + 7, 'mm', 'proposed');
@@ -484,6 +487,7 @@ function everythingRows(g, row) {
   if (d.crownGuards === 'guards') rows.push(row('Crown guards', 'Two shoulders machined from the case middle, one each side of the crown', 'client'));
   rows.push(row(claspOf(d) === 'pin' ? 'Buckle' : 'Clasp', tag('clasp', CLASPS[claspOf(d)] ?? OPTIONS.clasp[claspOf(d)]), d.clasp === 'auto' ? 'proposed' : 'client'));
   rows.push(row(claspOf(d) === 'pin' ? 'Buckle made' : 'Clasp made', buckleWords(d), d.buckleMetal === 'match' && d.buckleFinish === 'auto' && d.buckleShape === 'classic' ? 'proposed' : 'client')); // buckle and clasp
+  if (!['bracelet', 'milanese'].includes(d.strap)) rows.push(row('Strap details', `${d.strap === 'nato' ? '' : `${lower(OPTIONS.strapKeepers[d.strapKeepers])}; `}${lower(OPTIONS.strapHoles[d.strapHoles])}; ${lower(OPTIONS.strapTail[d.strapTail])} loose end, ${lower(OPTIONS.strapTip[d.strapTip])} tip`, d.strapKeepers === 'both' && d.strapHoles === 'six' && d.strapTail === 'regular' && d.strapTip === 'pointed' ? 'proposed' : 'client')); // strap details
   if (d.strap === 'bracelet') rows.push(row('Bracelet build', tag('braceletFix', `${OPTIONS.braceletLinks[d.braceletLinks]}; ${lower(OPTIONS.braceletFix[d.braceletFix])}; ${lower(OPTIONS.braceletTaper[d.braceletTaper])}`), 'client'));
   if (LEATHER.includes(d.strap)) rows.push(row('Leather', tag(later.has('strapLining') ? 'strapLining' : 'strapMake', `${OPTIONS.leatherGrade[d.leatherGrade]}; ${lower(OPTIONS.strapLining[d.strapLining])}; ${lower(OPTIONS.strapMake[d.strapMake])}`), 'client'));
   rows.push(row('Strap bars', tag('strapBars', OPTIONS.strapBars[d.strapBars]), 'client'));
@@ -830,6 +834,7 @@ export function techPack(design, { title, notes } = {}) {
         ...everythingRows(g, row),
         row('Quality level', OPTIONS.quality[d.quality], 'client'),
         ...personalRows(d, x).map(([label, value]) => row(label, clean(value), 'client')), // the client's own words and marks, exactly
+        ...detailRows(d, x).map(([label, value]) => row(label, clean(value), 'client')), // free design: every free colour with its code, every detail with its measures
       ],
     },
     billOfMaterials: bom(g),

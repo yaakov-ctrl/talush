@@ -4,6 +4,7 @@ import { backend, session, selection } from './session.js';
 import { countryName } from '../countries.js';
 import { orderPanel, cash, demoNote } from './order.js';
 import { thread } from './thread.js';
+import { openMaker } from './makerpage.js';
 
 export async function drawOwner(ctx) {
   const demo = session.api?.mode === 'demo';
@@ -13,7 +14,7 @@ export async function drawOwner(ctx) {
   async function load() {
     try {
       const api = await backend();
-      const o = await api.owner.overview();
+      const o = await api.owner.overview(), pr = await api.owner.pages();
       if (!ctx.alive()) return;
       const open = (id) => { selection.set({ caseId: id }); ctx.go('case'); };
       const row = (c) => el('li', { class: 'owner-row' }, el('div', {}, el('strong', {}, c.title), el('p', { class: 'meta' }, c.dispute?.status === 'open' ? `${c.dispute.by === 'maker' ? 'Watchmaker' : c.dispute.by === 'client' ? 'Client' : 'Payment provider'}: ${c.dispute.reason}` : `${c.next.text} Due ${date(c.next.due)}.`),
@@ -29,6 +30,20 @@ export async function drawOwner(ctx) {
           list(o.waiting, demo ? 'Nobody is checked in the demo.' : 'Nobody is waiting.', (m) => el('li', { class: 'owner-row' },
             el('div', {}, el('strong', {}, m.workshop || m.name), el('p', { class: 'meta' }, `${[m.name, m.email, countryName(m.country) || 'Country not given'].filter(Boolean).join(' · ')}${m.createdAt ? ` · joined ${date(m.createdAt)}` : ''}`), m.about && el('p', {}, m.about)),
             confirmButton('Approve', 'Confirm: I have checked them', () => busyWhile(null, status, async () => { await api.owner.verify(m.id, true); await load(); }))))),
+        el('section', { class: 'order-group', 'data-group': 'pages' }, el('h3', {}, `Watchmaker pages (${pr.pages.length})`),
+          el('p', { class: 'meta' }, 'Watchmakers write their own pages. Take one down if it breaks the rules: contact details, payment elsewhere, false claims.'),
+          list(pr.pages, 'No pages yet.', (p) => {
+            const why = el('input', { maxlength: 300, placeholder: 'Why (the watchmaker reads this)', 'aria-label': 'Why' });
+            return el('li', { class: 'owner-row', 'data-name': p.workshop || p.name },
+              el('div', {}, el('strong', {}, p.workshop || p.name), el('p', { class: 'meta' }, `${p.blocked ? `Taken down: ${p.blocked.note}` : p.status === 'published' ? (p.verified ? 'Published' : 'Published, not shown: the watchmaker is not verified') : 'Draft'}${p.warnings ? ' · mentions contact details or payment elsewhere' : ''}`)),
+              el('div', { class: 'ord-buttons' }, el('button', { type: 'button', class: 'btn small', onclick: () => openMaker(ctx, p.id, 'owner') }, 'Read'),
+                p.blocked ? confirmButton('Allow again', 'Confirm: allow', () => busyWhile(null, status, async () => { await api.owner.blockPage(p.id, false); await load(); }))
+                  : [why, confirmButton('Take down', 'Confirm: take it down', () => busyWhile(null, status, async () => { await api.owner.blockPage(p.id, true, why.value); await load(); }))]));
+          })),
+        el('section', { class: 'order-group', 'data-group': 'reviews' }, el('h3', {}, `Reviews (${pr.reviews.length})`),
+          list(pr.reviews, 'No reviews yet.', (v) => el('li', { class: 'owner-row' },
+            el('div', {}, el('strong', {}, `${v.rating} of 5 · ${v.maker} · ${v.title}`), el('p', {}, v.text), v.reply && el('p', { class: 'meta' }, `Answer: ${v.reply.text}`), v.hidden && el('p', { class: 'meta' }, 'Hidden from the page.')),
+            confirmButton(v.hidden ? 'Show again' : 'Hide', v.hidden ? 'Confirm: show' : 'Confirm: hide', () => busyWhile(null, status, async () => { await api.owner.hideReview(v.id, !v.hidden); await load(); }))))),
         el('p', { class: 'meta' }, `${o.orders} order${o.orders === 1 ? '' : 's'} in all · platform fee ${o.feePercent}% · payments: ${o.payments}`));
     } catch (e) {
       if (ctx.alive()) ctx.root.replaceChildren(...head, failure(e, load));
@@ -57,18 +72,23 @@ export async function drawCase(ctx) {
       });
       const choice = (decision, label, confirm) => confirmButton(label, confirm, () => decide(decision));
       const decision = o.dispute?.status === 'open' && el('section', { class: 'ord-block owner-decide' }, el('h3', {}, 'Your decision'),
-        el('p', { class: 'meta' }, `${cash(m.held, m.currency)} is held and frozen. Only held money moves here. Money already released to the watchmaker is not taken back by this page.`),
+        el('p', { class: 'meta' }, m.held ? `${cash(m.held, m.currency)} is held and frozen: what the client paid and Trait holds, and anything released that had not reached the watchmaker’s bank. Money already paid out is not taken back here.`
+          : 'No money is held on this order, so there is nothing to release or refund. Money already paid out is not taken back here.'),
         note,
         el('div', { class: 'ord-buttons' },
-          choice('continue', 'The order goes on', 'Confirm: nothing moves'),
-          choice('release', 'Release to the watchmaker', `Confirm: release ${cash(m.held, m.currency)}`),
-          choice('refund', 'Refund the client', `Confirm: refund ${cash(m.held, m.currency)} and close`)),
-        el('div', { class: 'ord-buttons' }, refund, choice('split', 'Split: refund this much, release the rest', 'Confirm the split and close')),
+          choice('continue', 'The order goes on', 'Confirm: the order goes on'),
+          ...(m.held ? [choice('release', 'Release to the watchmaker', `Confirm: release ${cash(m.held, m.currency)}`), choice('refund', 'Refund the client', `Confirm: refund ${cash(m.held, m.currency)} and close`)]
+            : [choice('close', 'Close the order', 'Confirm: close the order')])),
+        m.held ? el('div', { class: 'ord-buttons' }, refund, choice('split', 'Split: refund this much, release the rest', 'Confirm the split and close')) : '',
         status);
+      const noteText = el('textarea', { class: 'plain-text', rows: 2, maxlength: 1000, required: true, 'aria-label': 'A note to both', placeholder: 'A note to both. It appears in their conversation, marked as Trait’s.' });
+      const noteStatus = statusLine();
+      const noteForm = el('form', { class: 'ord-form owner-note', onsubmit: (e) => { e.preventDefault(); busyWhile(e.submitter, noteStatus, async () => { await api.owner.note(id, noteText.value); await load(); }); } },
+        noteText, el('button', { class: 'btn small' }, 'Send to both'), noteStatus);
       const person = (label, p) => el('p', { class: 'meta' }, `${label}: ${[`${p?.workshop || p?.name || 'unknown'}${p?.workshop ? ` (${p.name})` : ''}`, p?.email, p?.country && countryName(p.country)].filter(Boolean).join(' · ')}`);
-      const talk = thread(ctx, { id, role: 'owner', title: 'Their conversation', messages: r.messages, closed: 'You are reading the record. Write to them by e-mail.' });
+      const talk = thread(ctx, { id, role: 'owner', title: 'Their conversation', messages: r.messages, closed: 'You are reading their conversation. Your note below is added to it.' });
       ctx.root.replaceChildren(back(), ...pageHead('Trait', r.title, null).filter(Boolean), person('Client', r.client), person('Watchmaker', r.maker),
-        decision || '', orderPanel({ r, role: 'owner', reload: load }), talk.node);
+        decision || '', orderPanel({ r, role: 'owner', reload: load }), talk.node, noteForm);
     } catch (e) {
       if (ctx.alive()) ctx.root.replaceChildren(back(), failure(e, load));
     }

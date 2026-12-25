@@ -3,6 +3,7 @@
 //   demo mode:   this browser alone (no passwords, no emails, nothing leaves the device).
 // Both run the same rules from market.js. Every method is async and throws Error(message).
 import * as market from './market.js';
+import { seedDemoMakers, demoMakersAct } from './demomakers.js';
 
 const KEY = 'atelier.demo';
 const SESSION = 'atelier.demo.user';
@@ -66,6 +67,15 @@ function serverBackend(serverAi, googleClientId, canVisualise) {
       add: async (upload, caption) => http('api/profile/portfolio', { upload, caption }),
       remove: async (id) => http('api/profile/portfolio/remove', { id }),
     },
+    // Watchmaker pages: the builder's own page, the directory for clients, one page, and reviews after delivery.
+    makers: {
+      mine: async () => http('api/profile/page'),
+      save: async (page, publish) => http('api/profile/page', { page, publish }),
+      list: async ({ country = '', technique = '' } = {}) => http(`api/watchmakers?country=${encodeURIComponent(country)}&technique=${encodeURIComponent(technique)}`),
+      get: async (id) => http(`api/watchmakers/${encodeURIComponent(id)}`),
+      review: async (orderId, body) => http(`api/orders/${encodeURIComponent(orderId)}/rate`, body),
+      reply: async (orderId, text) => http(`api/orders/${encodeURIComponent(orderId)}/rate/reply`, { text }),
+    },
     // A watchmaker's payout account with the payment provider: {url, ready}. `url` is the provider's own page, or null.
     payoutLink: async () => http('api/payouts/link', {}),
     orders: orderCalls((id, action, body = {}) => http(`api/orders/${encodeURIComponent(id)}/${action}`, body)),
@@ -74,7 +84,11 @@ function serverBackend(serverAi, googleClientId, canVisualise) {
       overview: async () => http('api/owner'),
       order: async (id) => http(`api/owner/orders/${encodeURIComponent(id)}`),
       resolve: async (id, body) => http(`api/owner/orders/${encodeURIComponent(id)}/resolve`, body),
+      note: async (id, text) => http(`api/owner/orders/${encodeURIComponent(id)}/note`, { text }),
       verify: async (makerId, approve = true) => http(`api/owner/makers/${encodeURIComponent(makerId)}/verify`, { approve }),
+      pages: async () => http('api/owner/pages'),
+      hideReview: async (orderId, hidden = true) => http(`api/owner/reviews/${encodeURIComponent(orderId)}/hide`, { hidden }),
+      blockPage: async (makerId, blocked = true, note = '') => http(`api/owner/makers/${encodeURIComponent(makerId)}/page`, { blocked, note }),
     },
     designs: {
       list: async () => http('api/designs'),
@@ -96,9 +110,12 @@ function serverBackend(serverAi, googleClientId, canVisualise) {
     // Verified watchmakers by country: {total, countries:{CH:2,…}}. Counts only.
     makerCounts: async () => http('api/makers'),
     upload: async (dataUrl) => http('api/uploads', { dataUrl }),
-    // Photo view: -> {id, url, cached}. `url` is private to the signed-in user.
+    // Photo: -> {id, url, angle, cached, left}. `url` is private to the signed-in user. `reference` is our drawing (PNG),
+    // `model` a still of our 3D model from the same angle; `angle` is 'three-quarter', 'front', 'wrist' or 'back'.
     canVisualise,
-    visualise: async ({ design, reference } = {}) => http('api/visualise', { design, reference }),
+    visualise: async ({ design, reference, model, angle } = {}) => http('api/visualise', { design, reference, model, angle }),
+    /** The photos already made of exactly this design: {photos:[{id, url, angle}], left}. Makes nothing. */
+    photos: async (design) => http('api/visualise/find', { design }),
   };
 }
 
@@ -136,7 +153,9 @@ function demoBackend() {
   };
   const load = () => {
     const db = stored();
+    seedDemoMakers(db); // example watchmakers with complete pages: invented, and labelled as demo
     for (const u of db.users) if (u.role === 'maker') u.verified = true;
+    Object.defineProperty(db, 'config', { value: { payoutHoldDays: 20 / 86400 } }); // the demo waits seconds, not days, before a payout
     Object.defineProperty(db, 'openMakers', { value: true }); // never stored; clients are told these are demo watchmakers, not verified ones
     return db;
   };
@@ -151,7 +170,8 @@ function demoBackend() {
   const commit = (db) => {
     settle(db);
     if (!disk) { memory = db; return; }
-    try { disk.setItem(KEY, JSON.stringify(db)); } catch {
+    // The example watchmakers are added afresh on every load, so they take no room in the browser's storage.
+    try { disk.setItem(KEY, JSON.stringify({ ...db, users: db.users.filter((u) => !u.seed) })); } catch {
       throw new Error('This browser’s storage is full, so that could not be kept in the demo.');
     }
   };
@@ -171,6 +191,10 @@ function demoBackend() {
   // Time passing (the delivery auto-confirm, payouts) is noticed whenever something is read.
   const read = async (fn, ...args) => {
     const db = load();
+    // In a browser the example watchmakers answer by themselves, so one person can see the whole flow.
+    let acted = false;
+    if (typeof document !== 'undefined') try { acted = demoMakersAct(db, market); } catch { /* the demo goes on without them */ }
+    if (acted) { try { commit(db); } catch { /* storage full: the answer is simply not kept */ } }
     if (market.sweep(db) || market.moneyOps(db).some((op) => op.kind !== 'payout' || Date.now() - Date.parse(op.releasedAt) >= 20_000)) commit(db);
     return fn(db, user(db), ...args);
   };
@@ -201,7 +225,8 @@ function demoBackend() {
     ai: false,
     googleClientId: null,
     canVisualise: false,
-    visualise: async () => { throw new Error('Photo views are not available in the demo preview.'); },
+    visualise: async () => { throw new Error('Photoreal pictures need the live site; they are not available in the demo preview.'); },
+    photos: async () => ({ photos: [], left: 0 }),
     googleNonce: noGoogle,
     loginWithGoogle: noGoogle,
     updateProfile: async (body) => write(market.updateProfile, body),
@@ -209,6 +234,14 @@ function demoBackend() {
       list: async () => read(market.listPortfolio),
       add: async (upload, caption) => write(market.addPortfolio, { upload, caption }),
       remove: async (id) => write(market.removePortfolio, id),
+    },
+    makers: {
+      mine: async () => read(market.myPage),
+      save: async (page, publish) => write(market.savePage, { page, publish }),
+      list: async (filter = {}) => read(market.listMakers, filter),
+      get: async (id) => read(market.makerPage, id),
+      review: async (orderId, body) => write(market.leaveReview, orderId, body),
+      reply: async (orderId, text) => write(market.replyReview, orderId, { text }),
     },
     payoutLink: async () => ({ url: null, ready: true }),
     orders: orderCalls(async (id, action, body = {}) => {
@@ -229,7 +262,11 @@ function demoBackend() {
     owner: {
       overview: async () => read(market.ownerOverview),
       order: async (id) => read(market.ownerOrder, id),
+      note: async (id, text) => write(market.ownerNote, id, { text }),
       resolve: async (id, body) => write(market.resolveDispute, id, body),
+      pages: async () => read(market.ownerPages),
+      hideReview: async (orderId, hidden = true) => write(market.hideReview, orderId, hidden),
+      blockPage: async (makerId, blocked = true, note = '') => write(market.blockPage, makerId, { blocked, note }),
       verify: async () => { throw new Error('Nobody is verified in the demo.'); },
     },
     me: async () => market.publicUser(user(load())),

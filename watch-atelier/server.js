@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import * as market from './public/js/market.js';
 import { VERIFIED_FILE } from './server/verify-maker.js';
 import { createGoogleVerifier } from './server/google.js';
-import { createVisualiser, designKey } from './server/imagegen.js';
+import { createVisualiser, designKey, angleOf } from './server/imagegen.js';
 import { demoPayments, paymentsFromEnv } from './server/payments.js';
 import { createOrders } from './server/orders.js';
 
@@ -37,7 +37,7 @@ const DEFAULT_LIMITS = {
   unusedUploads: 5, unusedMs: 3600 * 1000, // uploads no commission shows: how many per user, and for how long
   sessions: 5, // SESSIONS_PER_USER
   registrations: 200, registrationsPerIp: 20, // per day: REGISTRATIONS_PER_DAY, REGISTRATIONS_PER_IP
-  imagePerUser: 5, imageGlobal: 50, imageConcurrency: 2, // IMAGE_DAILY_PER_USER, IMAGE_DAILY_GLOBAL, IMAGE_CONCURRENCY
+  imagePerUser: 8, imageGlobal: 40, imageConcurrency: 2, // photos made per day: IMAGE_DAILY_PER_USER, MAX_PHOTOS_PER_DAY (or IMAGE_DAILY_GLOBAL), IMAGE_CONCURRENCY
   rendersPerUser: 20, renderBytes: 1024 * 1024 * 1024, // stored pictures: RENDERS_PER_USER, RENDER_GLOBAL_BYTES
   messages: 20, uploads: 20, pay: 10, // per minute: messages sent, photos stored, payments started
 };
@@ -45,7 +45,7 @@ const ENV_LIMITS = {
   LOGIN_PER_EMAIL: 'loginPerEmail', DESIGN_DAILY_PER_USER: 'designPerUser', DESIGN_DAILY_GLOBAL: 'designGlobal',
   DESIGN_CONCURRENCY: 'designConcurrency', UPLOAD_USER_BYTES: 'userBytes', UPLOAD_GLOBAL_BYTES: 'globalBytes',
   SESSIONS_PER_USER: 'sessions', REGISTRATIONS_PER_DAY: 'registrations', REGISTRATIONS_PER_IP: 'registrationsPerIp',
-  IMAGE_DAILY_PER_USER: 'imagePerUser', IMAGE_DAILY_GLOBAL: 'imageGlobal', IMAGE_CONCURRENCY: 'imageConcurrency',
+  IMAGE_DAILY_PER_USER: 'imagePerUser', IMAGE_DAILY_GLOBAL: 'imageGlobal', MAX_PHOTOS_PER_DAY: 'imageGlobal', IMAGE_CONCURRENCY: 'imageConcurrency', // MAX_PHOTOS_PER_DAY is the cost guard: each photo is paid for
   RENDERS_PER_USER: 'rendersPerUser', RENDER_GLOBAL_BYTES: 'renderBytes',
 };
 /** Google's sign-in script is allowed only when a client ID is configured. */
@@ -160,7 +160,7 @@ function checkSameOrigin(req) {
 export async function createApp({
   dataFile = join(root, 'data', 'db.json'), uploadDir, designer = null, visualiser = null, limits = {},
   openMakers = false, trustProxy = 0, allowedHosts = [], googleClientId = '', fetchJwks,
-  payments = demoPayments(), feePercent = market.RULES.feePercent, ownerEmail = '', ownerPassword = '', publicUrl = '',
+  payments = demoPayments(), feePercent = market.RULES.feePercent, payoutHoldDays = market.RULES.payoutHoldDays, ownerEmail = '', ownerPassword = '', publicUrl = '',
 } = {}) {
   const clientId = String(googleClientId ?? '').trim() || null;
   const verifyGoogle = clientId && createGoogleVerifier({ clientId, fetchJwks });
@@ -173,7 +173,7 @@ export async function createApp({
   if (!Array.isArray(db.renders)) db.renders = [];
   Object.defineProperty(db, 'openMakers', { value: openMakers }); // not enumerable, so never saved
   // Orders: the fee and the payment provider are settings, and the audit trail goes to a file of its own. None is saved with the data.
-  Object.defineProperty(db, 'config', { value: { feePercent, provider: payments.name, requirePayout: payments.live === true, mail: false } });
+  Object.defineProperty(db, 'config', { value: { feePercent, payoutHoldDays, provider: payments.name, requirePayout: payments.live === true, mail: false } });
   Object.defineProperty(db, 'audit', { value: [], writable: true });
   const verifiedFile = join(dirname(dataFile), VERIFIED_FILE);
   let verifiedStamp = null;
@@ -436,17 +436,19 @@ export async function createApp({
     await Promise.all([...drop].map((r) => unlink(join(renders, r.id)).catch(() => {})));
   }
 
-  async function paint(user, design, reference, hash) {
+  async function paint(user, design, references, hash, angle) {
     const counts = [`image:${user.id}`, 'image'];
-    spend([
-      [counts[0], max.imagePerUser, 'You have used today’s photo views, please come back tomorrow'],
-      [counts[1], max.imageGlobal, 'Photo views have reached their limit for today'],
-    ]);
+    try {
+      spend([
+        [counts[0], max.imagePerUser, `You have made today’s ${max.imagePerUser} photos. Please come back tomorrow; the 3D still and the drawing can be downloaded at any time.`],
+        [counts[1], max.imageGlobal, 'Photos have reached their limit for today for everyone. Please come back tomorrow; the 3D still and the drawing can be downloaded at any time.'],
+      ]);
+    } catch (err) { throw Object.assign(err, { code: 'photo_budget' }); }
     const day = db.usage.day;
     await save();
     let picture;
     try {
-      picture = await visualiser.generate(design, reference);
+      picture = await visualiser.generate(design, references, { angle });
     } catch (err) {
       if (err.refund && db.usage.day === day) {
         for (const key of counts) db.usage.counts[key] -= 1;
@@ -456,7 +458,7 @@ export async function createApp({
       console.error('Photo view failed:', err.message);
       throw new MarketError(502, 'The picture could not be made. Please try again.');
     }
-    const record = { id: market.uid(), ownerId: user.id, hash, mime: picture.mime, size: picture.data.length, createdAt: new Date().toISOString() };
+    const record = { id: market.uid(), ownerId: user.id, hash, angle, mime: picture.mime, size: picture.data.length, createdAt: new Date().toISOString() };
     await writeSafely(join(renders, record.id), picture.data);
     db.renders.push(record);
     await save();
@@ -464,28 +466,53 @@ export async function createApp({
     return record;
   }
 
+  // photos (begin): a photoreal picture of a design, made on request and kept per user, design and angle
+  const photoAnswer = (record, cached) => ({ id: record.id, url: `api/visualise/${record.id}`, angle: record.angle ?? 'three-quarter', cached });
+  const photosLeft = (user) => Math.max(0, Math.min(max.imagePerUser - (today()[`image:${user.id}`] ?? 0), max.imageGlobal - (today().image ?? 0)));
+  const storedPhoto = async (user, hash) => {
+    const stored = db.renders.findLast((r) => r.ownerId === user.id && r.hash === hash);
+    return stored && await stat(join(renders, stored.id)).catch(() => null) ? stored : null;
+  };
+
   async function visualise(req, user) {
-    if (!visualiser) throw new MarketError(503, 'Photo views are not configured on this server');
-    if (!user) throw new MarketError(401, 'Please sign in to see a photo view');
+    if (!visualiser) throw Object.assign(new MarketError(503, 'Photos are not switched on for this site yet: the owner has to add the picture key (GEMINI_API_KEY)'), { code: 'photo_off' });
+    if (!user) throw new MarketError(401, 'Please sign in to make a photo');
     imageLimit(user.id);
-    const body = await readBody(req, IMAGE_BODY + SMALL_BODY);
+    const body = await readBody(req, IMAGE_BODY * 2 + SMALL_BODY);
     if (!body.design || typeof body.design !== 'object') throw new MarketError(400, 'A design is required');
-    const reference = body.reference ?? null;
+    const angle = angleOf(body.angle);
+    // Our own pictures of the design, drawn by the browser: the drawing (PNG) and a still of the 3D model (PNG or JPEG).
+    const reference = body.reference ?? null, still = body.model ?? null;
     if (reference !== null && market.parseImage(reference).mime !== 'image/png') throw new MarketError(400, 'The reference drawing must be a PNG');
-    // Kept per user: the reference is whatever the browser sent, so it must never shape another's picture.
-    const hash = designKey(body.design, { model: visualiser.model, reference: reference !== null });
-    const answer = (record, cached) => ({ id: record.id, url: `api/visualise/${record.id}`, cached });
-    const stored = db.renders.find((r) => r.ownerId === user.id && r.hash === hash);
-    if (stored && await stat(join(renders, stored.id)).catch(() => null)) return answer(stored, true);
+    if (still !== null && !['image/png', 'image/jpeg'].includes(market.parseImage(still).mime)) throw new MarketError(400, 'The 3D still must be a PNG or JPEG');
+    // Kept per user: the references are whatever the browser sent, so they must never shape another's picture.
+    const hash = designKey(body.design, { model: visualiser.model, angle });
+    const stored = await storedPhoto(user, hash);
+    if (stored) return { ...photoAnswer(stored, true), left: photosLeft(user) };
     const key = `${user.id}:${hash}`;
     let job = picturing.get(key);
     if (!job) {
-      if (picturing.size >= max.imageConcurrency) throw new MarketError(429, 'Photo views are busy, please try again in a moment');
-      job = paint(user, body.design, reference, hash).finally(() => picturing.delete(key));
+      if (picturing.size >= max.imageConcurrency) throw new MarketError(429, 'Photos are busy, please try again in a moment');
+      job = paint(user, body.design, { drawing: reference, model: still }, hash, angle).finally(() => picturing.delete(key));
       picturing.set(key, job);
     }
-    return answer(await job, false);
+    return { ...photoAnswer(await job, false), left: photosLeft(user) };
   }
+
+  /** The photos this user already has of exactly this design, one per angle. Costs nothing and makes nothing. */
+  async function findPhotos(req, user) {
+    if (!user) throw new MarketError(401, 'Please sign in');
+    const body = await readBody(req, IMAGE_BODY);
+    if (!body.design || typeof body.design !== 'object') throw new MarketError(400, 'A design is required');
+    if (!visualiser) return { photos: [], left: 0 };
+    const photos = [];
+    for (const angle of ['three-quarter', 'front', 'wrist', 'back']) {
+      const stored = await storedPhoto(user, designKey(body.design, { model: visualiser.model, angle }));
+      if (stored) photos.push(photoAnswer(stored, true));
+    }
+    return { photos, left: photosLeft(user) };
+  }
+  // photos (end)
 
   async function api(req, res, path, query) {
     const send = (status, body) => {
@@ -527,6 +554,7 @@ export async function createApp({
     if (path === '/api/profile' && m === 'POST') return change(200, market.updateProfile, await body());
     if (path === '/api/design' && m === 'POST') return send(200, await design(req, user));
     if (path === '/api/visualise' && m === 'POST') return send(200, await visualise(req, user));
+    if (path === '/api/visualise/find' && m === 'POST') return send(200, await findPhotos(req, user));
     if (path === '/api/me' && m === 'GET') return send(200, { user: market.publicUser(user) });
     if ((path === '/api/register' || path === '/api/login') && m === 'POST') {
       authLimit(clientIp(req));
@@ -645,11 +673,13 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     limits[key] = Number(value);
   }
   const paying = paymentsFromEnv();
+  const hold = process.env.PAYOUT_HOLD_DAYS;
+  if (hold !== undefined && hold !== '' && !(/^\d+(\.\d+)?$/.test(hold) && Number(hold) <= 30)) throw new Error('PAYOUT_HOLD_DAYS must be a number from 0 to 30');
   const fee = process.env.PLATFORM_FEE_PERCENT;
   if (fee !== undefined && fee !== '' && !(/^\d+(\.\d+)?$/.test(fee) && Number(fee) <= 50)) throw new Error('PLATFORM_FEE_PERCENT must be a number from 0 to 50');
   console.log(`Payments: ${paying.note}. E-mail notifications: off (intended mail is written to mail.log in the data folder).`);
   const options = {
-    payments: paying.provider, ...(fee && { feePercent: Number(fee) }), ownerEmail: process.env.OWNER_EMAIL, ownerPassword: process.env.OWNER_PASSWORD, publicUrl: process.env.PUBLIC_URL,
+    payments: paying.provider, ...(fee && { feePercent: Number(fee) }), ...(hold && { payoutHoldDays: Number(hold) }), ownerEmail: process.env.OWNER_EMAIL, ownerPassword: process.env.OWNER_PASSWORD, publicUrl: process.env.PUBLIC_URL,
     designer, visualiser, dataFile, limits, googleClientId: process.env.GOOGLE_CLIENT_ID, openMakers: process.env.OPEN_MAKERS === '1',
     trustProxy: Number(process.env.TRUST_PROXY) || 0, allowedHosts: [process.env.ALLOWED_HOSTS, process.env.RENDER_EXTERNAL_HOSTNAME].filter(Boolean).join(',').split(','),
   };

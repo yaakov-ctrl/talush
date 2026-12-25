@@ -1,6 +1,6 @@
 // Routing and role-aware navigation. Each flow lives in ./ui/.
 import { $, el, storage, loading } from './ui/dom.js';
-import { session, ready, refreshUser, selection, signIn, afterSignIn } from './ui/session.js';
+import { session, ready, refreshUser, selection, signIn, afterSignIn, backend } from './ui/session.js';
 import { initStudio, drawStudio, drawInspiration, leaveStudio, forgetPhotos, resetJourney, syncDesigns, journey, save } from './ui/studio.js';
 import { drawDossier } from './ui/dossier.js';
 import { drawAuth } from './ui/auth.js';
@@ -8,6 +8,8 @@ import { drawDesigns, drawWatch } from './ui/designs.js';
 import { drawCommissions, drawOrder } from './ui/orders.js';
 import { drawMakerWelcome, drawDashboard, drawOpen, drawOrders, drawMoney, drawJob, drawWorkshop } from './ui/maker.js';
 import { drawOwner, drawCase } from './ui/owner.js';
+import { drawPageBuilder, drawMakerPage, drawDirectory } from './ui/makerpage.js';
+import { leavingVersions } from './ui/catalogue.js';
 
 // `role` marks views that need a signed-in user of that kind.
 const PAGES = {
@@ -25,10 +27,13 @@ const PAGES = {
   orders: { role: 'maker', draw: drawOrders },
   money: { role: 'maker', draw: drawMoney },
   workshop: { role: 'maker', draw: drawWorkshop },
+  mypage: { role: 'maker', draw: drawPageBuilder },
+  watchmakers: { role: 'client', draw: drawDirectory },
+  maker: { draw: drawMakerPage },
   owner: { role: 'owner', draw: drawOwner },
   case: { role: 'owner', draw: drawCase },
 };
-const PARENT = { watch: 'designs', order: 'commissions', job: 'orders', join: 'signin', case: 'owner' };
+const PARENT = { watch: 'designs', order: 'commissions', job: 'orders', join: 'signin', case: 'owner', mypage: 'makers' };
 
 let visit = 0, leaving = [], synced = null;
 
@@ -45,29 +50,62 @@ function drawNav(view) {
   const links = user?.role === 'maker'
     ? [['makers', 'Workshop'], ['requests', 'Requests'], ['orders', 'Orders'], ['money', 'Money']]
     : user?.role === 'owner' ? [['owner', 'Owner']]
-    : user ? [['studio', 'Studio'], ['designs', 'My designs'], ['commissions', 'Commissions']]
+    : user ? [['studio', 'Studio'], ['inspiration', 'Gallery'], ['designs', 'My designs'], ['commissions', 'Commissions'], ['watchmakers', 'Watchmakers']]
       : [['studio', 'Studio'], ['inspiration', 'Gallery'], ['signin', 'Sign in']];
-  $('nav').replaceChildren(...links.map(([hash, label]) => el('a', { href: `#${hash}`, class: hash === 'signin' ? 'nav-cta' : false, 'aria-current': (PARENT[view] ?? view) === hash ? 'page' : false }, label)),
+  $('nav').replaceChildren(...links.map(([hash, label]) => el('a', { href: `#${hash}`, class: hash === 'signin' ? 'nav-cta' : false, ...(hash === 'signin' && { onclick: () => afterSignIn.clear() }), 'aria-current': (PARENT[view] ?? view) === hash ? 'page' : false }, label)),
     ...(user ? [el('a', { class: 'nav-user', href: user.role === 'maker' ? '#workshop' : '#signin', title: 'Your account and details', 'aria-current': view === 'signin' || view === 'workshop' ? 'page' : false }, user.name), el('button', { type: 'button', class: 'quiet nav-signout', onclick: signOut }, 'Sign out')] : []));
+  if (user && user.role !== 'owner') bell(user);
+  // Signed in, a narrow screen folds the links into one "Menu" button, so the header stays one row and Sign out stays in reach.
+  const top = document.querySelector('.top');
+  top.classList.toggle('top--menu', Boolean(user));
+  $('nav-toggle').hidden = !user;
+  openMenu(false);
+  $('foot-account').textContent = user ? 'Your account' : 'Sign in';
 }
+/** A count on the menu: unread messages and orders waiting for this person. Asked again on every change of page. */
+let bellAsk = 0;
+async function bell(user) {
+  const mine = ++bellAsk;
+  try {
+    const list = await (await backend()).commissions.list();
+    if (mine !== bellAsk || session.user?.id !== user.id) return;
+    const unread = (r) => (r.unread ?? 0) + [...(r.quotes ?? []), ...(r.questions ?? [])].reduce((sum, q) => sum + (q.unread ?? 0), 0);
+    const n = list.reduce((sum, r) => sum + unread(r) + (r.order && !r.order.cancelled && r.order.next.actor === user.role ? 1 : 0), 0);
+    const link = $('nav').querySelector(`a[href="#${user.role === 'maker' ? 'orders' : 'commissions'}"]`);
+    link?.querySelector('.nav-count')?.remove();
+    if (link && n > 0) link.append(el('span', { class: 'nav-count', title: 'Unread messages and steps waiting for you' }, String(n)));
+  } catch { /* the menu works without the count */ }
+}
+function openMenu(open) {
+  document.querySelector('.top').classList.toggle('top--open', open);
+  $('nav-toggle').setAttribute('aria-expanded', String(open));
+  $('nav-toggle').textContent = open ? 'Close' : 'Menu';
+}
+$('nav-toggle').addEventListener('click', () => openMenu($('nav-toggle').getAttribute('aria-expanded') !== 'true'));
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && $('nav-toggle').getAttribute('aria-expanded') === 'true') { openMenu(false); $('nav-toggle').focus(); } });
+document.addEventListener('click', (e) => { if ($('nav-toggle').getAttribute('aria-expanded') === 'true' && e.target instanceof Element && !e.target.closest('.top')) openMenu(false); });
 
 async function signOut() {
+  const leaving = session.user?.id;
   try { await session.api.logout(); } catch (e) { console.error(e); }
   session.user = null;
   synced = null;
   selection.clear();
   afterSignIn.clear();
   forgetPhotos();
-  clearChat();
+  clearChat(leaving);
   storage.set('atelier.journey', { ...storage.get('atelier.journey', {}), notes: '' });
   go('home');
 }
 
-/** The conversation is private: it goes with the account. Kept drawings and locks stay. */
-function clearChat() {
-  const { at, locks } = journey;
+/**
+ * The conversation and the watches are private: they go with the account, so the next person at this browser starts from a blank page.
+ * Everything of theirs is already in their catalogue. A drawing that belongs to nobody (made signed out, never kept) stays.
+ */
+function clearChat(leaving) {
   resetJourney(); // also stops a reply still being drawn
-  Object.assign(journey, { at, locks });
+  journey.versions = leavingVersions(journey.versions, leaving);
+  journey.at = -1;
   save();
   $('brief').value = '';
   drawStudio();
@@ -75,8 +113,11 @@ function clearChat() {
 
 function drawNotice() {
   const api = session.api;
-  let note = '';
-  if (!api) note = 'Accounts are unavailable right now. You can still design.';
+  // One line said once after an action (signed in with the other kind of account, say); it goes with the next page.
+  const flash = storage.get('atelier.flash', '');
+  if (flash) storage.set('atelier.flash', '');
+  let note = typeof flash === 'string' ? flash : '';
+  if (note) { /* said */ } else if (!api) note = 'Sign-in could not be reached. You can still design; reload the page to try again.';
   else if (api.mode === 'demo') note = 'Demo: everything stays in this browser.';
   else if (api.serverAi && !session.user) note = 'Sign in for the full designer. Signed out, a simple offline reader answers.';
   $('notice').hidden = !note;
@@ -135,6 +176,7 @@ $('theme-toggle').addEventListener('click', () => {
 });
 
 initStudio();
+$('attach-inline').addEventListener('click', () => $('photo-input').click()); // phones: the photo button inside the message field
 addEventListener('hashchange', route);
 route();
 ready.then(drawNotice);

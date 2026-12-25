@@ -103,8 +103,15 @@ test('the cache key ignores what cannot be seen', () => {
   const base = designKey({});
   assert.equal(designKey({ engraving: 'For Dana', wrist: 19, purpose: 'dress' }), base);
   assert.notEqual(designKey({ dialColor: '#101114' }), base);
-  assert.notEqual(designKey({}, { reference: true }), base);
+  assert.notEqual(designKey({}, { angle: 'front' }), base);
+  assert.equal(designKey({}, { angle: 'nonsense' }), base, 'an unknown angle is the usual one');
   assert.notEqual(designKey({}, { model: 'other' }), base);
+  // the back engraving is in the picture of the back, and only there
+  assert.notEqual(designKey({ engraving: 'For Dana' }, { angle: 'back' }), designKey({}, { angle: 'back' }));
+  // a mark on the dial is in the picture
+  assert.notEqual(designKey({ marks: JSON.stringify([{ kind: 'text', text: 'DK', place: 'dial6' }]) }), base);
+  // the wrist is only seen in the picture on the wrist
+  assert.notEqual(designKey({ wrist: 19 }, { angle: 'wrist' }), designKey({}, { angle: 'wrist' }));
 });
 
 test('the request follows the generateContent format', async () => {
@@ -119,7 +126,7 @@ test('the request follows the generateContent format', async () => {
   const [image, text] = call.body.contents[0].parts;
   assert.deepEqual(image.inlineData, { mimeType: 'image/png', data: PNG.split(',')[1] });
   assert.match(text.text, /photorealistic/);
-  assert.deepEqual(call.body.generationConfig, { responseModalities: ['TEXT', 'IMAGE'], imageConfig: { aspectRatio: '2:3', imageSize: '1K' } });
+  assert.deepEqual(call.body.generationConfig, { responseModalities: ['TEXT', 'IMAGE'], imageConfig: { aspectRatio: '3:4', imageSize: '2K' } });
   const other = fake(good, { model: 'gemini-3.1-flash-image' });
   await other.visualiser.generate({});
   assert.match(other.calls[0].url, /gemini-3\.1-flash-image:generateContent$/);
@@ -208,7 +215,8 @@ test('budgets, refunds and old pictures', async (t) => {
   assert.equal((await ask(a, 39)).status, 200);
   const spent = await ask(a, 40);
   assert.equal(spent.status, 429);
-  assert.match(spent.data.error, /photo views/);
+  assert.match(spent.data.error, /today’s 2 photos/);
+  assert.equal(spent.data.code, 'photo_budget');
   assert.equal((await ask(a, 39)).data.cached, true, 'a stored picture needs no budget');
   assert.equal((await ask(b, 38)).status, 200);
   assert.match((await ask(b, 39)).data.error, /limit for today/);
@@ -239,7 +247,8 @@ test('without a key the route says so, and the demo offers nothing', async (t) =
   assert.deepEqual((await browser()('/api/health')).data, { ai: false });
   const res = await (await client())('/api/visualise', { design: {} });
   assert.equal(res.status, 503);
-  assert.match(res.data.error, /not configured/);
+  assert.match(res.data.error, /not switched on/);
+  assert.equal(res.data.code, 'photo_off');
 
   const real = globalThis.fetch;
   globalThis.fetch = async () => { throw new Error('no server'); };

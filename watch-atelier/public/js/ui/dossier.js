@@ -11,6 +11,7 @@ import { preparePhoto } from './photos.js';
 import { mountPhotoView } from './photoview.js';
 import { zoomView, zoomState, closeFull } from './zoom.js';
 import { regionPicker } from './makers.js';
+import { PLACEHOLDER_NAMES } from '../market.js';
 
 const STEPS = [
   ['Verified watchmakers send sealed offers', 'Each offer states price, lead time, payments and warranty. Only you see them.'],
@@ -71,6 +72,11 @@ export function drawDossier(ctx) {
     : '';
   if (cleared?.version !== version || d.engraving) cleared = null;
 
+  let sure = '', wait = false;
+  const nameInput = el('input', { type: 'text', maxlength: 60, required: true, value: PLACEHOLDER_NAMES.test(version.name ?? '') ? '' : version.name ?? '', placeholder: 'For example: Lagoon at Noon', 'aria-label': 'Name of this watch' });
+  const asked = selection.get().askMaker;
+  const askedNote = asked?.id && session.user?.role === 'client' && el('p', { class: 'wide meta asked-maker', role: 'note' }, `You are asking ${asked.name} for an offer. Other watchmakers in the countries you choose can answer too. `,
+    el('button', { type: 'button', class: 'quiet', onclick: (e) => { selection.set({ askMaker: null }); e.target.parentNode.remove(); } }, 'Ask everyone instead'));
   const maker = session.user?.role === 'maker';
   const blocked = validate(d).some((i) => i.level === 'error');
   const submit = el('button', { class: 'btn primary wide', disabled: maker || blocked },
@@ -81,9 +87,23 @@ export function drawDossier(ctx) {
       if (!session.user) return signIn('dossier');
       busyWhile(submit, status, async () => {
         const api = await backend();
+        const title = nameInput.value.trim();
+        if (!title || PLACEHOLDER_NAMES.test(title)) { nameInput.focus(); throw new Error('Give this watch a name of its own first: watchmakers will know it by that name.'); }
+        // The same watch sent twice is asked about once, not refused.
+        if (sure !== title) {
+          const twin = (await api.commissions.list()).find((c) => c.status === 'open' && c.title.toLowerCase() === title.toLowerCase());
+          if (twin) { sure = title; throw new Error(`“${twin.title}” is already out for offers (see Commissions). Press the button again to send it a second time.`); }
+        }
         let url = null;
         if (journey.reference && journey.shareReference !== false) url = (await api.upload(journey.reference)).url;
-        const made = await api.commissions.create({ title: version.name, notes: journey.notes ?? '', design: version.design, reference: url, offersFrom: journey.offersFrom ?? [] });
+        let made;
+        const ask = selection.get().askMaker;
+        const body = { title, notes: journey.notes ?? '', design: version.design, reference: url, offersFrom: journey.offersFrom ?? [], ...(ask?.id && { invite: ask.id }), ...(wait && { wait: true }) };
+        try { made = await api.commissions.create(body); } catch (err) {
+          if (/No watchmaker in the countries/.test(err.message)) { wait = true; throw new Error('No watchmaker in the countries you chose can send offers yet. Choose Anywhere above, or press the button again to send it and wait.'); }
+          throw err;
+        }
+        selection.set({ askMaker: null });
         journey.notes = '';
         save();
         if (made?.id) selection.set({ order: made.id, makerId: null });
@@ -92,13 +112,15 @@ export function drawDossier(ctx) {
     },
   },
   el('h3', { class: 'wide form-title' }, 'Last details'),
+  field('Name of this watch', nameInput, true, 'Watchmakers will know your watch by this name.'),
   field('Your wrist, cm', el('input', { type: 'number', min: 13, max: 23, step: 0.5, value: d.wrist, onchange: (e) => set({ wrist: e.target.value }) }), false, 'Measured around the wrist bone.'),
   field('Finishing grade', pick('quality', OPTIONS.quality), false, 'How much hand finishing you ask for.'),
   field('Caseback engraving, optional', engraving, true),
   engravingNote,
   field('Note to the watchmaker, optional', el('textarea', { class: 'plain-text', rows: 3, maxlength: 500, placeholder: 'Anything the drawing does not say. No personal details, please.', oninput: (e) => { journey.notes = e.target.value; save(); } }, journey.notes ?? ''), true),
   reference,
-  regionPicker({ value: Array.isArray(journey.offersFrom) ? journey.offersFrom : [], onchange: (codes) => { journey.offersFrom = codes; save(); } }),
+  regionPicker({ value: Array.isArray(journey.offersFrom) ? journey.offersFrom : [], onchange: (codes) => { journey.offersFrom = codes; wait = false; save(); } }),
+  askedNote,
   el('p', { class: 'wide meta region-note' }, 'Verified watchmakers send prices and timelines. You choose who, and from where.'),
   blocked && el('p', { class: 'wide form-status form-status--error' }, 'This design has a contradiction (marked above). Fix it first, then it can be sent to watchmakers.'),
   submit,
@@ -115,7 +137,7 @@ export function drawDossier(ctx) {
   const art = el('div', { class: 'sheet-art' }, el('div', { class: 'sheet-stage' }, zoomView(drawing(), { state: dossierZoom, label: 'The front drawing of your watch', key: 'dossier', again: drawing })),
     null);
   ctx.onLeave(() => closeFull('dossier'));
-  mountPhotoView(art, d, { returnTo: 'dossier' });
+  mountPhotoView(art, d, { returnTo: 'dossier', name: version.name, watch: version.watch });
   const route = productionRoute(d);
   const notes = validate(d).filter((i) => i.level === 'info');
 

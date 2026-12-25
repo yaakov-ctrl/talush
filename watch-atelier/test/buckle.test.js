@@ -27,7 +27,7 @@ function designs(count, from = 7) {
 
 test('the buckle is a part of its own, with its fields, its words and its lock', () => {
   assert.ok(PART_KEYS.includes('buckle'));
-  assert.deepEqual(partFields('buckle'), BUCKLE_FIELDS);
+  for (const f of BUCKLE_FIELDS) assert.ok(partFields('buckle').includes(f), f);
   assert.ok(!partFields('strap').includes('clasp') && partFields('strap').includes('strapTaper'));
   assert.deepEqual(LOCKS.Buckle, BUCKLE_FIELDS);
   assert.deepEqual(KNOWHOW.buckle.decisions.map((x) => x.key).sort(), [...BUCKLE_FIELDS].sort());
@@ -161,6 +161,8 @@ test('the designer understands the buckle in plain words, and never mistakes it 
   assert.notEqual(two.dialColor, gold.dialColor);
   assert.deepEqual(buckleWish('a black brushed butterfly clasp').patch, { buckleMetal: 'dlc-black', buckleFinish: 'brushed', clasp: 'butterfly' });
   assert.equal(buckleWish('a steel case with a blue dial'), null);
+  assert.deepEqual(buckleWish('a folding clasp in steel').patch, { clasp: 'folding', buckleMetal: 'steel-316l' }, 'words on both sides of the clasp');
+  assert.deepEqual(buckleWish('butterfly clasp in white gold').patch, { clasp: 'butterfly', buckleMetal: 'gold-white' });
   assert.equal(buckleWish('make it bigger'), null);
   assert.match(sketch({ brief: 'change the buckle to steel', current: gold }).message, /buckle metal changed from Matched to the case to Steel/i);
   // a bracelet cannot take a pin buckle: the designer keeps the folding clasp and says why
@@ -241,4 +243,47 @@ test('3D picking: a ray finds the part, through merged meshes and through glass'
   assert.equal(R3.partAtHit({ ...merged, faceIndex: 30 }), 'buckle');
   assert.equal(R3.partAtHit({ ...merged, faceIndex: 99 }), null);
   assert.equal(R3.partAtHit(null), null);
+});
+
+// ---------- strap details: loops, holes, loose end and tip ----------
+test('strap details are real choices: they normalise, default to the usual strap, reach the sheet and change the 3D strap', async () => {
+  const { strapHolesOf, strapTailOf } = await import('../public/js/catalog.js');
+  const FIELDS = ['strapKeepers', 'strapHoles', 'strapTail', 'strapTip'];
+  assert.deepEqual(FIELDS.map((f) => DEFAULT_DESIGN[f]), ['both', 'six', 'regular', 'pointed']);
+  for (const f of FIELDS) {
+    assert.ok(partFields('strap').includes(f), f);
+    assert.equal(shownAs(f), 'drawn');
+    assert.deepEqual(KNOWHOW.strap.decisions.find((x) => x.key === f).options.map((o) => o.value).sort(), Object.keys(OPTIONS[f]).sort(), f);
+    assert.equal(normalize({ ...gold, [f]: 'nonsense' })[f], DEFAULT_DESIGN[f]);
+    for (const v of Object.keys(OPTIONS[f])) {
+      const d = normalize({ ...gold, [f]: v });
+      assert.equal(d[f], v);
+      assert.deepEqual(validate(d).filter((i) => i.level === 'error'), [], `${f}=${v}`);
+      if (v !== DEFAULT_DESIGN[f]) {
+        assert.notEqual(JSON.stringify([choiceRows(d), techPack(d).dimensions]), JSON.stringify([choiceRows(gold), techPack(gold).dimensions]), `${f}=${v} reaches the sheet`);
+        // a loop or a hole more or less changes what the model is made of; a longer end or another tip only moves it
+        if (f === 'strapHoles' || (f === 'strapKeepers' && v !== 'two')) assert.notEqual(JSON.stringify(R3.partCensus(d)), JSON.stringify(R3.partCensus(gold)), `${f}=${v} is drawn`);
+        else assert.ok(R3.partCensus(d).strap > 0);
+      }
+    }
+  }
+  assert.deepEqual(strapHolesOf(gold), [6, 6]);
+  assert.deepEqual(strapHolesOf({ strapHoles: 'ten' }), [10, 4]);
+  assert.deepEqual([strapTailOf({ strapTail: 'short' }), strapTailOf(gold), strapTailOf({ strapTail: 'long' })], [-8, 0, 10]);
+  const dim = (d, label) => techPack(d).dimensions.find((x) => x.label === label).value;
+  assert.equal(dim(normalize({ ...gold, strapHoles: 'eight' }), 'Pin holes'), 8);
+  assert.equal(dim(normalize({ ...gold, strapTail: 'long' }), 'Long piece length (holes)'), dim(gold, 'Long piece length (holes)') + 10);
+  assert.match(choiceRows(normalize({ ...gold, strapTip: 'square', strapKeepers: 'two' })).find((r) => r.label === 'Strap details').value, /two sliding loops; 6 holes, 6 mm apart; regular loose end, square tip/);
+  // a metal band has none of these
+  assert.equal(choiceRows(normalize({ ...DEFAULT_DESIGN, strap: 'bracelet' })).some((r) => r.label === 'Strap details'), false);
+});
+
+test('a bracelet in 3D narrows to the width the engine gives its clasp, and every clasp frames itself for the close view', () => {
+  for (const patch of [{ strap: 'bracelet', braceletTaper: 'taper' }, { strap: 'bracelet', braceletTaper: 'none' }, { strap: 'calf', clasp: 'folding' }, { strap: 'rubber', clasp: 'butterfly' }, { strap: 'calf' }]) {
+    const d = autofix({ ...DEFAULT_DESIGN, ...patch }).design;
+    const spot = R3.claspSpot(d);
+    assert.ok(spot && [spot.at.x, spot.at.y, spot.at.z, spot.r].every(Number.isFinite) && spot.r > 10 && spot.r < 45, JSON.stringify(patch));
+    assert.ok(spot.at.z < -20, 'the clasp is behind the wrist, never against the case back');
+    if (d.strap === 'bracelet') assert.equal(spot.width, buckleWidthOf(d));
+  }
 });

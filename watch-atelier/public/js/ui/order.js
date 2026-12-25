@@ -76,7 +76,7 @@ function updateView(u, currency) {
 
 const when = (iso) => (iso ? date(iso) : '');
 /** A rule about the client, said to the client. */
-const yours = (text) => text.replace('the client approves', 'you approve').replace('the client confirms', 'you confirm').replace('the client approved', 'you approved');
+const yours = (text) => text.replace('the client approves', 'you approve').replace('after you approve', 'after you approve').replace('the client confirms', 'you confirm').replace('the client approved', 'you approved');
 // A work step as a task: [what the watchmaker is asked to do, what the client is told].
 const TASK = {
   drawing: ['Send the technical drawing', 'the technical drawing'], parts: ['Order the parts', 'ordering the parts'], case_dial: ['Make the case and dial', 'the case and dial'],
@@ -92,8 +92,8 @@ function nextWords(o, role) {
   if (n.key === 'cancelled') return 'This order was cancelled.';
   if (n.key === 'dispute') return role === 'owner' ? 'Read the record below, then decide. Held payments stay frozen until you do.' : 'Trait is looking into this order. Payments that are held stay frozen until it decides.';
   if (n.kind === 'pay') return mine ? `Pay the ${pay.name.toLowerCase()}: ${cash(pay.amount, m.currency)}. Trait holds it; it is released ${yours(pay.releases)}.`
-    : `The client pays the ${pay.name.toLowerCase()}: ${cash(pay.amount, m.currency)}. Wait until it is held before you go on.`;
-  if (n.kind === 'approve') { const of = { drawing: 'technical drawing', movement: 'movement and case', final_photos: 'final photos' }[step.of] ?? 'work'; return mine ? `Check the ${of} below. Approve it, or ask for a change.` : `The client is checking the ${of}.`; }
+    : `The client pays the ${pay.name.toLowerCase()}: ${cash(pay.amount, m.currency)}. ${pay.key === 'progress' ? 'It is released to you as soon as it is paid.' : 'Wait until Trait holds it before you go on.'}`;
+  if (n.kind === 'approve') { const of = { drawing: 'technical drawing', movement: 'movement and case', final_photos: 'final photos' }[step.of] ?? 'work'; return mine ? `Check the ${of} below, then approve ${step.of === 'final_photos' ? 'them' : 'it'} or ask for a change.` : `The client is checking the ${of}.`; }
   if (n.kind === 'confirm') return mine ? `Tell us when the watch arrives. Without an answer it is confirmed on ${when(n.due)}.` : `The client confirms the watch has arrived. Without an answer it is confirmed on ${when(n.due)}.`;
   if (n.kind === 'work') {
     const [task, doing] = TASK[n.key] ?? [step.label, step.label.toLowerCase()];
@@ -114,18 +114,26 @@ function byWhen(o) {
 export function moneyStrip(m) {
   const figure = (label, amount, cls = '') => el('div', { class: `ord-figure ${cls}` }, el('dt', {}, label), el('dd', {}, cash(amount, m.currency)));
   return el('dl', { class: 'ord-money' },
-    figure('Held by Trait', m.held, m.frozen ? 'ord-figure--frozen' : ''), figure('Released to the watchmaker', m.released), figure('Paid out', m.paidOut),
+    figure('Order total', m.total), figure('Held by Trait', m.held, m.frozen ? 'ord-figure--frozen' : ''), figure('Released to the watchmaker', m.released), figure('Paid out', m.paidOut),
     m.refunded ? figure('Refunded', m.refunded) : '', figure('Still to pay', m.payments.filter((p) => p.state === 'due' || p.state === 'not_due').reduce((t, p) => t + p.amount, 0)));
 }
+/** Gross, fee and net in one line, so the order page and the watchmaker's money page never seem to disagree. */
+export const feeLine = (m) => (m.fees ? `Of ${cash(m.released + m.paidOut, m.currency)} released, Trait keeps its ${m.feePercent}% fee (${cash(m.fees, m.currency)}) and the watchmaker receives ${cash(m.toMaker, m.currency)}.` : '');
 
 function paymentList(m, role) {
   if (!m.payments.length) return el('p', { class: 'meta' }, 'This order began before payments were handled here. No payment is taken for it on Trait.');
   return el('ul', { class: 'ord-payments' }, m.payments.map((p) => el('li', { class: `ord-payment ord-payment--${p.state}` },
     el('span', { class: 'ord-payment-name' }, p.name), el('span', { class: 'ord-payment-amount' }, cash(p.amount, m.currency)),
     el('span', { class: 'ord-payment-state' }, `${PAYMENT_STATE[p.state] ?? p.state}${p.frozen ? ' · frozen' : ''}${p.refunded && p.state !== 'refunded' ? ` · ${cash(p.refunded, m.currency)} refunded` : ''}`),
-    el('span', { class: 'meta ord-payment-rule' }, p.state === 'held' || p.state === 'due' || p.state === 'not_due' ? `Released ${role === 'client' ? yours(p.releases) : p.releases}.`
-      : (p.state === 'released' || p.state === 'paid_out') && role !== 'client' && p.fee ? `Watchmaker receives ${cash(p.amount - p.refunded - p.fee, m.currency)} after Trait’s ${m.feePercent}% fee.` : ''))));
+    el('span', { class: 'meta ord-payment-rule' }, p.state === 'held' && p.frozen ? 'Frozen until Trait decides.'
+      : p.state === 'held' || p.state === 'due' || p.state === 'not_due' ? `Released ${role === 'client' ? yours(p.releases) : p.releases}.`
+        : p.state === 'released' || p.state === 'paid_out' ? `${cash(p.amount - p.refunded, m.currency)}${p.fee ? ` less Trait’s ${m.feePercent}% fee (${cash(p.fee, m.currency)}): the watchmaker receives ${cash(p.net, m.currency)}` : ''}. ${p.state === 'paid_out' ? `Paid out on ${when(p.paidOutAt)}` : `Goes to the watchmaker’s bank ${RULES.payoutHoldDays} days after release`}.` : ''))));
 }
+
+/** One plain paragraph on what protects the reader. */
+const protectedNote = (role) => role !== 'owner' && el('p', { class: 'ord-protect', role: 'note' }, el('strong', {}, 'How you are protected. '),
+  role === 'client' ? 'Trait holds your money and passes it on only when you approve a step. If something goes wrong before that, Trait can send it back to you.'
+    : `You are paid for each step the client approves. If the client goes silent after you ship, the final payment is released to you ${RULES.autoConfirmDays} days later.`);
 
 /** A short, plain account of how the money moves, for the reader's side. `terms` come from the offer. */
 export function howPaymentWorks({ terms, currency, total, feePercent, provider, role }) {
@@ -134,12 +142,13 @@ export function howPaymentWorks({ terms, currency, total, feePercent, provider, 
   const lines = [
     you ? 'You pay Trait, never the watchmaker directly. Trait holds each payment.' : 'The client pays Trait. Trait holds each payment and releases it to you.',
     `Deposit ${part(terms.deposit)}: paid on acceptance, released when ${you ? 'you approve' : 'the client approves'} the drawing.`,
-    terms.progress ? `Second payment ${part(terms.progress)}: paid when ${you ? 'you approve' : 'the client approves'} the movement and case, and released then.` : null,
+    terms.progress ? `Second payment ${part(terms.progress)}: asked for after ${you ? 'you approve' : 'the client approves'} the movement and case. It goes to ${you ? 'the watchmaker' : 'you'} as soon as it is paid.` : null,
     `Final payment ${part(terms.final)}: paid when ${you ? 'you approve' : 'the client approves'} the final photos, released when ${you ? 'you confirm' : 'the client confirms'} delivery, or ${RULES.autoConfirmDays} days after shipping.`,
     `Cancelling before the drawing is approved: the deposit is refunded${terms.designFee ? `, less a drawing fee of ${cash(terms.designFee, currency)} if a drawing was already sent` : ' in full'}.`,
     `Cancelling later: Trait decides, by the watchmaker’s terms${terms.cancelTerms ? `: “${terms.cancelTerms}”` : '. Money already released for parts and work is normally not returned'}.`,
-    'If something goes wrong, either side can open a dispute. Held payments freeze until Trait decides.',
+    'If something goes wrong, either side can open a dispute. Money Trait holds, and released money not yet paid out, freezes until Trait decides.',
     !you && feePercent ? `Trait keeps ${feePercent}% of each payment released to you.` : null,
+    !you ? `A released payment is sent to your bank ${RULES.payoutHoldDays} days later.` : null,
     provider === 'demo' ? DEMO_PAYMENT : 'Card payments are taken on the payment provider’s own page. Trait never sees card numbers.',
   ];
   return el('details', { class: 'ord-how' }, el('summary', {}, 'How payment works'), el('ul', {}, lines.filter(Boolean).map((line) => el('li', {}, line))));
@@ -205,7 +214,7 @@ export function orderPanel({ r, role, reload }) {
   // ---------- every step ----------
   const stepRow = (s) => {
     const body = [s.updates.map((u) => updateView(u, m.currency)), s.asks.map((a) => el('p', { class: 'ord-asked' }, el('span', { class: 'eyebrow' }, `The client asked for a change · ${date(a.at)}`), a.note))].flat().filter(Boolean);
-    const stateWords = s.state === 'done' ? `Done${s.doneAt ? ` · ${date(s.doneAt)}` : ''}${s.auto ? ' · confirmed automatically' : ''}` : s.state === 'current' ? (o.cancelled ? 'Stopped here' : 'Now') : 'To come';
+    const stateWords = s.state === 'done' ? `Done${s.doneAt ? ` · ${date(s.doneAt)}` : ''}${s.auto ? ' · confirmed automatically' : ''}` : s.state === 'current' ? (o.cancelled ? 'Stopped here' : 'Now') : o.cancelled ? 'Not reached' : 'To come';
     const head = [el('span', { class: 'ord-step-mark', 'aria-hidden': 'true' }), el('span', { class: 'ord-step-label' }, s.label), el('span', { class: 'ord-step-state' }, stateWords)];
     return el('li', { class: `ord-step ord-step--${s.state}`, 'data-step': s.key, 'aria-current': s.state === 'current' ? 'step' : false },
       body.length ? el('details', { open: s.state === 'current' }, el('summary', { class: 'ord-step-head' }, head, el('span', { class: 'ord-step-more' }, `${s.updates.length ? `${s.updates.length} update${s.updates.length === 1 ? '' : 's'}` : 'Note'}`)), el('div', { class: 'ord-step-body' }, body))
@@ -247,7 +256,7 @@ export function orderPanel({ r, role, reload }) {
       : `What is held is refunded to you${o.terms.designFee ? `, less the drawing fee of ${cash(o.terms.designFee, m.currency)} if a drawing was already sent` : ' in full'}.`;
   const trouble = open && el('details', { class: 'ord-more ord-trouble' }, el('summary', {}, 'A problem with this order?'),
     el('form', { class: 'ord-form', onsubmit: (e) => { e.preventDefault(); call(e.submitter, (orders) => orders.dispute(r.id, disputeWhy.value)); } },
-      el('h4', {}, 'Ask Trait to step in'), el('p', { class: 'meta' }, 'Trait reads the whole record: messages, photos, approvals and payments. Whatever is held is frozen until it decides.'),
+      el('h4', {}, 'Ask Trait to step in'), el('p', { class: 'meta' }, 'Trait reads the whole record: messages, photos, approvals and payments. Money Trait holds, and money released but not yet paid out, is frozen until it decides. Trait answers within two working days.'),
       disputeWhy, el('button', { class: 'btn small' }, 'Open a dispute')),
     !shipped && el('form', { class: 'ord-form', onsubmit: (e) => { e.preventDefault(); call(e.submitter, (orders) => orders.cancel(r.id, cancelWhy.value)); } },
       el('h4', {}, 'Cancel the order'), el('p', { class: 'meta' }, cancelRule), cancelWhy, el('button', { class: 'btn small' }, afterDrawing ? 'Ask to cancel' : 'Cancel the order')));
@@ -255,16 +264,35 @@ export function orderPanel({ r, role, reload }) {
   const dispute = o.dispute && el('section', { class: `ord-block ord-dispute ord-dispute--${o.dispute.status}`, role: 'note' },
     el('h3', {}, o.dispute.status === 'open' ? (o.dispute.kind === 'cancel' ? 'Cancellation with Trait' : o.dispute.kind === 'chargeback' ? 'Payment disputed at the bank' : 'Dispute with Trait') : 'Trait’s decision'),
     el('p', {}, `${o.dispute.by === 'maker' ? 'The watchmaker' : o.dispute.by === 'client' ? 'The client' : 'The payment provider'}, ${date(o.dispute.at)}: ${o.dispute.reason}`),
-    o.dispute.status === 'open' ? el('p', { class: 'meta' }, `${cash(o.dispute.frozen, m.currency)} is frozen. Client and watchmaker can keep writing to each other.`)
-      : el('p', {}, `${{ continue: 'The order goes on as agreed.', release: 'The held payments went to the watchmaker.', refund: 'The held payments went back to the client.', split: `${cash(o.dispute.refunded, m.currency)} went back to the client, the rest to the watchmaker.` }[o.dispute.decision]} ${o.dispute.note}`));
+    o.dispute.status === 'open' ? el('p', { class: 'meta' }, `${o.dispute.frozen ? `${cash(o.dispute.frozen, m.currency)} is frozen.` : 'No money is held right now.'} Client and watchmaker can keep writing to each other.`)
+      : el('p', {}, `${{ continue: 'The order goes on as agreed.', release: 'The held payments went to the watchmaker.', refund: 'The held payments went back to the client.', split: `${cash(o.dispute.refunded, m.currency)} went back to the client, the rest to the watchmaker.`, close: 'The order ends here.' }[o.dispute.decision]} ${o.dispute.note}`));
+
+  // ---------- the client's review, once the watch is delivered ----------
+  const starRow = (n) => el('span', { class: 'mp-stars', role: 'img', 'aria-label': `${n} of 5` }, '★'.repeat(n), el('span', { class: 'mp-stars-off' }, '★'.repeat(5 - n)));
+  let review = '';
+  if (o.step === 'warranty' && !o.cancelled) {
+    const words = el('textarea', { class: 'plain-text', rows: 3, maxlength: 600, required: true, 'aria-label': role === 'maker' ? 'Your answer' : 'Your review', placeholder: role === 'maker' ? 'Your answer. You can answer once.' : 'How was working with your watchmaker, and how is the watch?' });
+    let rating = 0;
+    const pickStars = el('div', { class: 'ord-rate', role: 'radiogroup', 'aria-label': 'Your rating' });
+    const drawStars = () => pickStars.replaceChildren(...[1, 2, 3, 4, 5].map((n) => el('button', { type: 'button', class: `ord-star${n <= rating ? ' ord-star--on' : ''}`, role: 'radio', 'aria-checked': String(n === rating), 'aria-label': `${n} of 5`, onclick: () => { rating = n; drawStars(); } }, '★')));
+    drawStars();
+    review = el('section', { class: 'ord-block ord-review-block' }, el('h3', {}, 'Review'),
+      o.review ? [el('p', {}, starRow(o.review.rating), el('span', { class: 'meta' }, ` ${date(o.review.at)}`)), el('p', { class: 'ord-update-notes' }, o.review.text),
+        o.review.hidden && el('p', { class: 'meta' }, 'Trait has hidden this review from the watchmaker’s page.'),
+        o.review.reply ? el('p', { class: 'ord-asked' }, el('span', { class: 'eyebrow' }, 'The watchmaker’s answer'), o.review.reply.text)
+          : role === 'maker' ? el('form', { class: 'ord-form', onsubmit: (e) => { e.preventDefault(); call(e.submitter, (orders, api) => api.makers.reply(r.id, words.value)); } }, words, el('button', { class: 'btn small' }, 'Post my answer')) : '']
+        : role === 'client' ? el('form', { class: 'ord-form', onsubmit: (e) => { e.preventDefault(); call(e.submitter, (orders, api) => { if (!rating) throw new Error('Choose 1 to 5 stars.'); return api.makers.review(r.id, { rating, text: words.value }); }); } },
+          el('p', { class: 'meta' }, 'Your review is shown on your watchmaker’s page with your first name. You can leave one review, and they can answer once.'), pickStars, words, el('button', { class: 'btn small primary' }, 'Post my review'))
+          : el('p', { class: 'meta' }, 'The client has not left a review yet. It will appear on your page.'));
+  }
 
   return el('section', { class: 'ord', 'data-step': o.step, 'data-actor': o.next.actor ?? '' },
     el('div', { class: `ord-next${mine ? ' ord-next--mine' : ''}${o.next.late ? ' ord-next--late' : ''}`, role: 'status' },
       el('p', { class: 'ord-next-who' }, whose(o, role)), el('p', { class: 'ord-next-text' }, nextWords(o, role)),
       byWhen(o) && el('p', { class: 'meta ord-next-when' }, byWhen(o)), action, status),
     dispute || '',
-    el('section', { class: 'ord-block' }, el('h3', {}, 'Money'), !mine || o.next.kind !== 'pay' ? demoNote(o.payments) : '', moneyStrip(m), paymentList(m, role),
+    el('section', { class: 'ord-block' }, el('h3', {}, 'Money'), !mine || o.next.kind !== 'pay' ? demoNote(o.payments) : '', moneyStrip(m), feeLine(m) && el('p', { class: 'meta ord-fee-line' }, feeLine(m)), paymentList(m, role), protectedNote(role),
       howPaymentWorks({ terms: o.terms, currency: m.currency, total: m.total, feePercent: m.feePercent, provider: o.payments, role: role === 'owner' ? 'maker' : role })),
     el('section', { class: 'ord-block' }, el('h3', {}, 'Steps'), el('ol', { class: 'ord-steps' }, o.steps.map(stepRow))),
-    changes || '', trouble || '');
+    review, changes || '', trouble || '');
 }

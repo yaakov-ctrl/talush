@@ -15,9 +15,9 @@ const OFFER = { price: 5000, weeks: 10, currency: 'EUR', quality: 'fine', notes:
 const DAY = 864e5;
 
 // ---------- straight on the rules ----------
-function world({ feePercent = 10 } = {}) {
+function world({ feePercent = 10, payoutHoldDays = 0 } = {}) {
   const db = market.prepare({});
-  Object.defineProperty(db, 'config', { value: { feePercent, provider: 'demo' } });
+  Object.defineProperty(db, 'config', { value: { feePercent, payoutHoldDays, provider: 'demo' } });
   const add = (role, name, extra = {}) => { const u = { id: market.uid(), role, name, email: `${name.toLowerCase()}@example.com`, verified: role === 'maker', country: role === 'maker' ? 'CH' : '', workshop: role === 'maker' ? `${name} & Co` : '', ...extra }; db.users.push(u); return u; };
   const client = add('client', 'Noa'), maker = add('maker', 'Avi'), other = add('maker', 'Ben'), stranger = add('client', 'Eve'), owner = add('owner', 'Trait');
   let n = 0;
@@ -48,6 +48,8 @@ function upTo(w, id, key) {
   };
   while (order(w, id).step !== key) walk[order(w, id).step]();
 }
+/** The payment provider has sent on everything released so far: that money is with the watchmaker and out of reach. */
+const sent = (w) => { for (const op of market.moneyOps(w.db)) if (op.kind === 'release') market.confirmOp(w.db, op, 'tr_sent'); };
 const status = (fn) => { try { fn(); return 200; } catch (e) { if (!(e instanceof market.MarketError)) throw e; return e.status; } };
 
 test('an offer carries its payment schedule, within the platform’s bounds', () => {
@@ -291,7 +293,7 @@ test('cancelling: settled at once before the drawing is approved; Trait decides 
 });
 
 test('disputes: held money freezes, the order pauses, and only Trait decides', () => {
-  const ready = () => { const w = world(); const id = accepted(w); upTo(w, id, 'shipped'); return { w, id }; }; // the final payment is held
+  const ready = () => { const w = world(); const id = accepted(w); upTo(w, id, 'shipped'); sent(w); return { w, id }; }; // the final payment is held; the earlier ones are with the watchmaker
   let { w, id } = ready();
   assert.equal(status(() => market.openDispute(w.db, w.stranger, id, 'x')), 404);
   assert.equal(status(() => market.openDispute(w.db, w.other, id, 'x')), 404);
@@ -444,7 +446,7 @@ test('alignment: a whole order, and after each step the client and the watchmake
     assert.equal(mine.order.messages, said[0].length, `${label}: message count`);
     // What the ledger says equals what the payments say.
     const m = mine.order.money, sum = (type) => m.ledger.filter((l) => l.type === type).reduce((t, l) => t + l.amount, 0);
-    assert.equal(sum('charge') - sum('refund') - sum('release') - sum('fee'), m.held, `${label}: the ledger adds up to what is held`);
+    assert.equal(sum('charge') - sum('refund') - sum('release') - sum('fee') + sum('recall') + sum('fee_back'), m.held, `${label}: the ledger adds up to what is held`);
     for (const [key, value] of Object.entries(expect)) assert.deepEqual(key in m ? m[key] : mine.order[key] ?? mine.order.next[key], value, `${label}: ${key}`);
     // The watchmaker who was not chosen, a stranger, and nobody at all see none of it.
     assert.equal(status(() => market.getCommission(w.db, w.stranger, id)), 404);
@@ -498,6 +500,7 @@ test('alignment: a whole order, and after each step the client and the watchmake
   work(w, id, { shipping: { carrier: 'Courier', tracking: 'TR-7', insuredValue: 5200 } });
   agree('shipped', { step: 'delivered', actor: 'client', held: 170000 });
   // The client says the parcel arrived damaged: the owner is brought in and sees what both see.
+  sent(w); // the second payment has gone on to the watchmaker: only the final payment is still within reach
   market.openDispute(w.db, w.client, id, 'The crystal is cracked');
   const frozen = agree('dispute', { actor: 'owner', held: 170000, frozen: true });
   const record = market.ownerOrder(w.db, w.owner, id);
@@ -512,7 +515,7 @@ test('alignment: a whole order, and after each step the client and the watchmake
 // ---------- over HTTP ----------
 async function start(options = {}) {
   const dir = await mkdtemp(join(tmpdir(), 'atelier-orders-'));
-  const app = await createApp({ dataFile: join(dir, 'db.json'), openMakers: true, ...options, limits: { auth: 1000, write: 1000, registrationsPerIp: 1000, pay: 1000, ...options.limits } });
+  const app = await createApp({ dataFile: join(dir, 'db.json'), openMakers: true, payoutHoldDays: 0, ...options, limits: { auth: 1000, write: 1000, registrationsPerIp: 1000, pay: 1000, ...options.limits } });
   await new Promise((r) => app.listen(0, '127.0.0.1', r));
   const base = `http://127.0.0.1:${app.address().port}`;
   const browser = () => {
@@ -781,4 +784,72 @@ test('HTTP with a redirecting provider: the client is sent away to pay, and only
   const plain = await start();
   t.after(() => plain.app.close());
   assert.equal((await fetch(`${plain.base}/api/payments/webhook`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' })).status, 404);
+});
+
+test('a released payment waits before it is paid out, and a dispute in that time takes it back', () => {
+  const w = world({ payoutHoldDays: 3 });
+  const id = accepted(w);
+  upTo(w, id, 'parts'); // the deposit is released: 1,500 less 10%
+  const start = Date.now();
+  try {
+    assert.equal(order(w, id).money.payments[0].state, 'released');
+    assert.equal(market.moneyOps(w.db).length, 0, 'nothing is sent to the bank during the hold');
+    market.setClock(() => start + 2 * DAY);
+    market.openDispute(w.db, w.client, id, 'The watchmaker stopped answering');
+    let o = order(w, id);
+    assert.deepEqual([o.dispute.frozen, o.money.held, o.money.released, o.money.fees, o.money.payments[0].state, o.money.payments[0].frozen], [150000, 150000, 0, 0, 'held', true]);
+    assert.deepEqual(order(w, id, w.maker).money, o.money, 'both sides read the same money');
+    assert.ok(o.money.ledger.some((l) => l.type === 'recall' && l.amount === 135000));
+    market.setClock(() => start + 10 * DAY);
+    assert.equal(market.moneyOps(w.db).length, 0, 'nothing is paid out while the dispute is open');
+    // The order goes on: what had been released goes back to the watchmaker, and waits again.
+    market.resolveDispute(w.db, w.owner, id, { decision: 'continue', note: 'The watchmaker was ill and is back.' });
+    o = order(w, id);
+    assert.deepEqual([o.money.held, o.money.released, o.money.fees, o.money.payments[0].state, o.step], [0, 150000, 15000, 'released', 'parts']);
+    assert.equal(market.moneyOps(w.db).length, 0);
+    market.setClock(() => start + 14 * DAY);
+    assert.deepEqual(market.moneyOps(w.db).map((op) => [op.kind, op.amount]), [['release', 135000]]);
+
+    // Refund instead: the recalled deposit goes back to the client in full.
+    const id2 = accepted(w);
+    upTo(w, id2, 'parts');
+    market.openDispute(w.db, w.client, id2, 'Nothing has happened');
+    market.resolveDispute(w.db, w.owner, id2, { decision: 'refund', note: 'No work was shown.' });
+    const m = order(w, id2).money;
+    assert.deepEqual([m.refunded, m.toMaker, m.fees, order(w, id2).cancelled.by], [150000, 0, 0, 'owner']);
+  } finally { market.setClock(); }
+});
+
+test('a dispute with nothing held offers no money decision', () => {
+  const w = world();
+  const id = accepted(w);
+  upTo(w, id, 'parts');
+  sent(w); // the deposit is already with the watchmaker
+  market.openDispute(w.db, w.client, id, 'I changed my mind about the maker');
+  assert.equal(order(w, id).dispute.frozen, 0);
+  assert.match(market.listMessages(w.db, w.maker, id).at(-1).text, /No money is held right now/);
+  for (const decision of ['release', 'refund', 'split']) assert.equal(status(() => market.resolveDispute(w.db, w.owner, id, { decision, refund: 100, note: 'x' })), 409, decision);
+  market.resolveDispute(w.db, w.owner, id, { decision: 'close', note: 'Both agreed to stop.' });
+  assert.equal(order(w, id).cancelled.by, 'owner');
+  // With money held, "close" is refused: Trait must say where it goes.
+  const id2 = accepted(w);
+  upTo(w, id2, 'drawing');
+  market.openDispute(w.db, w.client, id2, 'x');
+  assert.equal(status(() => market.resolveDispute(w.db, w.owner, id2, { decision: 'close', note: 'x' })), 409);
+});
+
+test('the conversation’s own lines are whole sentences, with money written as on the pages', () => {
+  const w = world();
+  const id = accepted(w, null, { ...OFFER, currency: 'CHF' });
+  upTo(w, id, 'assembly');
+  market.proposeChange(w.db, w.client, id, { text: 'A blue seconds hand' });
+  const change = order(w, id).changes[0];
+  market.answerChange(w.db, w.maker, id, change.id, { price: 180, weeks: 1 });
+  market.answerChange(w.db, w.client, id, change.id, { accept: true });
+  const lines = market.listMessages(w.db, w.maker, id).filter((m) => m.from === 'system').map((m) => m.text);
+  assert.ok(lines.includes('The case and dial are finished.') && lines.includes('The parts are ordered.') && lines.includes('The client approved the drawing.'));
+  assert.ok(lines.includes('The watchmaker priced the change: CHF 180 and 1 week more.'), lines.join('\n'));
+  assert.ok(lines.some((l) => l === 'Change accepted by both: CHF 180 added to the final payment, 1 week more.'));
+  assert.ok(lines.some((l) => /^Deposit paid: CHF 1,500\. Held by Trait\.$/.test(l)));
+  for (const l of lines) assert.ok(!/\d (CHF|EUR)\b|1 (extra|more) weeks|^(Case and dial|Assembly|Final photos)\.$/.test(l), l);
 });

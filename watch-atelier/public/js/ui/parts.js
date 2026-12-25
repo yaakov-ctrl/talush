@@ -235,6 +235,7 @@ const MORE_ROWS = {
     { field: 'crownGuards', label: 'Guards', kind: 'look', view: 'part', when: (d) => d.crownPosition !== '12', options: opts('crownGuards') },
   ],
   strap: [
+    ...['strapKeepers', 'strapHoles', 'strapTail', 'strapTip'].map((field) => ({ field, label: { strapKeepers: 'Loops', strapHoles: 'Holes', strapTail: 'Loose end', strapTip: 'Tip' }[field], kind: 'text', when: (d) => !METAL_BAND.includes(d.strap) && (d.strap !== 'nato' || field !== 'strapKeepers'), options: opts(field) })), // strap details, all drawn in 3D
     { field: 'strapTaper', label: 'Taper', kind: 'text', when: (d) => !METAL_BAND.includes(d.strap) && d.strap !== 'nato', options: (d) => Object.entries(OPTIONS.strapTaper).map(([value, name]) => ({ value, name, hint: `${buckleWidthOf({ ...d, strapTaper: value })} mm at the buckle.` })) },
     { field: 'braceletLinks', label: 'Links', kind: 'text', when: (d) => d.strap === 'bracelet', options: opts('braceletLinks') },
     { field: 'braceletFix', label: 'Link fixing', kind: 'text', when: (d) => d.strap === 'bracelet', options: opts('braceletFix') },
@@ -281,6 +282,12 @@ DECISIONS.dial.push({ field: 'dialTurn', label: 'Dial turned', kind: 'look', vie
  * The questions of a part, in the order and the words of knowhow.js: `main` are the two or three asked first, the others wait under "More choices", by `group`.
  * Each row keeps how it is drawn (pictures, colours, a stepper) and gains its question, why it matters, the expert note and a plain line for every choice.
  */
+const PLAIN_ASK = {
+  dialTurn: ['Which way up should the dial sit?', 'Turned a quarter, the dial reads at a glance with your hand on a wheel, and the crown moves to the top with it.'],
+  crownSize: ['How big should the crown be?', 'A larger crown is easier to grip and wind; a smaller one digs into the wrist less.'],
+  crownTop: ['Where should the crown sit?', 'A crown at 3 is the usual place; moved to 4 it clears the wrist, and on the left it suits a watch worn on the right hand.'],
+  lugWidth: ['How wide should the strap be at the case?', 'About half the width of the case looks balanced; a narrower strap looks dressier, a wider one sportier.'],
+};
 export function questionsFor(key, d) {
   const have = decisionsFor(key, d), byField = new Map(have.map((r) => [r.field, r])), used = new Set(), out = [];
   for (const dec of KNOWHOW[key]?.decisions ?? []) {
@@ -292,7 +299,9 @@ export function questionsFor(key, d) {
     out.push({ ...row, question: dec.question, why: dec.why, expert: dec.enthusiastNote ?? '', main: Boolean(dec.askFirst), group: dec.group ?? 'Look and feel',
       words: dec.free || dec.attr ? null : new Map(dec.options.map((o) => [String(o.value), o])) });
   }
-  for (const row of have) if (!used.has(row.field)) out.push({ ...row, question: row.label, why: '', expert: '', main: false, group: 'Other details', words: null });
+  for (const row of have) if (!used.has(row.field)) out.push({ ...row, question: PLAIN_ASK[row.field]?.[0] ?? row.label, why: PLAIN_ASK[row.field]?.[1] ?? '', expert: '', main: false, group: 'Other details', words: null });
+  // the colour is the first thing a strap buyer picks: it is asked at once, with the stitching while there is room
+  if (key === 'strap') for (const f of ['strapColor', 'stitching']) { const r = out.find((x) => x.field === f); if (r && out.filter((x) => x.main).length < 3) r.main = true; }
   // never more than three questions at first: a fourth waits with the others
   out.filter((r) => r.main).slice(3).forEach((r) => { r.main = false; });
   return out;
@@ -473,7 +482,7 @@ export function partPanel(ctx) {
       const card = el('button', {
         type: 'button', role: 'radio', class: `big ask${face ? ' ask--face' : ''}${blocked ? ' big--no' : ''}`, 'aria-checked': String(on), 'aria-disabled': blocked ? 'true' : false, title: why || o.name, tabindex: on ? 0 : -1, 'data-focus': `${row.field}:${o.value}`,
         onclick: () => {
-          if (on) return;
+          if (on) return say(''); // the choice already made: an old "not possible here" note has nothing left to say
           if (blocked) return say(why, true);
           ctx.onApply(patch, `${name} ${row.label.toLowerCase()}: ${String(o.name).toLowerCase()}`, c.moved);
         },

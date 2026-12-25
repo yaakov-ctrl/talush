@@ -32,6 +32,13 @@ export function colourName(hex) {
 /** In build text the screen value stays beside the name, as a reference for the maker. */
 const namedColours = (text) => (typeof text === 'string' ? text.replace(/#[0-9a-fA-F]{6}\b/g, (hex) => `${colourName(hex)} (screen value ${hex.toLowerCase()})`) : text);
 
+/** A metal band takes the case's metal, never a leather colour left over from an earlier strap. */
+const METAL_BANDS = ['bracelet', 'milanese'];
+/** The strap in plain words: "black alligator", "metal bracelet in 316L steel". */
+export const strapWords = (d) => (METAL_BANDS.includes(d.strap) ? `${OPTIONS.strap[d.strap].toLowerCase()} in ${CASE_MATERIALS[d.caseMaterial].name}` : `${colourName(d.strapColor)} ${OPTIONS.strap[d.strap].toLowerCase()}`);
+/** What tells two watches apart at a glance: the dial and the strap. */
+export const lookLine = (d) => { const dial = d.dialFinish === 'skeleton' ? 'Openworked dial' : `${colourName(d.dialColor)} dial`; return `${dial.charAt(0).toUpperCase()}${dial.slice(1)} · ${strapWords(d)}`; };
+
 export const specLine = (d) => `${CASE_MATERIALS[d.caseMaterial].name} · ${OPTIONS.caseShape[d.caseShape]} ${d.caseDiameter} mm · ${movementWords(d).plain}`;
 
 export function facts(d) {
@@ -59,9 +66,10 @@ function everyChoice(d) {
     String(r.value).includes(tagged) ? el('span', {}, String(r.value).replace(tagged, ''), el('span', { class: 'not-drawn' }, NOT_SHOWN)) : r.value]);
 }
 
-export function specList(d) {
+/** The main rows of a specification, as [label, value]. */
+export function specRows(d) {
   const x = derive(d);
-  const rows = [
+  return [
     ['Movement', `${movementWords(d).plain} · ${x.caliber.name}, ${x.caliber.jewels} jewels${x.caliber.reserve ? `, ${x.caliber.reserve} h reserve` : ''}`],
     ['Case', `${OPTIONS.caseShape[d.caseShape]}, ${CASE_MATERIALS[d.caseMaterial].name}, ${d.caseDiameter} × ${x.caseLength} × ${x.thickness} mm`],
     ['Finish', `${OPTIONS.caseFinish[d.caseFinish]}, ${OPTIONS.coating[d.coating]}`],
@@ -70,13 +78,30 @@ export function specList(d) {
     ['Bezel', `${BEZELS[d.bezel].name}, ${OPTIONS.bezelColor[d.bezelColor]}${x.gemCount ? `, about ${x.gemCount} × ${d.gemSize} mm ${GEMS[d.gem].name.toLowerCase()}` : ''}`],
     ['Dial', `${OPTIONS.dialFinish[d.dialFinish]}, ${colourName(d.dialColor)}, ${OPTIONS.markers[d.markers]}, ${d.dateWindow ? 'date window' : 'no date window'}`],
     ['Hands', `${OPTIONS.handStyle[d.handStyle]}, ${OPTIONS.handColor[d.handColor]}, pinions ${x.caliber.hands}; ${OPTIONS.lume[d.lume]}`],
-    ['Strap', `${OPTIONS.strap[d.strap]}, ${d.lugWidth} mm, ${colourName(d.strapColor)}, for a ${d.wrist} cm wrist`],
+    ['Strap', `${OPTIONS.strap[d.strap]}, ${d.lugWidth} mm, ${METAL_BANDS.includes(d.strap) ? CASE_MATERIALS[d.caseMaterial].name : colourName(d.strapColor)}, for a ${d.wrist} cm wrist`],
     ['Grade', OPTIONS.quality[d.quality]],
     ...personalRows(d, x), // the client's own words and marks
-    ...everyChoice(d), // every newer choice stated, and whether the drawing shows it
   ];
+}
+/** What differs between two designs, row by row: [label, in a, in b]. */
+export function specDiff(a, b) {
+  const rowsB = new Map(specRows(b).filter(([, v]) => typeof v === 'string'));
+  const out = specRows(a).filter(([k, v]) => typeof v === 'string' && rowsB.has(k) && rowsB.get(k) !== v).map(([k, v]) => [k, v, rowsB.get(k)]);
+  const namesA = new Set(specRows(a).map(([k]) => k));
+  for (const [k, v] of specRows(a)) if (typeof v === 'string' && !rowsB.has(k)) out.push([k, v, 'None']);
+  for (const [k, v] of rowsB) if (!namesA.has(k)) out.push([k, 'None', v]);
+  return out;
+}
+
+export function specList(d) {
+  const rows = specRows(d);
+  // every newer choice stated, and whether the drawing shows it; the plain-word explanations wait folded, so the specification stays short
+  const more = everyChoice(d), GOOD = /^Good to know: /;
+  const know = more.filter(([k]) => GOOD.test(k)).map(([k, v]) => [k.replace(GOOD, ''), v]);
+  const list = (items) => el('dl', { class: 'spec' }, items.flatMap(([k, v]) => [el('dt', {}, k), el('dd', {}, v)]));
   return el('div', { class: 'spec-block' }, customWorkNote(d),
-    el('dl', { class: 'spec' }, rows.flatMap(([k, v]) => [el('dt', {}, k), el('dd', {}, v)])));
+    list([...rows, ...more.filter(([k]) => !GOOD.test(k))]),
+    know.length > 0 && el('details', { class: 'fold spec-know' }, el('summary', {}, `Good to know (${know.length})`), el('div', { class: 'fold-body' }, list(know))));
 }
 
 /** What the client asked for beyond the catalogue, in their own words. Shown first, never buried in a table. */
@@ -85,10 +110,21 @@ export const customWorkNote = (d) => d.customWork && el('aside', { class: 'custo
   el('p', { class: 'custom-work-text' }, d.customWork),
   el('p', { class: 'meta' }, 'The watchmaker confirms the method and the price for this in writing before any metal is cut.'));
 
+/** What the checks look at, in plain words (engine.js validate). */
+const CHECKED = [
+  'The movement fits inside the case, with room for the dial, the hands and the crystal.',
+  'The case, crown, crystal and back suit the water resistance.',
+  'The date, the hands and an openworked dial work with this movement.',
+  'The bezel and the stones suit the shape of the case.',
+  'There is room and a suitable surface for the engraving.',
+];
 export function checks(d, onFix) {
   const issues = validate(d).filter((i) => i.level !== 'info');
   return el('ul', { class: 'issues' },
-    !issues.some((i) => i.level === 'error') && el('li', { class: 'ok' }, '✓ No physical contradictions. Your maker confirms the final drawing.'),
+    !issues.some((i) => i.level === 'error') && el('li', { class: 'ok issues-ok' },
+      el('span', {}, el('b', {}, '✓ Buildable. '), 'No physical contradictions. Your watchmaker confirms the final drawing.'),
+      el('details', { class: 'issues-what' }, el('summary', {}, 'What was checked'),
+        el('ul', {}, CHECKED.map((t) => el('li', {}, t))))),
     issues.map((i) => el('li', { class: i.level }, el('span', {}, i.message), onFix && i.fix && el('button', { type: 'button', class: 'chip', onclick: () => onFix(autofix({ ...d, ...i.fix }).design) }, i.fixLabel),
       // knock-on effects: an interaction with several ways out offers each of them
       ...(onFix && !i.fix && i.ways ? i.ways.slice(0, 4).map((w) => el('button', { type: 'button', class: 'chip', title: w.why, onclick: () => onFix(autofix({ ...d, ...w.patch }).design) }, w.name)) : []))));

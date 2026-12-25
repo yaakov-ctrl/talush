@@ -39,7 +39,8 @@ export function mountHero(find) {
       hero.style.setProperty('--tint', w.tint);
     };
     if (img.complete) on(); else img.decode?.().then(on, on) ?? on();
-    open.setAttribute('aria-label', `Open ${w.name} in the studio`);
+    open.setAttribute('aria-label', `Start from ${w.name}: open it in the studio`);
+    field.dataset.example = w.say; // drawn when the field is sent empty
     name.textContent = w.name;
     [...dots.children].forEach((d, n) => d.setAttribute('aria-pressed', String(n === i)));
   };
