@@ -139,14 +139,14 @@ function hideMaps(kind, fine = false) {
     const seeds = [];
     // columns across the strap as [share of width, scale height in px, squareness]
     const columns = kind === 'alligator'
-      ? [[0.075, 30, 0], [0.09, 40, 0.3], [0.115, 58, 0.7], [0.22, 104, 1], [0.22, 96, 1], [0.115, 60, 0.7], [0.09, 42, 0.3], [0.075, 30, 0]].map(([w, h, q]) => [w, h * K, q])
+      ? [[0.075, 30, 0], [0.09, 40, 0.3], [0.115, 58, 0.7], [0.225, 108, 0.8], [0.215, 92, 0.84], [0.115, 60, 0.7], [0.09, 42, 0.3], [0.075, 30, 0]].map(([w, h, q]) => [w, h * K, q])
       : Array.from({ length: 13 }, (_, i) => [1 / 13, (26 + (i % 2) * 3) * K, 0.15]);
     let x0 = 0;
     for (const [share, mean, square] of columns) {
-      const w = share * W, rows = Math.max(1, Math.round(H / mean)), hs = Array.from({ length: rows }, () => 0.72 + r() * 0.56), total = hs.reduce((a, b) => a + b, 0);
+      const w = share * W, rows = Math.max(1, Math.round(H / mean)), hs = Array.from({ length: rows }, () => 0.55 + r() * 0.9) /* studio light: scales of uneven length, as on a real hide */, total = hs.reduce((a, b) => a + b, 0);
       let y = r() * mean;
       for (const part of hs) {
-        const h = (part / total) * H, j = (1 - square) * 0.3 + 0.05;
+        const h = (part / total) * H, j = (1 - square) * 0.3 + 0.13;
         seeds.push({ x: x0 + w / 2 + (r() - 0.5) * w * j, y: y + h / 2 + (r() - 0.5) * h * j, ax: w / 2, ay: h / 2, p: square, tone: r() });
         y += h;
       }
@@ -1907,36 +1907,59 @@ function makeHand({ kit, mats, style, length: L, width: w, hour, lume, tail }) {
   if (style === 'dauphine') st = [[-L * 0.18, w * 0.18], [-L * 0.1, w * 0.55], [L * 0.06, w * 1.15], [L * 0.5, w * 0.65], [L, 0.03]];
   else if (style === 'sword') st = [[-2.6, w * 0.45], [-1.2, w * 0.5], [0, w * 0.55], [L * 0.74, w * 1.08], [L * 0.78, w * 1.05], [L, 0.03]];
   else if (style === 'leaf') { st = [[-3, 0.45], [-2.3, 0.55], [-1.2, 0.2], [0, 0.34], [L * 0.14, 0.24]]; for (let i = 1; i <= 16; i++) { const t = i / 16; st.push([lerp(L * 0.14, L * 0.92, t), 0.14 + w * 0.68 * Math.sin(Math.PI * t ** 0.85) ** 1.3]); } st.push([L, 0.03]); }
-  else if (style === 'mercedes') st = [[-3, w * 0.55], [0, w * 0.55], [L * (hour ? 0.5 : 0.76), w * (hour ? 0.48 : 0.8)], [L * (hour ? 0.8 : 0.86), w * (hour ? 0.45 : 0.62)], [L * (hour ? 0.84 : 0.9), w * 0.6], [L, 0.03]];
+  else if (style === 'mercedes') st = hour ? [[-3, w * 0.5], [0, w * 0.58], [L * 0.6 - w * 1.5, w * 0.62]] // studio light: the stem ends at the circle; the tip is built with it below
+    : [[-3, w * 0.55], [0, w * 0.55], [L * 0.76, w * 0.8], [L * 0.86, w * 0.62], [L * 0.9, w * 0.6], [L, 0.03]];
   else if (style === 'needle') st = [[-tail, w * 1.1], [-tail * 0.5, w * 0.55], [0, w * 0.75], [L, 0.03]];
   else if (style === 'seconds') st = [[-tail, w * 2.1], [-tail * 0.62, w * 1.9], [-tail * 0.55, w * 0.9], [0, w], [L * 0.96, w * 0.45], [L, 0.02]];
   else if (style === 'gmt') st = [[-2.2, w * 0.8], [L * 0.8, w * 0.6], [L * 0.8, w * 3.6], [L, 0.03]];
   else st = [[-3, w * 0.68], [0, w * 0.64], [L - 0.5, w * 0.45], [L, w * 0.2]];
   const thin = style === 'needle' || style === 'seconds';
   const h = thin ? 0.11 : style === 'baton' ? 0.2 : Math.min(0.34, w * 0.34);
-  const tris = [], sides = [];
+  // studio light (begin): the two facets of a hand never catch the same light, so one is a shade deeper; a hand that
+  // carries lume is flat on top between two polished chamfers, and the lume lies in that channel
+  const lumed = lumeMat && ['baton', 'sword', 'mercedes'].includes(style);
+  const flatK = lumed ? 0.66 : 0;
+  if (!mats.shade) { mats.shade = mats.base.clone(); mats.shade.color.multiplyScalar(0.55); kit.keep(mats.shade); }
+  const tris = [], dim = [], sides = [];
   for (let i = 0; i < st.length - 1; i++) {
     const [y0, w0] = st[i], [y1, w1] = st[i + 1];
     for (const s of [-1, 1]) {
-      const l0 = [s * w0, y0, 0.1], l1 = [s * w1, y1, 0.1], c0 = [0, y0, 0.1 + h], c1 = [0, y1, 0.1 + h];
-      tris.push([l0, l1, c1], [l0, c1, c0]);
+      const l0 = [s * w0, y0, 0.1], l1 = [s * w1, y1, 0.1], c0 = [s * w0 * flatK, y0, 0.1 + h], c1 = [s * w1 * flatK, y1, 0.1 + h];
+      (s < 0 ? tris : dim).push([l0, l1, c1], [l0, c1, c0]);
       sides.push([l0, [s * w0, y0, -0.06], [s * w1, y1, -0.06]], [l0, [s * w1, y1, -0.06], l1]);
     }
+    if (flatK) sides.push([[-w0 * flatK, y0, 0.1 + h], [w0 * flatK, y0, 0.1 + h], [w1 * flatK, y1, 0.1 + h]], [[-w0 * flatK, y0, 0.1 + h], [w1 * flatK, y1, 0.1 + h], [-w1 * flatK, y1, 0.1 + h]]);
   }
   const [y0, w0] = st[0];
-  tris.push([[-w0, y0, 0.1], [0, y0, 0.1 + h], [w0, y0, 0.1]]);
-  mesh(g, facets([...tris, ...sides]), mats.base);
+  sides.push([[-w0, y0, 0.1], [0, y0, 0.1 + h], [w0, y0, 0.1]]);
+  // along a curved hand each facet is one smooth surface: corners that meet share a normal
+  const smoothed = (geo) => {
+    const p = geo.attributes.position, nm = geo.attributes.normal, sum = new Map();
+    const id = (i) => `${p.getX(i).toFixed(3)},${p.getY(i).toFixed(3)},${p.getZ(i).toFixed(3)}`;
+    for (let i = 0; i < p.count; i++) { const k = id(i), a = sum.get(k) ?? [0, 0, 0]; a[0] += nm.getX(i); a[1] += nm.getY(i); a[2] += nm.getZ(i); sum.set(k, a); }
+    for (let i = 0; i < p.count; i++) { const a = sum.get(id(i)), l = Math.hypot(...a) || 1; nm.setXYZ(i, a[0] / l, a[1] / l, a[2] / l); }
+    return geo;
+  };
+  mesh(g, smoothed(facets(tris)), mats.base);
+  mesh(g, facets(sides), mats.base);
+  mesh(g, smoothed(facets(dim)), mats.shade);
   if (style === 'mercedes' && hour) {
-    const cy = L * 0.66, rr = w * 1.75;
-    ring(cy, rr, 0.26);
-    if (lumeMat) mesh(g, new THREE.CircleGeometry(rr, 48), lumeMat, { position: [0, cy, 0.16] });
-    for (const t of [0, 120, 240]) mesh(g, slab(capsule(0, cy, clock(rr, t)[0], cy + clock(rr, t)[1], 0.28), 0.3, 0.08), mats.base, { position: [0, 0, 0.14] });
+    // one hand: stem, a circle divided in three, and a short pointed tip beyond it
+    const rr = w * 1.5, cy = L * 0.6, rim = 0.3;
+    mesh(g, slab(annulus(rr - rim, rr, 0, cy), 0.1 + h + 0.06, 0.08, 56, 2), mats.base, { position: [0, 0, -0.06] });
+    if (lumeMat) mesh(g, new THREE.CircleGeometry(rr - rim * 0.6, 48), lumeMat, { position: [0, cy, 0.1 + h - 0.05] });
+    for (const t of [60, 180, 300]) mesh(g, slab(capsule(0, cy, clock(rr - rim * 0.5, t)[0], cy + clock(rr - rim * 0.5, t)[1], 0.22), 0.1 + h + 0.04, 0.06), mats.base, { position: [0, 0, -0.06] });
+    const tipFrom = cy + rr - 0.08, hw = w * 0.62;
+    const tip = [[-hw, tipFrom], [hw, tipFrom], [hw * 0.9, lerp(tipFrom, L, 0.35)], [0, L], [-hw * 0.9, lerp(tipFrom, L, 0.35)]];
+    mesh(g, slab(shapeFrom(tip), 0.1 + h + 0.06, 0.1, 8, 2), mats.base, { position: [0, 0, -0.06] });
+    if (lumeMat) mesh(g, new THREE.ShapeGeometry(shapeFrom(tip.map(([x, y]) => [x * 0.6, lerp(y, (tipFrom + L) / 2, 0.3)]))), lumeMat, { position: [0, 0, 0.1 + h + 0.005] });
   }
+  // studio light (end)
   if (style === 'seconds') mesh(g, lathe([[w * 3.6, -0.05], [w * 3.4, 0.2], [w * 1.6, 0.26], [0.01, 0.27]], 32), mats.base, { position: [0, -tail * 0.82, 0] });
   if (lumeMat && ['baton', 'sword', 'mercedes'].includes(style)) {
-    const from = L * 0.26, to = L * (style === 'sword' ? 0.76 : style === 'mercedes' && hour ? 0.46 : 0.78);
+    const from = L * 0.26, to = style === 'mercedes' && hour ? L * 0.6 - w * 1.5 - 0.25 : L * (style === 'sword' ? 0.76 : 0.78);
     const widthAt = (y) => { for (let i = 1; i < st.length; i++) if (y <= st[i][0]) return lerp(st[i - 1][1], st[i][1], (y - st[i - 1][0]) / (st[i][0] - st[i - 1][0])); return 0; };
-    mesh(g, slab(shapeFrom([[-widthAt(from) * 0.6, from], [widthAt(from) * 0.6, from], [widthAt(to) * 0.6, to], [-widthAt(to) * 0.6, to]]), 0.16, 0.05), lumeMat, { position: [0, 0, 0.1 + h - 0.04] });
+    mesh(g, slab(shapeFrom([[-widthAt(from) * 0.56, from], [widthAt(from) * 0.56, from], [widthAt(to) * 0.56, to], [-widthAt(to) * 0.56, to]]), 0.05, 0.02), lumeMat, { position: [0, 0, 0.1 + h - 0.035] }); // studio light: level with the chamfers' top edge, not a block laid on the hand
   }
   return g;
 }
@@ -2124,7 +2147,7 @@ function buildBezel({ d, x, root, kit, bag, shape, shaped, a, b, bA, bB, zCase, 
     }
     const map = texture(bag, cv, { srgb: true, wrap: false });
     const mat = paint
-      ? kit.physical(ins === 'aluminium' ? { map, metalness: 0.55, roughness: 0.62, envMapIntensity: 0.6 } : ins === 'steel' ? { map, metalness: 0.9, roughness: 0.42, envMapIntensity: 0.8 } : ins === 'sapphire' ? { map, metalness: 0.05, roughness: 0.04, clearcoat: 1, clearcoatRoughness: 0, envMapIntensity: 1.5 } : { map, metalness: 0.15, roughness: 0.3, clearcoat: 1, clearcoatRoughness: 0.03, envMapIntensity: 0.9 })
+      ? kit.physical(ins === 'aluminium' ? { map, metalness: 0.2, roughness: 0.6, specularIntensity: 0.5, envMapIntensity: 0.3 } : ins === 'steel' ? { map, metalness: 0.9, roughness: 0.42, envMapIntensity: 0.8 } : ins === 'sapphire' ? { map, metalness: 0.05, roughness: 0.04, clearcoat: 1, clearcoatRoughness: 0, envMapIntensity: 0.8 } : { map, metalness: 0, roughness: 0.34, specularIntensity: 0.4, clearcoat: 0.3, clearcoatRoughness: 0.1, envMapIntensity: 0.45 }) // studio light: a slight gloss; in the white tent a full mirror coat turned a black insert pale
       : kit.metal(kit.color, 'brushed-round', { map });
     const insert = loft('round', r1, r1, [[0, zBezel - 0.02], [iw * 0.5, zBezel + 0.07], [iw, zBezel - 0.06]]);
     planarUV(insert, bA);
@@ -2338,7 +2361,11 @@ function buildWatch(design, { texSize = 2048, motion = true } = {}) {
       xi = Math.max(xi, clear); xo = Math.max(xo, xi + 0.35);
       xo -= (xo - xi) * shrink * 0.8; xi += 0.25 * shrink;
       zt -= h * shrink * 0.55; h *= 1 - shrink * 1.1;
-      const ch = Math.min(teardrop ? 1.2 : 0.75, (xo - xi) * 0.34, h * 0.3), ci = 0.18;
+      // studio light: where it leaves the case the lug's shoulder slopes like the case's own chamfer and its top sinks into the case, so it grows out of the case and is not a post stood on it
+      const leaves = Math.sqrt(Math.max(B * B * 0.94 - (lw + 1.4) ** 2, 0)); // about where the lug comes out of the case
+      const root = integrated ? 0 : 1 - smooth(clamp((y - leaves + 1.2) / 5.5, 0, 1));
+      zt -= root * 0.35; h += root * 2.4; xo += 4 * root * (1 - root) * 0.35; // its walls run down into the case and its foot spreads
+      const ch = lerp(Math.min(teardrop ? 1.2 : 0.75, (xo - xi) * 0.34, h * 0.3), Math.min(1.7, (xo - xi) * 0.5, h * 0.4), root), ci = 0.18;
       // cross section, clockwise from the inner top corner
       const sec = [[xi, zt - ci], [xi + ci, zt], [xo - ch, zt], [xo, zt - ch], [xo, zt - h + 0.35], [xo - 0.35, zt - h], [xi + ci, zt - h], [xi, zt - h + ci]];
       st.push(sec.map(([px, pz]) => [px * side, y * up, pz]));
@@ -2760,6 +2787,27 @@ function buildWatch(design, { texSize = 2048, motion = true } = {}) {
     const last = profile.at(-1);
     mesh(root, new THREE.ShapeGeometry(shapeFrom(outline(dialShape, ca - last[0], cb - last[0], 0.3)), 48), glass, { cast: false, receive: false, position: [0, 0, last[1]] });
     mesh(root, loft(dialShape, ca, cb, profile, { corner: shaped ? a * 0.2 : undefined }), glass, { cast: false, receive: false }).renderOrder = 10;
+    // studio light (begin): a soft band of the lamp lies across the glass, so the glass is felt and the dial stays readable
+    {
+      const streak = cached('glass-streak', () => {
+        const c = canvas(256), x = c.getContext('2d');
+        x.translate(128, 128); x.rotate(-0.62); x.translate(-128, -128);
+        for (const [at, wide, strength] of [[78, 34, 0.5], [118, 9, 0.28]]) {
+          const g = x.createLinearGradient(0, at - wide, 0, at + wide);
+          g.addColorStop(0, 'rgba(255,255,255,0)'); g.addColorStop(0.5, `rgba(255,255,255,${strength})`); g.addColorStop(1, 'rgba(255,255,255,0)');
+          x.fillStyle = g; x.fillRect(-128, at - wide, 512, wide * 2);
+        }
+        return c;
+      });
+      const R = Math.min(ca, cb) * 0.93;
+      const band = new THREE.MeshBasicMaterial({ map: texture(bag, streak, { srgb: true, wrap: false }), transparent: true, opacity: { none: 0.2, inside: 0.13, both: 0.08 }[ar], blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false });
+      bag.push(band);
+      const g = new THREE.ShapeGeometry(shapeFrom(outline(dialShape, R * (ca / Math.min(ca, cb)), R * (cb / Math.min(ca, cb)), 0.3)), 48);
+      const uv = g.attributes.uv, pos = g.attributes.position;
+      for (let i = 0; i < uv.count; i++) uv.setXY(i, 0.5 + pos.getX(i) / (2 * ca), 0.5 + pos.getY(i) / (2 * cb));
+      mesh(root, g, band, { cast: false, receive: false, position: [0, 0, topZ + 0.02] }).renderOrder = 11;
+    }
+    // studio light (end)
     // the ground edge of the glass catches a thin line of light
     const rimMat = kit.physical({ color: '#aab8c8', metalness: 1, roughness: 0.04, transparent: true, opacity: 0.5, depthWrite: false });
     mesh(root, loft(dialShape, ca, cb, [[0.0, z0], [0.0, z0 + 0.22], [0.16, z0 + 0.3]], { planar: false, corner: shaped ? a * 0.2 : undefined }), rimMat, { cast: false });
@@ -3542,6 +3590,13 @@ function createStage(target, { shadow = true } = {}) {
       // hold the planes close round the watch: the depth buffer feeds the occlusion pass
       camera.near = Math.max(2, dist - 160); camera.far = dist + 260;
       camera.updateProjectionMatrix();
+      // studio light: in a studio still seen from the front, the far half of the band (and the buckle on it) is left out,
+      // as a watch is photographed on a stand: the strap runs out of the picture and nothing hangs beside the case
+      if (view.clip != null) {
+        const n = new Vector3(0, 0, 1).transformDirection(pivot.matrixWorld);
+        const at = new Vector3(0, 0, watch.meta.zBack - view.clip + watch.root.position.z).applyMatrix4(pivot.matrixWorld);
+        renderer.clippingPlanes = [new THREE.Plane().setFromNormalAndCoplanarPoint(n, at)];
+      } else if (renderer.clippingPlanes.length) renderer.clippingPlanes = [];
       if (post) {
         try { post.render(scene, camera); return; } catch (err) { console.warn('3D finishing pass unavailable', err); post.dispose(); post = null; renderer.setRenderTarget(null); }
       }
@@ -3877,6 +3932,7 @@ export function renderStill(design, { width = 600, height = 750, view = 'angle',
       const t = (typeof view === 'object' ? view : VIEWS[view]) ?? VIEWS.angle;
       Object.assign(stage.view, { yaw: t.yaw, pitch: t.pitch, roll: t.roll ?? 0, zoom: t.look ? t.zoom ?? 1 : 1, panX: 0, panY: 0, lookK: t.look ? 1 : 0 });
       if (studio) Object.assign(stage.view, { zoom: t.zoom ?? 1, panX: t.panX ?? 0, panY: t.panY ?? 0, lookK: t.lookK ?? (t.look ? 1 : 0) }); // studio light: the lens exactly as getView() gave it
+      stage.view.clip = studio && !stage.view.lookK && Math.cos(t.yaw) * Math.cos(t.pitch) > 0.55 ? 15 : null; // studio light: see render()
       stage.render(null);
       if (studio) return finishStill(el, { width, height, ...(typeof studio === 'object' ? studio : {}), ...(background && { backdrop: background }) }).toDataURL('image/png'); // studio light: the finished picture
       const out = canvas(width, height), g = out.getContext('2d');

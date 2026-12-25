@@ -328,7 +328,7 @@ export const CLIENT_NOTE = {
   arCoating: 'Some anti-glare coatings give the glass a faint blue tint; others are clear.',
   crownStyle: 'A crown too small to grip is a common complaint on watches you wind by hand.',
   strap: 'Many people own two: a bracelet for every day and a strap to change the look.',
-  wrist: 'Give your wrist size and the strap is cut to it, not to one standard length.',
+  wrist: 'With your wrist size the strap is cut to fit you, not to one standard length.',
   braceletLinks: 'The shape of the links and how the bracelet narrows towards the clasp change how it wears.',
   lugWidth: 'Odd widths such as 19 or 21 mm make a replacement strap harder to find later.',
 };
@@ -443,7 +443,12 @@ function buttonNames() {
 /** One header, piece by piece, in the words of the buttons. Sizes, places and anything without a button stay as they are. */
 export function plainWords(text) {
   const names = buttonNames();
-  const one = (t) => { const m = /^(.*?)( insert| stitching)?$/.exec(t.trim()), hit = names.get(m[1].toLowerCase()); return hit ? `${hit}${m[2] ?? ''}` : t.trim(); };
+  const one = (t) => {
+    const over = /^(.*) over (.*)$/.exec(t.trim()); // "black DLC over 316L steel": both halves in button words
+    if (over) return `${one(over[1])} over ${one(over[2])}`;
+    const m = /^(.*?)( insert| stitching)?$/.exec(t.trim()), hit = names.get(m[1].toLowerCase());
+    return hit ? `${hit}${m[2] ?? ''}` : t.trim();
+  };
   return String(text ?? '').replace(/Matte, bead-blasted/i, 'matte').split(', ').map(one).join(', ');
 }
 // ---------- plain words on the client's side (end) ----------

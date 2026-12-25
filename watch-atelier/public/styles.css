@@ -1103,10 +1103,10 @@ body:has(> main > .studio:not([hidden])) > .foot { display: none; }
 
 /* dark: the watch stands in a pool of its own colour that melts into the panel, not on a pale rectangle */
 .hero { transition: background-color var(--fade), --tint var(--fade); }
-:root[data-theme=dark] .hero-show { margin: 0; border-radius: 0; background: radial-gradient(ellipse 58% 54% at 50% 50%, var(--tint) 0%, var(--tint) 34%, color-mix(in srgb, var(--tint) 46%, var(--hero-ground)) 68%, var(--hero-ground) 100%); }
+:root[data-theme=dark] .hero-show { margin: 0; border-radius: 0; background: radial-gradient(ellipse 49% 52% at 50% 50%, var(--tint) 0%, var(--tint) 34%, color-mix(in srgb, var(--tint) 46%, var(--hero-ground)) 68%, var(--hero-ground) 100%); }
 :root[data-theme=dark] .hero-tag { background: var(--ink); color: var(--paper); }
 @media (prefers-color-scheme: dark) {
-  :root:not([data-theme=light]) .hero-show { margin: 0; border-radius: 0; background: radial-gradient(ellipse 58% 54% at 50% 50%, var(--tint) 0%, var(--tint) 34%, color-mix(in srgb, var(--tint) 46%, var(--hero-ground)) 68%, var(--hero-ground) 100%); }
+  :root:not([data-theme=light]) .hero-show { margin: 0; border-radius: 0; background: radial-gradient(ellipse 49% 52% at 50% 50%, var(--tint) 0%, var(--tint) 34%, color-mix(in srgb, var(--tint) 46%, var(--hero-ground)) 68%, var(--hero-ground) 100%); }
   :root:not([data-theme=light]) .hero-tag { background: var(--ink); color: var(--paper); }
 }
 
@@ -1136,6 +1136,8 @@ body:has(> main > .studio:not([hidden])) > .foot { display: none; }
   .field-attach:hover { background: var(--wash-2); }
   /* the facts and the sections under them slide over the pinned watch, so every line can be read */
   .below { position: relative; z-index: 5; margin-inline: calc(-1 * var(--s3)); padding-inline: var(--s3); background: var(--paper); }
+  /* the pinned watch paints a band of page colour above itself: the name and its buttons stand over that band */
+  .canvas .head { position: relative; z-index: 5; }
 }
 
 /* ---- studio: the name row ---- */
@@ -1208,7 +1210,6 @@ button.build { cursor: pointer; }
   .ideas-list { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(208px, 1fr); scrollbar-width: thin; scrollbar-color: var(--hair) transparent; scroll-snap-type: x proximity; }
   .idea { width: auto; grid-template-columns: 72px minmax(0, 1fr); scroll-snap-align: start; }
   .idea .tile { width: 72px; height: 92px; }
-  .part-hint { top: 106px; }
 }
 @container canvas (max-width: 640px) {
   .glance .facts { grid-template-columns: repeat(3, minmax(0, 1fr)); }
@@ -1244,6 +1245,10 @@ button.build { cursor: pointer; }
   .part-panel .panel-foot { padding: var(--s2) var(--s3) calc(var(--s2) + env(safe-area-inset-bottom, 0px)); gap: var(--s1); }
   .part-panel .panel-foot .btn.small, .part-panel .panel-foot input { min-height: 36px; padding-block: 4px; }
   .part-panel .walk { padding-top: var(--s1); }
+  /* the whole sheet scrolls as one: the title stays on top, the footer comes after the last choice */
+  .part-panel:not([hidden]) { overflow-y: auto; overscroll-behavior: contain; }
+  .part-panel .panel-head { position: sticky; top: 0; z-index: 2; background: var(--surface); }
+  .part-panel .panel-body { flex: none; overflow: visible; min-height: auto; }
 }
 /* ==================== Overall (the whole watch), clasp pictures, second pass: end ==================== */
 

@@ -138,12 +138,14 @@ export function finishStill(picture, { width, height, backdrop = BACKDROP, shado
   }
   if (shadow) {
     const unit = Math.max(width, height);
-    // the shadow on the backdrop: wide and faint, slipping down and to the right of the lamp at the upper left
-    g.globalAlpha = 0.2;
-    g.drawImage(softSilhouette(picture, width, height, unit * 0.05), unit * 0.034, unit * 0.026, width, height);
-    // the contact shadow: close, darker, only a little displaced
-    g.globalAlpha = 0.26;
-    g.drawImage(softSilhouette(picture, width, height, unit * 0.014), unit * 0.008, unit * 0.007, width, height);
+    // a band that runs out of the top of the picture casts its shadow from above the frame too: the strip the shift leaves bare is filled from the first row
+    const cast = (soft, dx, dy, alpha) => {
+      g.globalAlpha = alpha;
+      g.drawImage(soft, dx, dy, width, height);
+      g.drawImage(soft, 0, 0, soft.width, 1, dx, 0, width, dy + 1);
+    };
+    cast(softSilhouette(picture, width, height, unit * 0.05), unit * 0.034, unit * 0.026, 0.2); // on the backdrop: wide and faint, down and to the right of the lamp
+    cast(softSilhouette(picture, width, height, unit * 0.014), unit * 0.008, unit * 0.007, 0.26); // the contact shadow: close and darker
     g.globalAlpha = 1;
   }
   g.drawImage(picture, 0, 0, width, height);

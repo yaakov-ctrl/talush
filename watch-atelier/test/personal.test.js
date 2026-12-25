@@ -614,6 +614,7 @@ test('3D: every mark lies on its surface, centred where it belongs, and never st
 });
 
 // ---------- what the owner reported, and the audit of it ----------
+const rp = (say, d, ...more) => readPersonal(say, d, derive(normalize(d)), ...more);
 const rnd = (seed) => () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 2 ** 32; };
 test('words on the back are never cut off: many random texts all fit inside their field, on arcs and lines, solid and glass backs', () => {
   const r = rnd(7), pick = (a) => a[Math.floor(r() * a.length)];
@@ -627,17 +628,17 @@ test('words on the back are never cut off: many random texts all fit inside thei
     assert.equal(back.on, true, name);
     assert.equal(back.ok, true, `${name}: physics allows it, so it is drawn`);
     // every character the client wrote is in the runs that are drawn, in order
-    const squash = (t) => t.replace(/\s+/g, '');
+    const squash = (t) => t.replace(/[\s\u00b7]+/g, '').toUpperCase(); // the ring of a glass back is set in capitals, its lines parted by a dot
     assert.equal(squash(back.set.map((it) => it.text).join(' ')), squash([d.engraving, d.engraving2, d.engraving3].join(' ')), name);
     for (const it of back.set) {
       runs += 1;
       assert.ok(it.width <= it.room + 1e-6, `${name}: "${it.text}" is ${it.width.toFixed(2)} mm wide in a field of ${it.room.toFixed(2)} mm`);
-      assert.ok(it.h >= MIN_LETTER, `${name}: letters of ${it.h} mm`);
+      assert.ok(it.h >= MIN_LETTER.engraved, `${name}: letters of ${it.h} mm`);
     }
     if (back.wrapped) wrapped += 1;
     // the drawing carries every run, each fitted to the engine's width
     const svg = renderBack(d), drawn = userTexts(svg).join('');
-    for (const it of back.set) for (const ch of squash(it.text)) assert.ok(drawn.includes(ch), `${name}: "${ch}" is drawn`);
+    for (const it of back.set) for (const ch of squash(it.text)) assert.ok(drawn.toUpperCase().includes(ch), `${name}: "${ch}" is drawn`);
     assert.doesNotMatch(svg, BAD);
     // and the chat says what the engine found
     const said = backSentence(back);
@@ -651,13 +652,13 @@ test('the owner’s back: "Yoav & Noam 2026" and "Love Israel" in script on an a
   assert.deepEqual(back.set.map((it) => it.text), ['Yoav & Noam 2026', 'Love Israel']);
   for (const it of back.set) { assert.ok(it.arc, 'on an arc'); assert.ok(it.width / it.arc.r <= (150 * Math.PI) / 180 + 1e-6, 'no more than 150 degrees of the circle'); }
   const svg = renderBack(d);
-  assert.equal(userTexts(svg).join('').replace(/\s/g, '').includes('Yoav&Noam2026'.replace(/\s/g, '')) || 'Yoav&Noam2026'.split('').every((c) => userTexts(svg).join('').includes(c)), true);
+  for (const run of ['Yoav & Noam 2026', 'Love Israel']) assert.ok(userTexts(svg).includes(run), `${run} is drawn whole`);
   // an arc run is set letter by letter at the engine's widths, so the browser cannot squeeze or clip it
-  assert.match(svg, /data-run="[0-9a-f]+"/);
-  const out = truthful({ message: 'Done.', options: [{ name: 'x', design: d }], suggestions: [] }, normalize(DEFAULT_DESIGN));
+  assert.match(svg, /data-run="[0-9a-f-]+"/);
+  const out = truthful({ message: 'Done.', options: [{ name: 'x', design: d }], suggestions: [], inPlace: true }, autofix({ caseback: 'solid' }).design);
   assert.match(out.message, /Yoav & Noam 2026/); assert.match(out.message, /Love Israel/); assert.match(out.message, /every letter inside/);
   // asked in plain words, the answer comes from the same measurement
-  const asked = readPersonal('is the text cut off?', d);
+  const asked = rp('is the text cut off?', d);
   assert.equal(asked.answer, true); assert.match(asked.lead, /Nothing is cut off: all 24 characters are drawn/);
   // a long line is kept whole (60 characters), made smaller and continued on the next line
   const long = 'To my dear son Yoav on the day of his wedding with love';
@@ -668,12 +669,12 @@ test('the owner’s back: "Yoav & Noam 2026" and "Love Israel" in script on an a
 });
 test('chat: words for the back are drawn from a plain sentence, and laid on an arc when asked', () => {
   const base = autofix({ caseback: 'solid' }).design;
-  const a = readPersonal('Engrave Yoav & Noam 2026 on the caseback', base);
+  const a = rp('Engrave Yoav & Noam 2026 on the caseback', base);
   assert.equal(a.patch.engraving, 'Yoav & Noam 2026'); assert.equal(a.focus, 'back');
   const withWords = autofix({ ...base, ...a.patch }).design;
-  const b = readPersonal('put it around the edge, on an arc', withWords);
+  const b = rp('put it around the edge, on an arc', withWords);
   assert.equal(b.patch.engravingLayout, 'arc');
-  const c = readPersonal('my wedding date 12.06.2026 engraved on the back', base);
+  const c = rp('my wedding date 12.06.2026 engraved on the back', base);
   assert.equal(c.patch.engraving, '12.06.2026');
   const r = sketch({ brief: 'Engrave Yoav & Noam 2026 on the caseback', current: base });
   assert.equal(r.options[0].design.engraving, 'Yoav & Noam 2026');
@@ -681,16 +682,16 @@ test('chat: words for the back are drawn from a plain sentence, and laid on an a
 });
 test('chat: "can I describe it?" is answered yes, a new description is a new mark, and "my logo" asks for the picture', () => {
   const one = withMarks(SKELETON, M({ place: 'free', technique: 'cutout' }));
-  const yes = readPersonal('Can I describe it?', one);
+  const yes = rp('Can I describe it?', one);
   assert.equal(yes.answer, true); assert.match(yes.lead, /^Yes\. Say it here/); assert.deepEqual(yes.patch, {});
   for (const [say, text, place] of [['my initials YW engraved on the end of the crown', 'YW', 'crown'], ['a small anchor engraved on the side of the case', null, 'flank']]) {
-    const r = readPersonal(say, one), list = readMarks(r.patch.marks);
+    const r = rp(say, one), list = readMarks(r.patch.marks);
     assert.equal(list.length, 2, `${say}: a second mark, the first is left alone`);
     assert.equal(list[0].text, 'W'); assert.equal(list[0].place, 'free');
     assert.equal(list[1].place, place, say);
     if (text) assert.equal(list[1].text, text); else assert.equal(list[1].symbol, 'anchor');
   }
-  const logo = readPersonal('engrave my logo on the back', one);
+  const logo = rp('engrave my logo on the back', one);
   assert.equal(logo.needsLogo, true); assert.doesNotMatch(logo.lead, /already/i);
 });
 test('a mark cut into the metal of the watch is that metal, whatever colour it had elsewhere; the crown end takes two letters', () => {
@@ -710,9 +711,9 @@ test('the buckle is a place: on a pin buckle, a folding clasp and a bracelet cla
     assert.equal(p.ok, true, JSON.stringify(base)); assert.equal(p.place, 'buckle'); assert.match(p.where, /buckle|clasp/);
     const svg = renderSides(d);
     assert.match(svg, /data-place="buckle"/); assert.match(svg, /(Buckle|Clasp), from above/); assert.doesNotMatch(svg, BAD);
-    assert.ok(techPack(d).personal.some((row) => /buckle|clasp/i.test(JSON.stringify(row))), 'the watchmaker’s sheet says where');
+    assert.match(JSON.stringify(personalRows(d, derive(d))), /buckle|clasp/i, 'the watchmaker’s sheet says where');
   }
-  const said = readPersonal('engrave YW on the buckle', normalize(DEFAULT_DESIGN));
+  const said = rp('engrave YW on the buckle', normalize(DEFAULT_DESIGN));
   assert.equal(readMarks(said.patch.marks)[0].place, 'buckle');
 });
 test('the rotor carries a mark on its heavy rim, following the curve', () => {

@@ -776,7 +776,8 @@ textarea.plain-text { font: 400 16px/1.5 var(--sans); resize: vertical; min-heig
 .watch-head .watch-rename { align-items: center; gap: var(--s3); }
 .watch-head .look-line { margin-top: var(--s2) !important; font-size: var(--t-body); }
 .design-rename-edit, .design-rename-save { flex: none; }
-.version-title { flex-wrap: wrap; }
+.version-when { display: flex; align-items: center; justify-content: space-between; gap: var(--s2); min-height: 32px; }
+.version-card .design-card-body > .meta:not(.version-when) { margin: 0; }
 .version-compare { margin-left: auto; min-height: 32px; min-width: 0; padding: 0 var(--s2); border-radius: var(--r-pill); font-size: var(--t-small); }
 .version-compare[aria-pressed=true] { padding: 0 var(--s3); background: var(--main); color: var(--on-main); text-decoration: none; }
 .version-card--picked { border-color: var(--main); box-shadow: inset 0 0 0 1px var(--main); }
@@ -822,7 +823,7 @@ textarea.plain-text { font: 400 16px/1.5 var(--sans); resize: vertical; min-heig
 .pass-field label { display: block; }
 .pass-field input { padding-right: 72px; }
 .pass-show { position: absolute; right: var(--s2); bottom: 2px; min-height: 44px; padding: 0 var(--s2); }
-.auth-google-off { margin: var(--s4) 0 0; padding-top: var(--s4); border-top: 1px solid var(--hair); line-height: 1.45; }
+.auth-google-off, .auth .google-off { margin: var(--s4) 0 0; padding-top: var(--s4); border-top: 1px solid var(--hair); line-height: 1.45; }
 .google-slot { flex-direction: column; }
 @media (max-width: 899px) {
   .auth-wrap { grid-template-columns: minmax(0, 1fr); gap: var(--s4); max-width: 460px; }

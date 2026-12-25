@@ -92,3 +92,40 @@ test('37: the strap’s colour is asked on the first screen, and no question is 
   }
   for (const part of ['case', 'bezel', 'dial', 'markers', 'hands', 'crystal', 'crown', 'strap', 'buckle']) for (const row of questionsFor(part, calf)) assert.ok(row.why, `${part}.${row.field} says why it matters`);
 });
+
+// ---------- second pass (begin) ----------
+test('second pass: headers use the button words, notes speak to the client, Overall, Crystal kept, flat strap drawing', async () => {
+  const P = await import('../public/js/ui/parts.js');
+  const { renderStrapFlat, strapFlatPlan } = await import('../public/js/buckleart.js');
+  const G = await import('../public/js/guide.js');
+  const C = await import('../public/js/catalog.js');
+  const E = await import('../public/js/engine.js');
+  const base = E.normalize({ ...C.DEFAULT_DESIGN });
+  // 37-1: the header says what the button said
+  assert.match(P.partNow({ ...base, caseMaterial: 'titanium-2' }, 'case'), /pure titanium/);
+  for (const [patch, key] of [[{ caseMaterial: 'bronze' }, 'case'], [{ caseMaterial: 'platinum' }, 'case'], [{ coating: 'dlc-black' }, 'case'], [{ caseFinish: 'beadblast' }, 'case'], [{ strap: 'rubber' }, 'strap'], [{ strap: 'nato' }, 'strap'], [{}, 'markers'], [{}, 'crystal'], [{}, 'crown'], [{ strap: 'calf', buckleMetal: 'titanium-5' }, 'buckle']]) {
+    assert.doesNotMatch(P.partNow(E.normalize({ ...base, ...patch }), key), /316L|904L|Grade \d|CuSn8|ZrO2|\b950\b|DLC|PVD|LumiNova|FKM|NATO|bead-blasted|anti-reflective|Knurled|screw-down/i, `${key} ${JSON.stringify(patch)}`);
+  }
+  // 37-2: no note tells the workshop what to do
+  for (const [k, t] of Object.entries(P.CLIENT_NOTE)) assert.doesNotMatch(t, /^(Give|Offer|Say|State|Show|Name|Always)\b|buyers/, k);
+  for (const key of ['case', 'strap', 'crystal']) for (const row of P.questionsFor(key, base)) if (row.expert) assert.equal(row.expert, P.CLIENT_NOTE[row.field]);
+  // 37-5: purpose and finish level are asked for the whole watch, not inside Movement
+  assert.deepEqual(P.OVERALL.map((r) => r.field), ['purpose', 'quality']);
+  assert.ok(!P.questionsFor('movement', base).some((r) => r.field === 'purpose' || r.field === 'quality'));
+  // 37-6: the crystal can be kept like every other part
+  assert.deepEqual(P.lockNames('crystal'), ['Crystal']);
+  assert.ok(P.isKept('crystal', ['Crystal']));
+  // 37-8: the client's tag blames the drawing, not the watch
+  assert.match(G.NOT_SHOWN_CLIENT, /limit of the drawing/i);
+  // 42-6 and the strap details: buckle, loops, holes and tip are in a flat drawing
+  const strap = { ...base, strap: 'calf' };
+  assert.equal((renderStrapFlat({ ...strap, strapHoles: 'ten' }).match(/data-flat="hole"/g) ?? []).length, 10);
+  assert.equal((renderStrapFlat({ ...strap, strapKeepers: 'two' }).match(/data-flat="loop"/g) ?? []).length, 2);
+  assert.match(renderStrapFlat({ ...strap, strapTip: 'round' }), /data-tip="round"/);
+  assert.equal((renderStrapFlat(strap).match(/data-flat="prong"/g) ?? []).length, 1); // one prong
+  assert.ok(strapFlatPlan({ ...strap, strapTail: 'long' }).end > strapFlatPlan({ ...strap, strapTail: 'short' }).end);
+  const pics = ['auto', 'folding', 'butterfly', 'micro', 'dive'].map((clasp) => renderStrapFlat({ ...strap, clasp }, { only: 'buckle' }).replace(/sf\d+/g, ''));
+  assert.equal(new Set(pics).size, 5); // each clasp type has its own picture
+  assert.match(renderStrapFlat({ ...base, strap: 'bracelet' }), /data-flat="clasp"/);
+});
+// ---------- second pass (end) ----------

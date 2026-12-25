@@ -272,7 +272,6 @@ export async function drawAuth(ctx, mode) {
       form,
       !demo && api.googleClientId && googleButton(),
       !demo && !api.googleClientId && el('p', { class: 'meta google-off' }, 'Sign-in with Google is not switched on for this site yet. Use your email and a password for now.'),
-      !demo && !api.googleClientId && el('p', { class: 'meta auth-google-off' }, 'Sign-in with Google is not switched on yet. For now, use an email address and a password.'),
       // The demo has no real Trait account, so anyone may look at what the owner sees.
       demo && el('p', { class: 'auth-switch' }, el('button', { type: 'button', class: 'quiet auth-owner', onclick: () => busyWhile(null, status, async () => { await api.login({ role: 'owner' }); await arrive(); }) }, 'See the owner’s page (demo)')))));
   };

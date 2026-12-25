@@ -6,6 +6,7 @@ import { renderBack, renderSides } from '../personalart.js';
 import { personalisePanel, personaliseStart, wireMarkDrag, moveMark, personaliseOpen, upgradeOldNotes } from './personalise.js';
 import { renderTop, PART_KEYS, partAnchor } from '../render.js';
 import { renderStrapFlat } from '../buckleart.js';
+import { estimate as estimateOf } from '../guide.js';
 import { buildPrompt, readReply, sketch, alternatives, applyLocks, undoReply, upgradeLocks } from '../designer.js';
 import { MOODS, INSPIRATION, inspirationDesign, filterInspiration } from '../inspiration.js';
 import { $, el, svg, storage, statusLine, busyWhile, pageHead } from './dom.js';
@@ -693,6 +694,7 @@ function drawPanel() {
   }
   const had = panel.contains(document.activeElement) ? document.activeElement.dataset.focus ?? 'title' : null;
   const scroll = panel.querySelector('.panel-body')?.scrollTop ?? 0;
+  const sheetScroll = panel.scrollTop; // on a phone the whole sheet scrolls, footer included (styles.css, second pass)
   const inner = sel.key === 'personalise'
     ? personalisePanel({ design: d, busy: Boolean(busy), onApply: (patch, what, how) => applyPart(patch, what, how), onShow: (target, how) => { showMark(target, { zoom: !how?.quiet }); drawStudio(); }, onClose: () => closePart(), onRedraw: drawPanel })
     : sel.which
@@ -717,6 +719,7 @@ function drawPanel() {
   if (panelSays) { const note = panel.querySelector('.panel-note'); if (note) { note.textContent = panelSays[0]; note.classList.toggle('panel-note--no', panelSays[1]); } panelSays = null; }
   const body = panel.querySelector('.panel-body');
   if (body) body.scrollTop = scroll;
+  panel.scrollTop = sheetScroll;
   if (had) (had === 'title' ? panel.querySelector('#part-panel-title') : panel.querySelector(`[data-focus="${CSS.escape(had)}"]`) ?? panel.querySelector('#part-panel-title'))?.focus({ preventScroll: true });
   placePanel();
 }
@@ -1097,7 +1100,8 @@ function piece() {
   // photo: one menu for every picture of the watch; the 3D picture is taken from the angle on screen
   const download = downloadMenu(d, { name: version.name, watch: version.watch, face: () => (view3d() || photoTab ? 'front' : face), getView: () => (view3d() && !photoTab && viewer ? viewer.api.getView?.() ?? null : null),
     getSize: () => { const r = viewer?.node.getBoundingClientRect(); return r?.width ? [r.width, r.height] : null; }, onMakePhoto: () => { photoTab = true; drawStudio(); } });
-  const estimate = priceRange(version.tier?.estimate ?? journey.estimate), budget = budgetText(journey.state.budget);
+  // a watch changed by hand (a panel, Overall) has no price level of its own: its estimate is worked out for the watch on screen, never left from an earlier one
+  const estimate = priceRange(version.tier?.estimate ?? (version.applied ? rangeOf(estimateOf(version.design)) : null) ?? journey.estimate), budget = budgetText(journey.state.budget);
   const hasAbout = version.applied || version.concept || version.why?.length > 0 || changes.length > 0 || version.adjusted?.length > 0;
   const issues = validate(d).filter((i) => i.level !== 'info');
 
@@ -1226,7 +1230,7 @@ function setChat(patch, remember = true) {
   chat.sized = Boolean(chat.sized);
   chat.tall = Math.max(0, Math.round(Number(chat.tall) || 0)) && Math.min(Math.round(innerHeight * 0.6), Math.max(96, Math.round(Number(chat.tall))));
   // Until the client drags it, the chat is about a quarter of the window, so the watch keeps most of the screen at every width.
-  studio.style.setProperty('--chat', chat.sized ? `${chat.width}px` : 'clamp(260px, 23vw, 320px)');
+  studio.style.setProperty('--chat', chat.sized ? `${chat.width}px` : 'clamp(284px, 23vw, 320px)');
   if (chat.tall) studio.style.setProperty('--sheet', `${chat.tall}px`); else studio.style.removeProperty('--sheet');
   studio.classList.toggle('chat-closed', closed);
   $('chat-open').hidden = phone || !chat.closed;

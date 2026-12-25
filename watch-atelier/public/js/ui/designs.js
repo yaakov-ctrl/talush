@@ -175,11 +175,11 @@ export async function drawWatch(ctx) {
         ground(el('button', { type: 'button', class: 'design-card-art', 'aria-label': `Open version ${number} in the studio`, onclick: () => openVersion(item, 'studio') },
           svg(renderTop(design, { crop: true, detail: 'thumb' }), 'design-thumb')), design),
         el('div', { class: 'design-card-body' },
-          el('h3', { class: 'version-title' }, `Version ${number}`, i === 0 && watch.versions.length > 1 && el('span', { class: 'version-tag' }, 'Latest'),
-            watch.versions.length > 1 && el('button', { type: 'button', class: 'quiet version-compare', 'aria-pressed': String(on), title: 'Choose two versions to see them side by side', onclick: () => pick(item) }, on ? 'Comparing' : 'Compare')),
+          el('h3', { class: 'version-title' }, `Version ${number}`, i === 0 && watch.versions.length > 1 && el('span', { class: 'version-tag' }, 'Latest')),
           item.name !== watch.name && el('p', { class: 'meta' }, `Named “${item.name}”`),
           el('p', { class: 'version-note' }, item.note || (number === 1 ? 'Where this watch began.' : 'Saved from the studio.')),
-          el('p', { class: 'meta' }, `${date(item.updatedAt, true)}${buildable ? '' : ' · needs a correction before it can be commissioned'}`),
+          el('p', { class: 'meta version-when' }, el('span', {}, `${date(item.updatedAt, true)}${buildable ? '' : ' · needs a correction before it can be commissioned'}`),
+            watch.versions.length > 1 && el('button', { type: 'button', class: 'quiet version-compare', 'aria-pressed': String(on), title: 'Choose two versions to see them side by side', onclick: () => pick(item) }, on ? 'Comparing' : 'Compare')),
           el('div', { class: 'design-actions' },
             el('button', { type: 'button', class: `btn small${i === 0 ? ' primary' : ''}`, onclick: () => openVersion(item, 'studio') }, 'Open in studio')),
           el('div', { class: 'design-more' },
@@ -197,8 +197,8 @@ export async function drawWatch(ctx) {
           el('button', { type: 'button', class: 'quiet', title: 'Start a new watch from the latest version', onclick: () => work(async () => { await api.designs.save({ name: `${watch.name} (copy)`.slice(0, 60), design: normalize(latest.design) }); ctx.go('designs'); }) }, 'Duplicate'),
           confirmButton('Remove watch', watch.versions.length > 1 ? `Remove all ${watch.versions.length} versions?` : 'Remove for good?', () => work(async () => { await api.designs.removeWatch(watch.id); ctx.go('designs'); }), 'quiet')),
         status),
-      picked.length === 2 && compared(),
-      picked.length === 1 && el('p', { class: 'meta compare-hint', role: 'status' }, 'Choose one more version to compare.'),
+      picked.length === 2 ? compared() : '',
+      picked.length === 1 ? el('p', { class: 'meta compare-hint', role: 'status' }, 'Choose one more version to compare.') : '',
       el('div', { class: 'design-grid version-grid' }, watch.versions.map(card)));
   } catch (e) {
     if (ctx.alive()) ctx.root.replaceChildren(back, failure(e, () => drawWatch(ctx)));
