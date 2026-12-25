@@ -53,10 +53,16 @@ export function profileForm(user, saved) {
 /** Signed in already: who you are, your details, and the way onwards. */
 function drawAccount(ctx, api) {
   const u = session.user, maker = u.role === 'maker';
+  if (u.role === 'owner') {
+    ctx.root.replaceChildren(el('div', { class: 'auth auth--account' }, pageHead('Your account', u.name, 'You are signed in with Trait’s own account.'),
+      el('div', { class: 'actions auth-next' }, el('a', { class: 'btn primary', href: '#owner' }, 'Open the owner page')),
+      el('button', { type: 'button', class: 'quiet', onclick: () => ctx.signOut() }, 'Sign out')));
+    return;
+  }
   ctx.root.replaceChildren(el('div', { class: 'auth auth--account' },
     pageHead('Your account', u.name, `You are signed in as a ${maker ? 'watchmaker' : 'client'}${api.mode === 'demo' ? ' in the demo' : ''}.`),
     el('div', { class: 'actions auth-next' },
-      el('a', { class: 'btn primary', href: maker ? '#makers' : '#studio' }, maker ? 'Open commissions' : 'Open the studio'),
+      el('a', { class: 'btn primary', href: maker ? '#makers' : '#studio' }, maker ? 'Open my workshop' : 'Open the studio'),
       !maker && el('a', { class: 'btn line', href: '#designs' }, 'My designs')),
     el('section', { class: 'profile-card' }, el('h3', {}, 'Your details'),
       u.email && el('p', { class: 'meta' }, `Signed in as ${u.email}. The address cannot be changed here.`),
@@ -87,7 +93,8 @@ export async function drawAuth(ctx, mode) {
     const back = after?.returnTo;
     afterSignIn.clear();
     const isMaker = session.user.role === 'maker';
-    const fits = back && (isMaker ? ['makers', 'job', 'orders', 'workshop'].includes(back) : ['studio', 'dossier', 'designs', 'commissions', 'order'].includes(back));
+    if (session.user.role === 'owner') return ctx.go('owner');
+    const fits = back && (isMaker ? ['makers', 'requests', 'job', 'orders', 'money', 'workshop'].includes(back) : ['studio', 'dossier', 'designs', 'commissions', 'order'].includes(back));
     ctx.go(fits ? back : isMaker ? 'makers' : 'studio');
   };
 
@@ -212,7 +219,9 @@ export async function drawAuth(ctx, mode) {
       !demo && joining && role === 'maker' && el('p', { class: 'meta auth-verify' }, 'Trait approves each watchmaker account by hand before it can see commissions or send offers.'),
       form,
       !demo && api.googleClientId && googleButton(),
-      !demo && el('p', { class: 'auth-switch' }, joining ? 'Already have an account? ' : 'New here? ', el('a', { href: joining ? '#signin' : '#join' }, joining ? 'Sign in' : 'Create an account'))));
+      !demo && el('p', { class: 'auth-switch' }, joining ? 'Already have an account? ' : 'New here? ', el('a', { href: joining ? '#signin' : '#join' }, joining ? 'Sign in' : 'Create an account')),
+      // The demo has no real Trait account, so anyone may look at what the owner sees.
+      demo && el('p', { class: 'auth-switch' }, el('button', { type: 'button', class: 'quiet auth-owner', onclick: () => busyWhile(null, status, async () => { await api.login({ role: 'owner' }); await arrive(); }) }, 'See the owner’s page (demo)'))));
   };
   draw();
 }

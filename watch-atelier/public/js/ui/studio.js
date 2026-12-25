@@ -3,7 +3,7 @@ import { PRESETS, DEFAULT_DESIGN, CASE_MATERIALS, OPTIONS } from '../catalog.js'
 import { normalize, autofix, validate, settle } from '../engine.js';
 import { derive } from '../engine.js';
 import { renderBack, renderSides } from '../personalart.js';
-import { personalisePanel, personaliseStart } from './personalise.js';
+import { personalisePanel, personaliseStart, wireMarkDrag, moveMark, personaliseOpen, upgradeOldNotes } from './personalise.js';
 import { renderTop, PART_KEYS, partAnchor } from '../render.js';
 import { buildPrompt, readReply, sketch, alternatives, applyLocks, undoReply, upgradeLocks } from '../designer.js';
 import { MOODS, INSPIRATION, inspirationDesign, filterInspiration } from '../inspiration.js';
@@ -254,7 +254,7 @@ function present(reply, { fresh = false, part = false } = {}) {
   const detail = typeof reply.detail === 'string' && reply.detail.trim() !== String(reply.message ?? '').trim() ? reply.detail.trim().slice(0, 4000) : ''; // the long text, folded under the short one
   // the client's own mark or words changed: the view that shows it comes up, zoomed in, and the reply says so
   const marked = reply.show != null && ideas.length && chosen === 0;
-  say('house', marked ? String(reply.message ?? '').replace(/(Look at [^.]*\.)/, '$1 I zoomed in on it for you.') : String(reply.message ?? ''), { proposed, applied, feasibility: verdictsOf(reply), note: reply.note, signin: reply.signin, detail });
+  say('house', marked ? String(reply.message ?? '').replace(/(Look at [^.]*)\./, '$1: I zoomed in for you.') : String(reply.message ?? ''), { proposed, applied, feasibility: verdictsOf(reply), note: reply.note, signin: reply.signin, detail });
   if (!ideas.length) return;
   journey.ideas = ideas;
   if (asking && !revised) return; // the cards wait in Ideas; tapping one applies it in place
@@ -458,6 +458,29 @@ function showMark(target, { zoom = true } = {}) {
   storage.set('atelier.view3d', false);
   if (zoom) spot = target;
 }
+/** A mark dragged on the flat drawing (at: mm from the centre), or clicked (at: null, which opens it in Personalise). */
+function dragMark(index, at) {
+  const d = current();
+  if (!d || busy) return;
+  if (!at) { personaliseOpen(index); sel = { key: 'personalise' }; journey.walk = null; stopHint(); return drawStudio(); }
+  const moved = moveMark(d, index, at.x, at.y);
+  if (!moved) return drawStudio(); // it springs back
+  if (sel?.key === 'personalise') personaliseOpen(index);
+  if (!applyPart(moved.patch, moved.what, { merge: `own:move${index}` })) drawStudio();
+}
+/** Once per version: a note written before marks could be drawn ("Engraved letter W on the case flank") becomes the mark itself. */
+function upgradeVersionNotes() {
+  const version = currentVersion();
+  if (!version || version.notesRead || busy) return;
+  version.notesRead = true;
+  if (!version.design?.customWork) return;
+  const patch = upgradeOldNotes(version.design);
+  if (!Object.keys(patch).length) return;
+  version.design = normalize({ ...version.design, ...patch });
+  say('house', 'A mark that was only written in your notes is now drawn on the watch. Open Personalise to move or change it.');
+  autoSave(version);
+  save();
+}
 function spotlight(picture) {
   const target = spot;
   spot = null;
@@ -468,7 +491,13 @@ function spotlight(picture) {
     stopHint();
     for (const hint of document.querySelectorAll('.part-hint, .pulse, .pulse-ring')) hint.remove(); // the first-visit hint must not sit on the mark
     const r = node.getBoundingClientRect(), inv = m.inverse(), at = (px, py) => new DOMPoint(px, py).matrixTransform(inv);
-    const a = at(r.left, r.top), b = at(r.right, r.bottom), cx = (a.x + b.x) / 2, cy = (a.y + b.y) / 2, half = Math.max(b.x - a.x, b.y - a.y, 2.4) / 2 + 1;
+    let a = at(r.left, r.top), b = at(r.right, r.bottom);
+    const own = node.getAttribute('data-drag')?.split(' ').map(Number), nm = own?.length === 4 && node.getScreenCTM?.();
+    if (nm) { // the mark itself, not the fine arms that hold it
+      const corner = (sx, sy) => { const q = new DOMPoint(own[0] + (sx * own[2]) / 2, own[1] + (sy * own[3]) / 2).matrixTransform(nm); return at(q.x, q.y); };
+      a = corner(-1, -1); b = corner(1, 1);
+    }
+    const cx = (a.x + b.x) / 2, cy = (a.y + b.y) / 2, half = Math.max(Math.abs(b.x - a.x), Math.abs(b.y - a.y), 2.4) / 2 + 1;
     zoomToBox(stageZoom, [cx - half * 2.4, cy - half * 2.4, cx + half * 2.4, cy + half * 2.4], 0.9);
     const ring = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
     ring.setAttribute('class', 'mark-ring'); ring.setAttribute('cx', cx); ring.setAttribute('cy', cy); ring.setAttribute('r', half);
@@ -883,6 +912,7 @@ function watchView(d) {
     const stage = zoomView(content, { state: stageZoom, label: face === 'back' ? 'Your watch, from the back' : face === 'side' ? 'Your watch, from its sides' : 'Your watch, from the front. Click a part to change it', key: 'studio', again: () => drawing(), onChange: placePanel, onPick: (t, at) => onPick(t, at) });
     box.append(stage);
     if (face === 'front' && editing) onPick = wireParts(box, content.querySelector('svg'), d);
+    if (editing && face !== 'side') wireMarkDrag(box, content.querySelector('svg'), dragMark); // the client's own marks are dragged where they are wanted
     fullMark = keepFull(box, stage);
     if (spot != null) spotlight(content.querySelector('svg'));
     refreshFull('studio', () => drawing());
@@ -1140,6 +1170,7 @@ function initChat() {
 let drawn = { kind: '', id: null };
 export function drawStudio() {
   if ($('view-studio').hidden) return;
+  upgradeVersionNotes();
   drawLog();
   const chips = busy ? [] : journey.suggestions.length ? journey.suggestions : current() ? NEXT : PROMPTS;
   $('suggestions').replaceChildren(...chips.map((t) => el('button', { class: 'chip', type: 'button', title: 'Send this to the designer', onclick: () => ask(t) }, t)));

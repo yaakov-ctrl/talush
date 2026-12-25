@@ -130,6 +130,32 @@ test('saved designs belong to their owner', async (t) => {
   assert.deepEqual((await a('/api/designs')).data, []);
 });
 
+test('a design\u2019s logo picture is checked on the server: a small PNG data URL or nothing', async (t) => {
+  const { app, browser } = await start();
+  t.after(() => app.close());
+  const a = await join_(browser, 'client');
+  const { MARK_IMAGE_MAX } = await import('../public/js/catalog.js');
+  const logo = `data:image/png;base64,${'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=='}`;
+  const marks = JSON.stringify([{ kind: 'logo', place: 'back' }, { kind: 'text', text: 'W', place: 'back' }]);
+  const save = async (markImage) => (await a('/api/designs', { name: 'Logo', design: { marks, markImage } })).data.design;
+  const kept = await save(logo);
+  assert.equal(kept.markImage, logo);
+  assert.equal(JSON.parse(kept.marks).length, 2);
+  const refused = [
+    logo.replace('image/png', 'image/jpeg'), // not a PNG
+    `data:image/png;base64,${Buffer.from('<svg onload=alert(1)>'.repeat(4)).toString('base64')}`, // says PNG, is not
+    `data:image/svg+xml;base64,${Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"/>'.repeat(3)).toString('base64')}`,
+    `https://example.com/logo.png${'x'.repeat(60)}`, // not a data URL
+    `${logo.slice(0, -2)}${'A'.repeat(MARK_IMAGE_MAX)}==`, // over the cap
+    { not: 'text' },
+  ];
+  for (const bad of refused) {
+    const d = await save(bad);
+    assert.equal(d.markImage, '', String(bad).slice(0, 40));
+    assert.deepEqual(JSON.parse(d.marks).map((m) => m.kind), ['text'], 'a logo mark without its picture is dropped');
+  }
+});
+
 test('uploads are checked and private', async (t) => {
   const { app, dir, browser } = await start();
   t.after(() => app.close());
@@ -178,7 +204,7 @@ test('commission, sealed offers, acceptance and production stages', async (t) =>
   const client = await join_(browser, 'client'), stranger = await join_(browser, 'client');
   const m1 = await join_(browser, 'maker'), m2 = await join_(browser, 'maker'), late = await join_(browser, 'maker');
 
-  for (const [path, body] of [['', undefined], ['', { design: {} }], ['/x', undefined], ['/x/quotes', OFFER], ['/x/accept', {}], ['/x/advance', {}], ['/x/messages', undefined], ['/x/messages', { text: 'hi' }]]) {
+  for (const [path, body] of [['', undefined], ['', { design: {} }], ['/x', undefined], ['/x/quotes', OFFER], ['/x/accept', {}], ['/x/messages', undefined], ['/x/messages', { text: 'hi' }]]) {
     assert.equal((await anon(`/api/commissions${path}`, body)).status, 401, path);
   }
   assert.equal((await m1('/api/commissions', { design: {} })).status, 403);
@@ -218,8 +244,9 @@ test('commission, sealed offers, acceptance and production stages', async (t) =>
   assert.equal((await stranger(`${at}/accept`, { quoteId: revised.id })).status, 404);
   assert.equal((await m1(`${at}/accept`, { quoteId: revised.id })).status, 403);
   assert.equal((await client(`${at}/accept`, { quoteId: first.id })).status, 404, 'a replaced offer cannot be accepted');
-  assert.equal((await client(`${at}/advance`, { stage: 'drawing_sent' })).status, 403);
-  assert.equal((await m1(`${at}/advance`, { stage: 'drawing_sent' })).status, 403, 'not chosen yet');
+  const step = `/api/orders/${c.id}/step`;
+  assert.equal((await client(step, { done: true })).status, 403);
+  assert.equal((await m1(step, { done: true })).status, 403, 'not chosen yet');
 
   const won = await client(`${at}/accept`, { quoteId: revised.id });
   assert.equal(won.status, 200);
@@ -230,20 +257,13 @@ test('commission, sealed offers, acceptance and production stages', async (t) =>
   assert.deepEqual((await late('/api/commissions')).data, []);
   assert.equal((await m2(at)).status, 200, 'a maker who quoted still sees it');
 
-  assert.equal((await m2(`${at}/advance`, { stage: 'drawing_sent' })).status, 403);
-  assert.equal((await stranger(`${at}/advance`, { stage: 'drawing_sent' })).status, 404);
-  assert.equal((await m1(`${at}/advance`, { stage: 'testing' })).status, 409);
-  assert.equal((await m1(`${at}/advance`, { stage: 'open' })).status, 400);
-  assert.equal((await m1(`${at}/advance`, { stage: 'toString' })).status, 400);
-
-  const steps = [[m1, 'drawing_sent', client], [client, 'drawing_approved', m1], [m1, 'in_production', client], [m1, 'testing', client], [m1, 'delivered', client]];
-  for (const [who, stage, wrong] of steps) {
-    assert.equal((await wrong(`${at}/advance`, { stage })).status, 403, `wrong role for ${stage}`);
-    const res = await who(`${at}/advance`, { stage });
-    assert.equal(res.status, 200, stage);
-    assert.equal(res.data.status, stage);
-  }
-  assert.equal((await m1(`${at}/advance`, { stage: 'delivered' })).status, 409);
+  // The stages that follow are the order's own steps: see test/orders.test.js. Here: who may touch them at all.
+  assert.equal((await m2(step, { done: true })).status, 403);
+  assert.equal((await stranger(`/api/orders/${c.id}/review`, { approve: true })).status, 404);
+  assert.equal((await m1(step, { done: true })).status, 409, 'the deposit comes first');
+  assert.equal((await m1(`/api/commissions/${c.id}/advance`, { stage: 'delivered' })).status, 404, 'the old way to skip stages is gone');
+  assert.equal(won.data.order.step, 'deposit');
+  assert.equal((await m2(at)).data.order, null, 'a watchmaker who was not chosen never sees the order');
 });
 
 test('private threads, one per commission and maker', async (t) => {
@@ -254,9 +274,16 @@ test('private threads, one per commission and maker', async (t) => {
   const { data: c } = await client('/api/commissions', { design: {} });
   const at = `/api/commissions/${c.id}/messages`;
 
-  assert.equal((await m1(at, { text: 'early' })).status, 403, 'offer first');
   assert.deepEqual((await m1(at)).data, []);
   assert.equal((await client(at, { text: 'hi', makerId: m1.user.id })).status, 404);
+  // Before an offer a watchmaker may ask a few questions, and the client may answer them.
+  const { data: q } = await client('/api/commissions', { design: {} });
+  const ask = `/api/commissions/${q.id}/messages`;
+  for (let i = 0; i < market.RULES.questions; i += 1) assert.equal((await m1(ask, { text: `Question ${i}` })).status, 201);
+  assert.equal((await m1(ask, { text: 'one too many' })).status, 403, 'offer first');
+  assert.equal((await client(`/api/commissions/${q.id}`)).data.questions[0].makerId, m1.user.id);
+  assert.equal((await client(ask, { text: 'An answer', makerId: m1.user.id })).status, 201);
+  assert.equal((await m2(`${ask}?maker=${m1.user.id}`)).status, 403);
   await m1(`/api/commissions/${c.id}/quotes`, OFFER);
   await m2(`/api/commissions/${c.id}/quotes`, OFFER);
 
@@ -378,20 +405,43 @@ async function story(t, backends) {
   await assert.rejects(client.commissions.create({ design: UNBUILDABLE }), /cannot be made/);
   await assert.rejects(maker.commissions.create({ design: {} }), /Only clients/);
   assert.equal((await maker.commissions.list())[0].myQuote, null);
-  await assert.rejects(maker.commissions.send(c.id, 'early'), /offer first/);
   const quote = await maker.commissions.quote(c.id, OFFER);
   await assert.rejects(client.commissions.quote(c.id, OFFER), /Only watchmakers/);
   await client.commissions.send(c.id, 'Hello', quote.makerId);
   await maker.commissions.send(c.id, 'Welcome');
   assert.deepEqual((await client.commissions.messages(c.id, quote.makerId)).map((m) => m.from), ['client', 'maker']);
   assert.equal((await maker.commissions.messages(c.id)).length, 2);
-  await client.commissions.accept(c.id, quote.id);
-  await assert.rejects(maker.commissions.advance(c.id, 'testing'), /not next/);
-  await maker.commissions.advance(c.id, 'drawing_sent');
-  await client.commissions.advance(c.id, 'drawing_approved');
-  for (const stage of ['in_production', 'testing', 'delivered']) await maker.commissions.advance(c.id, stage);
+  const accepted = await client.commissions.accept(c.id, quote.id);
+  await assert.rejects(maker.orders.step(c.id, { done: true }), /not your turn/);
+  // The whole order, the same calls in both homes: pay, work with a photo, approve, to the end.
+  const pay = async (key) => {
+    const now = await client.commissions.get(c.id);
+    assert.equal((await client.orders.pay(c.id, now.order.money.payments.find((p) => p.key === key).id)).paid, true);
+  };
+  const work = async (body = {}) => maker.orders.step(c.id, { done: true, ...body });
+  const photo = async () => [(await maker.upload(JPEG)).id];
+  assert.equal(accepted.order.step, 'deposit');
+  await pay('deposit');
+  await assert.rejects(work(), /photo/);
+  await work({ photos: await photo(), notes: 'Drawing A' });
+  await client.orders.review(c.id, { approve: true });
+  await work();
+  await work();
+  await work({ photos: await photo() });
+  await client.orders.review(c.id, { approve: true });
+  await pay('progress');
+  await work();
+  await assert.rejects(work(), /accuracy/);
+  await work({ readings: { rate: 3, waterBar: 10 } });
+  await work({ photos: await photo() });
+  await client.orders.review(c.id, { approve: true });
+  await pay('final');
+  await work({ shipping: { carrier: 'Courier', tracking: 'T1', insuredValue: 5000 } });
+  await client.orders.deliver(c.id);
   const final = await client.commissions.get(c.id);
   assert.equal(final.status, 'delivered');
+  assert.deepEqual([final.order.step, final.order.money.held, final.order.money.due], ['warranty', 0, 0]);
+  assert.deepEqual(final.order, (await maker.commissions.get(c.id)).order, 'both sides read one record');
   assert.equal(final.quotes[0].maker, 'Avi & Sons');
   assert.equal((await maker.commissions.get(c.id)).myQuote.id, quote.id);
   await client.logout();
@@ -649,7 +699,7 @@ test('only plain values are accepted, and a refused request leaves no record', a
   const { data: c } = await client('/api/commissions', { title: hostile, design: { caseDiameter: hostile } });
   const at = `/api/commissions/${c.id}`;
   assert.equal((await maker(`${at}/quotes`, { ...OFFER, price: hostile })).status, 400);
-  assert.equal((await maker(`${at}/advance`, { stage: hostile })).status, 400);
+  assert.equal((await maker(`/api/orders/${c.id}/step`, { notes: hostile, photos: hostile })).status, 403, 'no order yet, and nothing hostile is read');
   assert.equal((await client('/api/designs')).data.length, 1);
 });
 

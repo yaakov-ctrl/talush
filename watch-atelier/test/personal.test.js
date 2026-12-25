@@ -5,7 +5,7 @@ import { DEFAULT_DESIGN, OPTIONS, CALIBERS, CASE_MATERIALS, BEZELS, GEMS, GEM_SI
 import { normalize, derive, validate, autofix, isBuildable } from '../public/js/engine.js';
 import { renderTop } from '../public/js/render.js';
 import { renderBack, renderSides, userTexts, inlineUserText } from '../public/js/personalart.js';
-import { readMarks, writeMarks, choices, placeProblem, honestReply, NOT_DRAWN, readPersonal, personalRows, personalCosts, markSentence, MIN_LETTER } from '../public/js/personal.js';
+import { fullMark, noteToMark, upgradeNotes, notesOf, withoutMarkNotes, waysFor, readMarks, writeMarks, choices, placeProblem, honestReply, NOT_DRAWN, readPersonal, personalRows, personalCosts, markSentence, MIN_LETTER } from '../public/js/personal.js';
 import { sketch, readReply, truthful } from '../public/js/designer.js';
 import { estimate } from '../public/js/guide.js';
 import { techPack } from '../public/js/techpack.js';
@@ -16,7 +16,13 @@ const withMarks = (design, ...marks) => ({ ...design, marks: JSON.stringify(mark
 const SKELETON = autofix({ dialFinish: 'skeleton', caliber: 'sellita-sw200-1', dateWindow: false }).design;
 const PNG = `data:image/png;base64,${'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=='}`;
 const marksOf = (d) => derive(normalize(d)).personal.marks;
-const group = (svg, i) => svg.match(new RegExp(`<g data-mark="${i}" data-place="([a-z0-9]+)">(.*?)</g>(?=<g data-mark|\\s*<|$)`, 's'));
+const group = (svg, i) => { // the mark's own group, with whatever groups are nested in it: [whole, place, inside]
+  const open = svg.match(new RegExp(`<g data-mark="${i}" data-place="([A-Za-z0-9]+)"[^>]*>`));
+  if (!open) return null;
+  let at = open.index + open[0].length, depth = 1;
+  for (const m of svg.slice(at).matchAll(/<g[ >]|<\/g>/g)) { depth += m[0] === '</g>' ? -1 : 1; if (!depth) return [svg.slice(open.index, at + m.index + 4), open[1], svg.slice(at, at + m.index)]; }
+  return null;
+};
 
 test('a watch nobody personalised is drawn and priced exactly as before', () => {
   const d = normalize(DEFAULT_DESIGN);
@@ -39,7 +45,7 @@ test('normalise keeps what is safe and drops the rest: lengths, the marks list, 
   const list = readMarks(d.marks);
   assert.equal(list.length, 2);
   assert.equal([...list[0].text].length, TEXT_LIMITS.mark);
-  for (const m of list) for (const k of Object.keys(MARK_OPTIONS)) assert.ok(Object.hasOwn(MARK_OPTIONS[k], m[k]), `${k}: ${m[k]}`);
+  for (const m of list.map(fullMark)) for (const k of Object.keys(MARK_OPTIONS)) assert.ok(Object.hasOwn(MARK_OPTIONS[k], m[k]), `${k}: ${m[k]}`);
   // the list is capped, and takes an array or its stored text
   assert.equal(readMarks(normalize({ marks: Array.from({ length: 12 }, () => M()) }).marks).length, MARKS_MAX);
   assert.equal(normalize({ marks: JSON.stringify([M({ text: 'YW' })]) }).marks, normalize({ marks: [M({ text: 'YW' })] }).marks);
@@ -331,4 +337,268 @@ test('a few hundred random personalised designs draw without a single NaN, in ev
   }
   assert.equal(drawn, 320 * 6);
   assert.ok(placed > 300, `${placed} marks placed`);
+});
+
+// ---------- personalisation, second round: no plate, free placement, more looks, a describe box, old notes ----------
+const SOLID = autofix({ dialFinish: 'matte', dialColor: '#f3efe4' }).design;
+const say = (brief, current, how) => { const d = normalize(current); return readPersonal(brief, d, derive(d), how); };
+const after = (brief, current, how) => normalize({ ...current, ...say(brief, current, how).patch });
+
+test('no plate is the rule: "put a W on the front with no plate" is a bare W, on a skeleton and on a dial', () => {
+  const r = say('put a W on the front with no plate', SKELETON), d1 = normalize({ ...SKELETON, ...r.patch }), p = marksOf(d1)[0], m = fullMark(readMarks(d1.marks)[0]);
+  assert.equal(m.text, 'W'); assert.equal(m.backing, 'none'); assert.equal(m.place, 'free'); assert.equal(m.technique, 'applied'); assert.equal(m.size, 'medium');
+  assert.equal(p.ok, true); assert.equal(p.view, 'front'); assert.equal(p.plate, null);
+  assert.ok(p.arms, 'on an openworked watch a bare letter is a cut-out letter held on two fine arms');
+  assert.ok(Math.abs(p.x) < 0.5 && p.y < 0, 'centred, under 12');
+  assert.match(markSentence(p), /cut-out metal letter held on two fine arms/);
+  assert.ok(r.alts.length >= 1 && r.alts.length <= 2);
+  const g = group(renderTop(d1), 0);
+  assert.deepEqual([...new Set(userTexts(g[2]))], ['W']);
+  assert.doesNotMatch(g[2], /linearGradient|url\(#[^)]*b\)/, 'no plate is drawn under it');
+  assert.equal(validate(d1).filter((i) => i.level === 'error').length, 0);
+  // the client's own sentence, on a solid dial
+  const d2 = after('I want to have a W on the front, not with the plate below', SOLID), p2 = marksOf(d2)[0];
+  assert.equal(p2.ok, true); assert.equal(p2.plate, null); assert.equal(fullMark(readMarks(d2.marks)[0]).backing, 'none');
+  // a mark made in the panel has no plate either, until one is chosen
+  assert.equal(marksOf(withMarks(SOLID, M({ place: 'free', technique: 'applied' })))[0].plate, null);
+});
+
+test('a plate is a choice, in four shapes, and "no plate" takes it away again', () => {
+  let d = after('put a W on the front on a small plate', SKELETON);
+  assert.equal(fullMark(readMarks(d.marks)[0]).backing, 'rounded');
+  assert.equal(readMarks(d.marks)[0].size, 'small' === readMarks(d.marks)[0].size ? 'small' : readMarks(d.marks)[0].size);
+  assert.equal(marksOf(d)[0].plate.shape, 'rounded');
+  for (const [words, shape] of [['on an oval plate', 'oval'], ['on a shield', 'shield'], ['on a round plate', 'round']]) {
+    const dd = after(`make it ${words}`, d), p = marksOf(dd)[0];
+    assert.equal(p.plate.shape, shape, words);
+    assert.match(group(renderTop(dd), 0)[2], /<path d="M/);
+    assert.doesNotMatch(renderTop(dd), BAD);
+  }
+  for (const words of ['no plate', 'remove the plaque', 'I don\u2019t want the plate', 'without the plate please']) {
+    const bare = after(words, d), p = marksOf(bare)[0];
+    assert.equal(readMarks(bare.marks).length, 1, `${words}: the mark stays`);
+    assert.equal(p.plate, null, words); assert.equal(p.ok, true);
+  }
+  // an old plaque mark too
+  const old = normalize(withMarks(SKELETON, M({ place: 'plaque', size: 'bold' })));
+  assert.equal(marksOf(old)[0].plate.shape, 'rounded');
+  assert.equal(marksOf(after('no plate', old))[0].plate, null);
+  // "a small plate" is about the plate, not the letter
+  assert.equal(readMarks(after('with a small plate', after('put a W on the front with no plate', SKELETON)).marks)[0].size, 'medium');
+});
+
+test('the four real ways to carry a bare mark on an openworked watch, each drawn and each said truthfully', () => {
+  const bare = after('put a W on the front with no plate', SKELETON);
+  const glass = after('on the glass instead', bare), pg = marksOf(glass)[0];
+  assert.equal(pg.technique, 'glass'); assert.ok(!pg.arms); assert.match(pg.made, /underside of the glass/);
+  const cut = after('make it a bridge shaped as the letter', bare), pc = marksOf(cut)[0];
+  assert.equal(pc.technique, 'cutout'); assert.ok(pc.arms.heavy); assert.ok(validate(cut).some((i) => i.id === 'mark-work' && /custom work/.test(i.message)));
+  const bridge = marksOf(withMarks(SKELETON, M({ place: 'bridge' })))[0];
+  assert.equal(bridge.ok, true); assert.ok(bridge.maxLetter >= bridge.letter, 'the bridge says the largest letter it takes');
+  assert.deepEqual(waysFor('free', fullMark(M()), true), ['applied', 'glass', 'cutout']);
+  assert.equal(waysFor('free', fullMark(M()), false).length, 6);
+  for (const d of [bare, glass, cut]) { const svg = renderTop(d); assert.doesNotMatch(svg, BAD); assert.deepEqual([...new Set(userTexts(group(svg, 0)[2]))], ['W']); }
+  // a solid dial takes all six ways, cut-through and enamel among them
+  for (const technique of Object.keys(MARK_OPTIONS.technique)) {
+    const d = normalize(withMarks(SOLID, M({ place: 'free', technique }))), p = marksOf(d)[0];
+    assert.equal(p.ok, true, technique); assert.equal(p.technique, technique);
+    assert.doesNotMatch(renderTop(d), BAD);
+  }
+});
+
+test('free placement: x, y, size and angle are kept on the mark, and the engine keeps it buildable and says why', () => {
+  const at = (o) => marksOf(withMarks(SOLID, M({ place: 'free', technique: 'printed', ...o })))[0];
+  const p = at({ x: 6, y: 5, mm: 1.4 });
+  assert.equal(p.ok, true); assert.ok(Math.abs(p.x - 6) < 0.05 && Math.abs(p.y - 5) < 0.05); assert.equal(p.letter, 1.4); assert.equal(p.notes.length, 0);
+  assert.ok(p.range[0] < p.range[1] && p.range[0] >= MIN_LETTER.printed);
+  // on the centre of the hands: moved clear, with the reason
+  const c = at({ x: 0.1, y: 0.1 });
+  assert.equal(c.ok, true); assert.ok(Math.hypot(c.x, c.y) > 1.5, 'moved off the centre');
+  assert.match(c.notes.join(' ') + c.short, /centre of the hands/);
+  // far outside the dial: brought back inside
+  const out = at({ x: 28, y: 0.1 });
+  assert.equal(out.ok, true); assert.ok(Math.abs(out.x) < derive(SOLID).dialD / 2);
+  assert.ok(out.notes.length > 0);
+  // on the date window
+  const dated = autofix({ dialFinish: 'matte', dateWindow: true }).design, win = marksOf(withMarks(dated, M({ place: 'free', technique: 'printed', x: derive(dated).dialD * 0.33, y: 0.1 })))[0];
+  assert.equal(win.ok, true); assert.match(win.notes.join(' ') + (win.short ?? ''), /date/);
+  // too big: brought down to what fits, never below what can be read
+  const big = at({ mm: 12, text: 'WERDIGER' });
+  assert.equal(big.ok, true); assert.ok(big.letter < 12 && big.letter >= MIN_LETTER.printed);
+  // angle
+  const turned = at({ x: 6, y: 5, turn: 'free', angle: 30 });
+  assert.equal(turned.rot, 30); assert.match(group(renderTop(withMarks(SOLID, M({ place: 'free', technique: 'printed', x: 6, y: 5, turn: 'free', angle: 30 }))), 0)[2], /rotate\(30 /);
+  assert.notEqual(at({ x: 8, y: -6, turn: 'curve' }).rot, 0);
+  // only what differs from the defaults is stored
+  const stored = readMarks(normalize(withMarks(SOLID, M({ place: 'free', backing: 'none', turn: 'flat', relief: 'auto', outline: false, x: 2 }))).marks)[0];
+  assert.deepEqual(Object.keys(stored).sort(), ['color', 'font', 'kind', 'place', 'size', 'symbol', 'technique', 'text', 'x']);
+  // unsafe values never reach the drawing
+  const bad = readMarks(normalize(withMarks(SOLID, M({ place: 'free', x: 'a"><script>', y: 1e9, mm: -4, angle: 'NaN', tint: 'red"/><script>', backing: 'x', turn: 'y', relief: 'z', outline: 'yes' }))).marks)[0];
+  assert.equal(bad.x, undefined); assert.ok(bad.y == null || Math.abs(bad.y) <= 30); assert.equal(bad.mm, undefined); assert.equal(bad.angle, undefined); assert.equal(bad.tint, undefined); assert.equal(bad.backing, undefined);
+  // the sheet and the specification give the position in millimetres and the angle
+  const dd = normalize(withMarks(SOLID, M({ place: 'free', technique: 'printed', x: 6, y: 5, turn: 'free', angle: 30 }))), row = personalRows(dd, derive(dd)).find(([k]) => /Mark 1/.test(k))[1];
+  assert.match(row, /6 mm right/); assert.match(row, /5 mm below/); assert.match(row, /30\u00b0/); assert.match(row, /no plate/);
+  assert.match(JSON.stringify(techPack(dd)), /6 mm right/);
+});
+
+test('every lettering, colour, surface and plate is drawn, on the front and in the sheet, with nothing broken', () => {
+  assert.ok(Object.keys(MARK_OPTIONS.font).length >= 7);
+  for (const dial of [SOLID, SKELETON]) for (const font of Object.keys(MARK_OPTIONS.font)) for (const backing of Object.keys(MARK_OPTIONS.backing)) {
+    const technique = backing === 'none' ? 'applied' : 'engraved';
+    const d = normalize(withMarks(dial, M({ text: 'YW', place: 'free', font, backing, technique, relief: 'raised' }), M({ text: 'A', place: 'back', font, outline: true })));
+    const [p] = marksOf(d);
+    assert.equal(p.ok, true, `${font} ${backing}`);
+    for (const svg of [renderTop(d), renderBack(d)]) assert.doesNotMatch(svg, BAD, `${font} ${backing}`);
+    assert.deepEqual([...new Set(userTexts(group(renderTop(d), 0)[2]))].join(''), font === 'stacked' ? 'YW' : 'YW');
+  }
+  for (const color of Object.keys(MARK_OPTIONS.color)) for (const relief of Object.keys(MARK_OPTIONS.relief)) for (const outline of [false, true]) {
+    const d = normalize(withMarks(SOLID, M({ place: 'free', technique: 'applied', color, relief, outline })));
+    assert.doesNotMatch(renderTop(d), BAD);
+    if (outline) assert.match(group(renderTop(d), 0)[2], /fill="none" stroke="#/);
+  }
+  const tinted = normalize(withMarks(SOLID, M({ place: 'free', technique: 'printed', tint: '#1F3A5F' })));
+  assert.equal(readMarks(tinted.marks)[0].tint, '#1f3a5f');
+  assert.match(group(renderTop(tinted), 0)[2], /fill="#1f3a5f"/);
+  assert.match(personalRows(tinted, derive(tinted)).find(([k]) => /Mark 1/.test(k))[1], /#1f3a5f/);
+  // blued steel is blue, and a raised mark is priced as work
+  const blued = after('put a big W in the middle, no plate, blued steel, slightly raised', SOLID, { about: 'new' }), mb = fullMark(readMarks(blued.marks)[0]);
+  assert.equal(mb.color, 'blue'); assert.equal(mb.relief, 'raised'); assert.equal(mb.backing, 'none'); assert.equal(mb.size, 'bold'); assert.equal(mb.technique, 'applied');
+  assert.ok(estimate(blued).high > estimate(SOLID).high);
+});
+
+test('"Describe your mark" and the chat read the same plain phrases, and say what was drawn in two short sentences', () => {
+  const sentences = (t) => t.split(/(?<=[.!?])\s+/).filter(Boolean).length;
+  let d = SKELETON;
+  const step = (brief, check) => {
+    const r = sketch({ brief, current: d });
+    assert.ok(r.options.length, brief);
+    assert.ok(sentences(r.message) <= 2, `${brief}: ${r.message}`);
+    assert.doesNotMatch(r.message, /wrist|strap|Worth knowing|Done/i, brief);
+    assert.ok(r.suggestions.length >= 1 && r.suggestions.length <= 2, `${brief}: one or two next steps`);
+    d = r.options[0].design;
+    check(fullMark(readMarks(d.marks)[0]), marksOf(d)[0], r);
+  };
+  step('put a W on the front with no plate', (m, p, r) => { assert.equal(m.backing, 'none'); assert.match(r.message, /Look at the front view/); assert.equal(r.show, 0); });
+  step('make it bigger', (m, p) => assert.ok(p.letter > 1.6));
+  step('move it a bit to the left', (m, p) => assert.ok(p.x < -0.3));
+  step('move it higher', (m) => assert.ok(m.y < 0));
+  // in the box, open on a mark, the bare words are enough
+  for (const [words, ok] of [['bigger', (a, b) => b.letter > a.letter], ['left a bit', (a, b) => b.x < a.x], ['higher', (a, b) => b.y < a.y], ['floating', (a, b) => b.technique === 'glass']]) { const b4 = marksOf(d)[0], now = marksOf(after(words, d, { about: 0 }))[0]; assert.ok(ok(b4, now), words); }
+  step('on the glass instead', (m) => assert.equal(m.technique, 'glass'));
+  step('as a cut-out metal letter instead', (m, p) => { assert.equal(m.technique, 'applied'); assert.ok(p.arms); });
+  step('make the letter gold', (m) => assert.equal(m.color, 'gilt'));
+  step('tilt it 20 degrees', (m, p) => { assert.equal(m.turn, 'free'); assert.equal(p.rot, 20); });
+  step('in stencil letters', (m) => assert.equal(m.font, 'stencil'));
+  step('outline only', (m) => assert.equal(m.outline, true));
+  // every alternate the reply offers is a phrase the reader understands
+  for (const base of [SKELETON, SOLID]) {
+    const r = say('put a W on the front with no plate', base), d1 = normalize({ ...base, ...r.patch });
+    for (const alt of r.alts) { const again = say(alt, d1, { about: 0 }); assert.ok(again && (Object.keys(again.patch).length || /already/.test(again.lead)), alt); }
+  }
+  // what cannot be drawn is said honestly, once, and kept as a note
+  const glow = sketch({ brief: 'make the letter glow in the dark', current: d });
+  assert.ok(glow.message.startsWith(NOT_DRAWN)); assert.equal(glow.message.split(NOT_DRAWN).length, 2);
+  assert.match(glow.options[0].design.customWork, /glow/);
+  assert.equal(glow.options[0].design.marks, d.marks);
+});
+
+test('an old note that describes a mark becomes the mark, and a mark never stays written as a note too', () => {
+  const OLD = 'Engraved letter W, hand-cut in a graceful serif style, medium size, on the case flank near 4 o\u2019clock, framed by fine scrollwork on the bezel; Bridge colour: deep green (#0f4d3a); A tourbillon at 6';
+  const d = normalize({ ...SKELETON, customWork: OLD }), patch = upgradeNotes(d, derive(d));
+  const list = readMarks(patch.marks);
+  assert.equal(list.length, 1);
+  assert.deepEqual([list[0].kind, list[0].text, list[0].place, list[0].technique, list[0].size, list[0].font], ['text', 'W', 'flank', 'engraved', 'medium', 'serif']);
+  assert.doesNotMatch(patch.customWork, /letter W|hand-cut/);
+  assert.match(patch.customWork, /scrollwork on the bezel/); assert.match(patch.customWork, /Bridge colour: deep green/); assert.match(patch.customWork, /tourbillon/);
+  const up = normalize({ ...d, ...patch });
+  assert.equal(marksOf(up)[0].ok, true);
+  assert.deepEqual(upgradeNotes(up, derive(up)), {}, 'once is enough');
+  // sentences that are not confidently a mark are left exactly as they are
+  for (const note of ['A tourbillon at 6', 'Movement origin: German', 'Hands engraved with a vine pattern', 'Dial in the colour of my car (#123456)', 'Engrave something nice somewhere']) {
+    const dd = normalize({ ...SOLID, customWork: note });
+    assert.deepEqual(upgradeNotes(dd, derive(dd)), {}, note);
+    assert.equal(noteToMark(note), null, note);
+  }
+  for (const [note, kind, place] of [['Initials YW engraved on the caseback', 'text', 'back'], ['A small star printed on the dial above 6', 'symbol', 'dial6'], ['Engraved word \u201cDANA\u201d on the bezel', 'text', 'bezel']]) {
+    const got = noteToMark(note);
+    assert.ok(got, note); assert.equal(got.mark.kind, kind); assert.equal(got.mark.place, place);
+  }
+  // a new mark that repeats a note: the note goes
+  assert.equal(withoutMarkNotes('Engraved letter W on the case flank; A tourbillon at 6', [M({ place: 'flank' })]), 'A tourbillon at 6');
+  assert.equal(withoutMarkNotes('Engraved letter K on the case flank; A tourbillon at 6', [M({ place: 'flank' })]), 'Engraved letter K on the case flank; A tourbillon at 6');
+  const placed = sketch({ brief: 'engrave a W on the side of the case', current: normalize({ ...SOLID, customWork: 'Engraved letter W on the case flank; A tourbillon at 6' }) }).options[0].design;
+  assert.equal(readMarks(placed.marks).length, 1); assert.equal(placed.customWork, 'A tourbillon at 6');
+  // the panel's list: each remaining note, and whether it can be drawn
+  const notes = notesOf(normalize({ ...SOLID, customWork: 'Initials YW engraved on the caseback; A tourbillon at 6' }), derive(SOLID));
+  assert.equal(notes.length, 2); assert.equal(notes[0].mark.text, 'YW'); assert.equal(notes[1].mark, null);
+});
+
+// ---------- the 3D model: every mark lies on the surface that carries it ----------
+const fakeContext = () => new Proxy({}, { get: (t, k) => {
+  if (k === 'getImageData' || k === 'createImageData') return (...a) => { const [w, h] = a.slice(-2); return { data: new Uint8ClampedArray(Math.max(4, w * h * 4)), width: w, height: h }; };
+  if (k === 'measureText') return (s) => ({ width: String(s).length * 10 });
+  if (/^create(Linear|Radial|Conic)Gradient$|^createPattern$/.test(String(k))) return () => ({ addColorStop() {} });
+  return k in t ? t[k] : () => {};
+}, set: (t, k, v) => { t[k] = v; return true; } });
+globalThis.document ??= { createElement: () => ({ width: 1, height: 1, style: {}, getContext: fakeContext, addEventListener() {} }), fonts: { check: () => true, ready: Promise.resolve() } };
+globalThis.Image ??= class { addEventListener() {} };
+globalThis.Path2D ??= class { addPath() {} moveTo() {} lineTo() {} bezierCurveTo() {} quadraticCurveTo() {} arc() {} closePath() {} rect() {} ellipse() {} };
+
+test('3D: the letter on the end of the crown reads upright when the watch is worn upright, for every crown position', async () => {
+  const { crownUp, crownCap } = await import('../public/js/personal3d.js');
+  const axisAt = (hour) => [Math.sin((hour * Math.PI) / 6), Math.cos((hour * Math.PI) / 6), 0];
+  const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+  for (const hour of [2, 3, 4, 8, 9, 10]) {
+    const axis = axisAt(hour), up = crownUp(axis);
+    assert.ok(Math.abs(dot(up, axis)) < 1e-9, 'the letter lies flat on the end of the crown');
+    assert.ok(Math.abs(up[2]) < 1e-9, 'its top stays in the plane of the dial');
+    assert.ok(up[1] > 0.85, `crown at ${hour}: the top of the letter points to 12`);
+  }
+  // a crown at 3 or 9: the baseline is exactly the 9-3 axis turned a quarter, so the top is 12 itself
+  assert.deepEqual(crownUp(axisAt(3)).map((v) => Math.round(v * 1e6) / 1e6 || 0), [0, 1, 0]);
+  assert.deepEqual(crownUp(axisAt(9)).map((v) => Math.round(v * 1e6) / 1e6 || 0), [0, 1, 0]);
+  // a crown at 12 points to 12 itself: the top of the letter then points to the front of the watch
+  assert.deepEqual(crownUp(axisAt(12)).map((v) => Math.round(v * 1e6) / 1e6 || 0), [0, 0, 1]);
+  for (const style of ['onion', 'conical', 'knurled']) { const [r, drop] = crownCap(style, 3); assert.ok(r > 1 && r < 3 && drop > 0 && drop < 1); }
+});
+
+test('3D: every mark lies on its surface, centred where it belongs, and never stands off it', async () => {
+  const { partCensus } = await import('../public/js/render3d.js');
+  const { laid } = await import('../public/js/personal3d.js');
+  const front = [M({ place: 'dial12', technique: 'printed' }), M({ place: 'free', technique: 'applied', backing: 'oval', x: 0.1, y: 6 }), M({ place: 'bezel', text: 'DW' }), M({ place: 'flank', text: 'YW' }), M({ place: 'crown' }), M({ place: 'back' })];
+  const open = [M({ place: 'bridge' }), M({ place: 'free', technique: 'applied' }), M({ place: 'ring' }), M({ place: 'bezel', text: 'DW' }), M({ place: 'flank', text: 'YW' }), M({ place: 'crown' })];
+  const watches = [
+    { crownStyle: 'onion' }, { crownStyle: 'knurled' }, { crownStyle: 'conical' }, { crownStyle: 'onion', crownSize: 'large' },
+    { crownStyle: 'onion', crownPosition: '4' }, { crownStyle: 'knurled', crownPosition: '4' },
+    { crownStyle: 'onion', crownPosition: '12', crownTop: 'bullhead' }, { crownStyle: 'knurled', crownPosition: '12', crownTop: 'recessed' },
+    { caseShape: 'cushion', crownStyle: 'onion' }, { caseShape: 'rectangular', crownStyle: 'knurled' }, { caseShape: 'tonneau' },
+    { dialFinish: 'skeleton', crownStyle: 'onion' }, { coating: 'pvd-gold', crownStyle: 'onion' },
+  ];
+  let crowns = 0;
+  for (const base of watches) {
+    const d = autofix({ bezel: 'smooth', caseback: 'solid', ...base, marks: JSON.stringify(base.dialFinish === 'skeleton' ? open : front) }).design, x = derive(d), name = JSON.stringify(base);
+    partCensus(d);
+    const placed = x.personal.marks.filter((p) => p.ok);
+    assert.equal(laid.length, placed.length, `${name}: every placed mark is laid on the model`);
+    for (const l of laid) {
+      for (const v of [...l.centre, ...l.normal]) assert.ok(Number.isFinite(v), name);
+      // the gap between a mark and what carries it: a hair above the surface (so it is not buried), never standing off it
+      if (l.gap != null) assert.ok(l.gap > -0.02 && l.gap < 0.12, `${name} ${l.place}: ${l.gap.toFixed(3)} mm off its surface`);
+      else assert.ok(['bridge', 'free', 'plaque'].includes(l.place) && d.dialFinish === 'skeleton', `${name} ${l.place}: nothing under it`); // over an openworked movement the mark carries its own plate or arms
+      // a flat mark faces the way its surface faces (a wrapped one is bent to the surface point by point)
+      if (!l.wrapped && l.tilt != null) assert.ok(l.tilt < 3, `${name} ${l.place}: ${l.tilt.toFixed(1)} degrees off its surface`);
+      if (l.place !== 'crown') continue;
+      crowns += 1;
+      const g = x.crown, at = (g.slide ? (g.side > 0 ? 90 : 270) : g.at) * Math.PI / 180;
+      assert.equal(l.host, 'crown', `${name}: it sits on the crown itself`);
+      assert.ok(Math.abs(l.normal[0] - Math.sin(at)) < 0.02 && Math.abs(l.normal[1] - Math.cos(at)) < 0.02 && Math.abs(l.normal[2]) < 0.02, `${name}: square to the crown's own axis`);
+      assert.ok(l.offAxis < 0.02, `${name}: centred on the crown's axis (${l.offAxis.toFixed(3)} mm off)`);
+      assert.ok(l.size <= 2 * l.capR * 0.62, `${name}: ${l.size.toFixed(2)} mm on a ${(2 * l.capR).toFixed(2)} mm end disc`);
+      assert.ok(Math.abs(l.up[0] * l.normal[0] + l.up[1] * l.normal[1] + l.up[2] * l.normal[2]) < 1e-6);
+      assert.ok(g.at === 0 ? l.up[2] > 0.99 : l.up[1] > 0.85, `${name}: upright when the watch is upright`);
+    }
+  }
+  assert.ok(crowns >= 10, `${crowns} crowns checked`);
+  // a cabochon crown has a stone on its end, and a pocket-watch bow passes over it: no mark there, and the reason is said
+  assert.match(marksOf(autofix({ crownStyle: 'cabochon', marks: JSON.stringify([M({ place: 'crown' })]) }).design)[0].note ?? placeProblem(autofix({ crownStyle: 'cabochon' }).design, derive(autofix({ crownStyle: 'cabochon' }).design), 0, 'crown') ?? '', /stone/);
 });

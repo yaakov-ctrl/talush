@@ -6,7 +6,8 @@ import { drawDossier } from './ui/dossier.js';
 import { drawAuth } from './ui/auth.js';
 import { drawDesigns, drawWatch } from './ui/designs.js';
 import { drawCommissions, drawOrder } from './ui/orders.js';
-import { drawMakerWelcome, drawOpen, drawOrders, drawJob, drawWorkshop } from './ui/maker.js';
+import { drawMakerWelcome, drawDashboard, drawOpen, drawOrders, drawMoney, drawJob, drawWorkshop } from './ui/maker.js';
+import { drawOwner, drawCase } from './ui/owner.js';
 
 // `role` marks views that need a signed-in user of that kind.
 const PAGES = {
@@ -18,12 +19,16 @@ const PAGES = {
   watch: { role: 'client', draw: drawWatch },
   commissions: { role: 'client', draw: drawCommissions },
   order: { role: 'client', draw: drawOrder },
-  makers: { draw: (ctx) => (session.user?.role === 'maker' ? drawOpen(ctx) : drawMakerWelcome(ctx)) },
+  makers: { draw: (ctx) => (session.user?.role === 'maker' ? drawDashboard(ctx) : drawMakerWelcome(ctx)) },
+  requests: { role: 'maker', draw: drawOpen },
   job: { role: 'maker', draw: drawJob },
   orders: { role: 'maker', draw: drawOrders },
+  money: { role: 'maker', draw: drawMoney },
   workshop: { role: 'maker', draw: drawWorkshop },
+  owner: { role: 'owner', draw: drawOwner },
+  case: { role: 'owner', draw: drawCase },
 };
-const PARENT = { watch: 'designs', order: 'commissions', job: 'makers', join: 'signin' };
+const PARENT = { watch: 'designs', order: 'commissions', job: 'orders', join: 'signin', case: 'owner' };
 
 let visit = 0, leaving = [], synced = null;
 
@@ -38,11 +43,12 @@ function syncOnce() {
 function drawNav(view) {
   const user = session.user;
   const links = user?.role === 'maker'
-    ? [['makers', 'Commissions'], ['orders', 'My orders'], ['workshop', 'Workshop']]
+    ? [['makers', 'Workshop'], ['requests', 'Requests'], ['orders', 'Orders'], ['money', 'Money']]
+    : user?.role === 'owner' ? [['owner', 'Owner']]
     : user ? [['studio', 'Studio'], ['designs', 'My designs'], ['commissions', 'Commissions']]
       : [['studio', 'Studio'], ['inspiration', 'Gallery'], ['signin', 'Sign in']];
   $('nav').replaceChildren(...links.map(([hash, label]) => el('a', { href: `#${hash}`, class: hash === 'signin' ? 'nav-cta' : false, 'aria-current': (PARENT[view] ?? view) === hash ? 'page' : false }, label)),
-    ...(user ? [el('a', { class: 'nav-user', href: '#signin', title: 'Your account and details', 'aria-current': view === 'signin' ? 'page' : false }, user.name), el('button', { type: 'button', class: 'quiet nav-signout', onclick: signOut }, 'Sign out')] : []));
+    ...(user ? [el('a', { class: 'nav-user', href: user.role === 'maker' ? '#workshop' : '#signin', title: 'Your account and details', 'aria-current': view === 'signin' || view === 'workshop' ? 'page' : false }, user.name), el('button', { type: 'button', class: 'quiet nav-signout', onclick: signOut }, 'Sign out')] : []));
 }
 
 async function signOut() {
@@ -108,10 +114,10 @@ async function route() {
   const ctx = { root, go, signOut, alive: () => mine === visit, onLeave: (stop) => leaving.push(stop) };
   const page = PAGES[view];
   if (page.role && session.user?.role !== page.role) {
-    const maker = page.role === 'maker';
+    const maker = page.role === 'maker', kind = page.role === 'owner' ? 'Trait’s own' : maker ? 'watchmaker' : 'client';
     root.replaceChildren(el('div', { class: 'state state--gate' },
       el('h2', {}, maker ? 'For watchmakers' : 'Your account'),
-      el('p', {}, session.user ? `This page is for ${maker ? 'watchmaker' : 'client'} accounts. Sign out to switch.` : `Sign in as a ${maker ? 'watchmaker' : 'client'} to continue.`),
+      el('p', {}, session.user ? `This page is for ${kind} accounts. Sign out to switch.` : page.role === 'owner' ? 'Sign in with Trait’s own account to continue.' : `Sign in as a ${kind} to continue.`),
       session.user ? el('button', { type: 'button', class: 'btn small', onclick: signOut }, 'Sign out')
         : el('button', { type: 'button', class: 'btn primary', onclick: () => signIn(view, page.role) }, 'Sign in')));
     return;

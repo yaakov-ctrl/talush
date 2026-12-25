@@ -1,10 +1,12 @@
 // The client's own words and marks on the 3D watch. Each is painted, exactly as in the flat drawings
-// (same letters, same place, same size in millimetres), onto a thin transparent skin laid on the real surface:
-// the dial, a bridge plate or plaque, the chapter ring, the bezel, the side of the case, the end of the crown, the back.
-// The surface under each mark is found by measuring the model itself, so the mark sits on it whatever the case shape.
+// (same letters, same place, same size in millimetres), onto a thin skin that LIES ON the surface it belongs to:
+// flat on the dial, a plate or the flat end of the crown; wrapped over the bezel, the chapter ring, the side of
+// the case and the back by measuring the model itself under every point of the skin.
+// A cut reads as a cut: the same metal, darker in the cut, with the relief given by a height map (sunk for
+// engraving, raised for applied metal). Nothing is extruded, nothing floats, nothing casts a shadow of its own.
 import * as THREE from '../vendor/three.module.js';
 import { SYMBOLS } from './catalog.js';
-import { LETTERING, markLook, backItems, metalInk } from './personalart.js';
+import { LETTERING, markLook, backItems, platePath, armSpans } from './personalart.js';
 
 // ---------- the uploaded logo, decoded once ----------
 const images = new Map();
@@ -21,32 +23,52 @@ export function whenLogo(url, then) {
 }
 
 // ---------- painting, in millimetres, y down ----------
-function words(g, str, x, y, letter, font, arc) {
+function words(g, str, x, y, letter, font, arc, { outline = false, lone = false, w = 0 } = {}) {
   const L = LETTERING[font] ?? LETTERING.serif, size = letter / 0.7, gap = size * L.spacing;
   g.font = `${L.style} ${L.weight} ${size}px ${L.family}`;
   g.textBaseline = 'alphabetic'; g.textAlign = 'center';
-  if (!arc) {
-    if ('letterSpacing' in g) g.letterSpacing = `${gap}px`;
-    g.fillText(str, x, y + letter / 2);
-    if ('letterSpacing' in g) g.letterSpacing = '0px';
+  g.lineWidth = letter * 0.07; g.lineJoin = 'round';
+  const put = (t, px, py) => (outline ? g.strokeText(t, px, py) : g.fillText(t, px, py));
+  if (arc) {
+    const chars = [...str], widths = chars.map((ch) => g.measureText(ch).width + gap), total = widths.reduce((s, v) => s + v, 0);
+    const cx = arc.cx ?? 0, cy = arc.cy ?? 0, r = arc.r + (arc.top ? -letter / 2 : letter / 2);
+    let at = -total / 2;
+    chars.forEach((ch, i) => {
+      const t = (at + widths[i] / 2) / r;
+      at += widths[i];
+      g.save();
+      if (arc.top) { g.translate(cx + r * Math.sin(t), cy - r * Math.cos(t)); g.rotate(t); } else { g.translate(cx + r * Math.sin(t), cy + r * Math.cos(t)); g.rotate(-t); }
+      put(ch, 0, 0);
+      g.restore();
+    });
     return;
   }
-  const chars = [...str], widths = chars.map((ch) => g.measureText(ch).width + gap), total = widths.reduce((s, w) => s + w, 0);
-  const cx = arc.cx ?? 0, cy = arc.cy ?? 0, r = arc.r + (arc.top ? -letter / 2 : letter / 2);
-  let at = -total / 2;
-  chars.forEach((ch, i) => {
-    const t = (at + widths[i] / 2) / r;
-    at += widths[i];
-    g.save();
-    if (arc.top) { g.translate(cx + r * Math.sin(t), cy - r * Math.cos(t)); g.rotate(t); } else { g.translate(cx + r * Math.sin(t), cy + r * Math.cos(t)); g.rotate(-t); }
-    g.fillText(ch, 0, 0);
-    g.restore();
-  });
+  const chars = [...str];
+  if (L.stacked && !lone) {
+    const step = letter * 1.22, y0 = y - ((chars.length - 1) * step) / 2;
+    chars.forEach((ch, i) => put(ch, x, y0 + i * step + letter / 2));
+    return;
+  }
+  g.save();
+  if (L.stencil && !lone) {
+    // a fine upright gap through each letter, as a stencil has
+    const wide = chars.length * 1.05 * letter, bar = letter * 0.1, clip = new Path2D();
+    let from = x - wide;
+    chars.forEach((_, i) => { const mid = x - wide / 2 + (i + 0.5) * 1.05 * letter; clip.rect(from, y - letter * 1.5, mid - bar / 2 - from, letter * 3); from = mid + bar / 2; });
+    clip.rect(from, y - letter * 1.5, x + wide - from, letter * 3);
+    g.clip(clip);
+  }
+  if (L.ringed && !lone) { g.lineWidth = letter * 0.1; g.beginPath(); g.arc(x, y, w / 2 - letter * 0.07, 0, Math.PI * 2); g.stroke(); g.lineWidth = letter * 0.07; }
+  if (L.squeeze && !lone) { g.translate(x, 0); g.scale(L.squeeze, 1); g.translate(-x, 0); }
+  if ('letterSpacing' in g) g.letterSpacing = `${gap}px`;
+  put(str, x, y + letter / 2);
+  if ('letterSpacing' in g) g.letterSpacing = '0px';
+  g.restore();
 }
-function sign(g, name, x, y, k) {
+function sign(g, name, x, y, k, outline) {
   const sym = SYMBOLS[name] ?? SYMBOLS.star;
   g.save(); g.translate(x, y); g.scale(k, k);
-  if (sym.d) g.fill(new Path2D(sym.d), 'evenodd');
+  if (sym.d) { if (outline) { g.lineWidth = 0.1; g.lineJoin = 'round'; g.stroke(new Path2D(sym.d)); } else g.fill(new Path2D(sym.d), 'evenodd'); }
   if (sym.s) { g.lineWidth = sym.w; g.lineCap = 'round'; g.lineJoin = 'round'; g.stroke(new Path2D(sym.s)); }
   g.restore();
 }
@@ -57,32 +79,41 @@ function picture(g, image, colour, x, y, w, h) {
   t.drawImage(image, 0, 0); t.globalCompositeOperation = 'source-in'; t.fillStyle = colour; t.fillRect(0, 0, c.width, c.height);
   g.drawImage(c, x - iw / 2, y - ih / 2, iw, ih);
 }
-const rounded = (g, x, y, w, h, r) => { g.beginPath(); if (g.roundRect) g.roundRect(x, y, w, h, r); else g.rect(x, y, w, h); };
-function plate(g, look, x, y) {
-  const { w, h, kind } = look.plate, r = kind === 'bridge' ? h / 2 : 0.5, tone = new THREE.Color(look.tone);
-  const shade = (to, t) => `#${tone.clone().lerp(new THREE.Color(to), t).getHexString()}`;
-  g.fillStyle = 'rgba(0,0,0,.45)'; rounded(g, x - w / 2 + 0.22, y - h / 2 + 0.3, w, h, r); g.fill();
+/** The mark itself, in one colour: no painted edge and no painted shadow (the height map gives the relief). */
+function shape(g, p, colour, { x = 0, y = 0, arc = null, image = null, rot = 0, outline = false, alpha = 1 } = {}) {
+  g.save(); g.globalAlpha = alpha; g.fillStyle = g.strokeStyle = colour;
+  if (rot) { g.translate(x, y); g.rotate((rot * Math.PI) / 180); g.translate(-x, -y); }
+  if (p.kind === 'text') words(g, p.text, x, y, p.letter, p.font, arc, { outline, w: p.w });
+  else if (p.kind === 'logo') { if (ready(image)) picture(g, image, colour, x, y, p.w, p.h); }
+  else { sign(g, p.symbol, x, y, p.w / 2, outline); if (p.symbol === 'circle' && p.text) words(g, p.text, x, y, p.letter, ['stacked', 'ringed', 'stencil', 'condensed'].includes(p.font) ? 'serif' : p.font, null, { outline, lone: true }); }
+  g.restore();
+}
+const shade = (hex, to, t) => `#${new THREE.Color(hex).lerp(new THREE.Color(to), t).getHexString()}`;
+function plate(g, look, x, y, rot) {
+  const { w, h, shape: kind } = look.plate, bridge = kind === 'bridge';
+  g.save();
+  if (rot) { g.translate(x, y); g.rotate((rot * Math.PI) / 180); g.translate(-x, -y); }
   const grad = g.createLinearGradient(x - w / 2, y - h / 2, x + w / 2, y + h / 2);
-  grad.addColorStop(0, shade('#ffffff', 0.6)); grad.addColorStop(0.45, look.tone); grad.addColorStop(1, shade('#000000', 0.36));
-  g.fillStyle = grad; rounded(g, x - w / 2, y - h / 2, w, h, r); g.fill();
-  g.strokeStyle = shade(kind === 'bridge' ? '#ffffff' : '#000000', kind === 'bridge' ? 0.7 : 0.45); g.lineWidth = 0.12; g.stroke();
-  for (const sx of [-1, 1]) {
-    const cx = x + sx * (kind === 'bridge' ? w / 2 - h * 0.42 : w / 2 - 0.7), sr = kind === 'bridge' ? Math.min(0.62, h * 0.24) : 0.34;
-    g.fillStyle = kind === 'bridge' ? '#2b4aa0' : shade('#000000', 0.3); g.beginPath(); g.arc(cx, y, sr, 0, Math.PI * 2); g.fill();
+  grad.addColorStop(0, shade(look.tone, '#ffffff', 0.5)); grad.addColorStop(0.45, look.tone); grad.addColorStop(1, shade(look.tone, '#000000', 0.3));
+  const outline = new Path2D(platePath(kind, x, y, w, h));
+  g.fillStyle = grad; g.fill(outline);
+  g.strokeStyle = shade(look.tone, bridge ? '#ffffff' : '#000000', bridge ? 0.6 : 0.4); g.lineWidth = 0.1; g.stroke(outline);
+  if (bridge || kind === 'rounded') for (const sx of [-1, 1]) {
+    const cx = x + sx * (bridge ? w / 2 - h * 0.42 : w / 2 - 0.7), sr = bridge ? Math.min(0.62, h * 0.24) : 0.34;
+    g.fillStyle = bridge ? '#2b4aa0' : shade(look.tone, '#000000', 0.3); g.beginPath(); g.arc(cx, y, sr, 0, Math.PI * 2); g.fill();
     g.strokeStyle = '#0e1a44'; g.lineWidth = 0.1; g.beginPath(); g.moveTo(cx - sr * 0.7, y - sr * 0.45); g.lineTo(cx + sr * 0.7, y + sr * 0.45); g.stroke();
   }
+  g.restore();
+  return outline;
 }
-/** One mark, with the light edge of cut metal or the shadow of applied metal, exactly as personalart.js draws it. */
-function paint(g, p, look, { x = 0, y = 0, arc = null, image = null } = {}) {
-  const layers = [[look.fill, 0, 0, 1]];
-  if (p.kind !== 'logo') { if (look.shadow) layers.unshift(['#000000', 0.12, 0.16, 0.4]); if (look.lip) layers.unshift([look.lip, 0.07, 0.09, 0.9]); }
-  for (const [colour, dx, dy, alpha] of layers) {
-    g.save(); g.globalAlpha = alpha; g.translate(dx, dy); g.fillStyle = g.strokeStyle = colour;
-    if (p.kind === 'text') words(g, p.text, x, y, p.letter, p.font, arc);
-    else if (p.kind === 'logo') { if (ready(image)) picture(g, image, colour, x, y, p.w, p.h); }
-    else { sign(g, p.symbol, x, y, p.w / 2); if (p.symbol === 'circle' && p.text) words(g, p.text, x, y, p.letter, p.font, null); }
-    g.restore();
+function arms(g, p, colour, dx) {
+  const wide = p.arms.heavy ? 0.5 : 0.26;
+  g.save(); g.strokeStyle = colour; g.fillStyle = colour; g.lineWidth = wide; g.lineCap = 'round';
+  for (const [a0, a1] of armSpans(p)) {
+    g.beginPath(); g.moveTo(a0 - dx, 0); g.lineTo(a1 - dx, 0); g.stroke();
+    g.beginPath(); g.arc(a1 - Math.sign(a1) * 0.35 - dx, 0, 0.36, 0, Math.PI * 2); g.fill();
   }
+  g.restore();
 }
 
 // ---------- measuring the model ----------
@@ -93,101 +124,220 @@ const solid = (o) => {
   for (let n = o; n; n = n.parent) if (n.userData.moving || n.userData.personal) return false;
   return true;
 };
-function touch(root, from, dir) {
+function strike(root, from, dir, accept = solid) {
   ray.set(new THREE.Vector3(...from), new THREE.Vector3(...dir).normalize());
   ray.far = 200;
-  for (const h of ray.intersectObject(root, true)) if (solid(h.object)) return h.point;
+  for (const h of ray.intersectObject(root, true)) if (accept(h.object)) return h;
   return null;
 }
+const touch = (root, from, dir) => strike(root, from, dir)?.point ?? null;
+const partTag = (o) => { for (let n = o; n; n = n.parent) if (n.userData?.part) return n.userData.part; return null; };
+
+/**
+ * Which way is up for a mark on the end of the crown: the letter reads upright when the watch is worn upright,
+ * that is, its top points to 12 o'clock. A crown at 12 points to 12 itself, so there the top points to the front of the watch.
+ * `axis` is the way the crown points, in the model's axes (x to 3 o'clock, y to 12, z out of the dial).
+ */
+export function crownUp(axis) {
+  const u = new THREE.Vector3(...axis).normalize(), up = new THREE.Vector3(0, 1, 0).addScaledVector(u, -u.y);
+  if (up.length() < 0.35) up.set(0, 0, 1).addScaledVector(u, -u.z);
+  return up.normalize().toArray().map((v) => v + 0); // never a minus zero
+}
+/** The flat end of a crown: [radius of the end disc, how far it starts below the tip], per style, for a crown of radius r. */
+export function crownCap(style, r) {
+  if (style === 'onion') return [r * 0.55, 0.62];
+  if (style === 'conical') return [r * 0.925, 0.14];
+  return [r * 0.7, 0.38];
+}
+
+/** Where every mark of the last watch built was laid: for the geometric checks (test/personal.test.js). */
+export const laid = [];
 
 /**
  * Lay every mark and the back engraving on the built watch.
- * env: { d, x, root, bag, texture, texSize, zBack, zCrown, zFlank, crownDeg, ctx } where ctx is the colour context of markLook.
+ * env: { d, x, root, bag, texture, texSize, zBack, zCrown, zFlank, crownDeg, crown: { group, length, r, style, metal }, ctx }
+ * where ctx is the colour context of markLook.
  */
 export function addPersonal(env) {
-  const { d, x, root, bag, texture, texSize = 2048, zBack, zCrown, zFlank, crownDeg, ctx = {} } = env;
+  const { d, x, root, bag, texture, texSize = 2048, zBack, zFlank, ctx = {} } = env;
   const P = x.personal, fr = P.frame, image = d.markImage ? load(d.markImage) : null;
   const items = backItems(d, x);
+  laid.length = 0;
   if (!P.marks.some((p) => p.ok) && !items.length) return;
   root.updateMatrixWorld(true);
   const group = new THREE.Group(); group.userData.personal = true; group.userData.moving = true; // kept as it is, never merged
   const density = texSize >= 4096 ? 110 : 60, cap = texSize >= 4096 ? 4096 : 2048;
-  const skin = (wmm, hmm, draw) => {
-    const k = Math.min(density, cap / Math.max(wmm, hmm)), cv = document.createElement('canvas');
-    cv.width = Math.max(8, Math.ceil(wmm * k)); cv.height = Math.max(8, Math.ceil(hmm * k));
-    const g = cv.getContext('2d');
-    g.setTransform(k, 0, 0, k, cv.width / 2, cv.height / 2);
-    draw(g);
-    const map = texture(bag, cv, { wrap: false, srgb: true });
-    const mat = new THREE.MeshStandardMaterial({ map, transparent: true, depthWrite: false, roughness: 0.42, metalness: 0.15, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 });
+  /**
+   * A skin `wmm` by `hmm`: `draw(g, tone)` paints it twice with the same shapes, once in colour and once as heights
+   * (tone(look) gives the colour to use: the real one, or how high the surface stands there).
+   */
+  const skin = (wmm, hmm, draw, { metal = false, rough = 0.42 } = {}) => {
+    const k = Math.min(Math.max(density, 900 / Math.max(wmm, hmm)), cap / Math.max(wmm, hmm)); // a small skin is still sharp when looked at closely
+    const sheet = () => { const cv = document.createElement('canvas'); cv.width = Math.max(8, Math.ceil(wmm * k)); cv.height = Math.max(8, Math.ceil(hmm * k)); const g = cv.getContext('2d'); return [cv, g]; };
+    const [cv, g] = sheet(); g.setTransform(k, 0, 0, k, cv.width / 2, cv.height / 2);
+    draw(g, false);
+    const [bv, b] = sheet();
+    b.fillStyle = '#808080'; b.fillRect(0, 0, bv.width, bv.height);
+    b.setTransform(k, 0, 0, k, bv.width / 2, bv.height / 2);
+    try { b.filter = `blur(${Math.max(0.6, 0.03 * k).toFixed(2)}px)`; } catch { /* no soft edge then */ }
+    draw(b, true);
+    const map = texture(bag, cv, { wrap: false, srgb: true }), bumpMap = texture(bag, bv, { wrap: false, srgb: false });
+    const mat = new THREE.MeshStandardMaterial({ map, bumpMap, bumpScale: 1.6, transparent: true, depthWrite: false, roughness: rough, metalness: metal ? 0.8 : 0.12, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 });
     bag.push(mat);
     return mat;
   };
-  const lay = (geometry, material, place, basis) => {
-    const m = new THREE.Mesh(geometry, material);
-    m.castShadow = false; m.receiveShadow = false; m.renderOrder = 2;
+  /** The colours of one mark: its real colour, or its height (dark is sunk, light is raised, mid grey is level). */
+  const tones = (look, heights) => (heights ? (look.relief === 'sunk' ? '#101010' : look.relief === 'raised' ? '#f0f0f0' : '#808080') : look.fill);
+  /**
+   * One mark painted as it is made. A cut shows the far wall of the cut catching the light as a hair-fine bright edge
+   * inside its outline, so it reads as sunk from straight on as well; a raised mark has no painted edge at all.
+   */
+  const cut = (g, p, look, heights, o = {}) => {
+    const size = p.kind === 'text' ? p.letter : Math.max(p.w, p.h) / 2.2, e = Math.min(0.022, size * 0.014);
+    const sunk = !heights && look.relief === 'sunk' && look.lip && !o.outline, at = (k) => ({ ...o, x: (o.x ?? 0) + e * k, y: (o.y ?? 0) + e * k });
+    if (sunk) shape(g, p, look.lip, { ...at(1), alpha: look.lipAlpha ?? 0.55 });
+    const m = sunk ? g.getTransform?.() : null, w = g.canvas?.width, h = g.canvas?.height;
+    if (!m || !(w > 1) || !(h > 1)) return shape(g, p, tones(look, heights), o);
+    // the near wall of the cut lies in its own shadow: the floor is the cut's colour, the band under the near edge is darker
+    const own = document.createElement('canvas'); own.width = w; own.height = h;
+    const t = own.getContext('2d');
+    t.setTransform(m);
+    shape(t, p, shade(look.fill, '#000000', 0.5), o);
+    t.globalCompositeOperation = 'source-atop';
+    shape(t, p, look.fill, at(1.6));
+    g.save(); g.setTransform(1, 0, 0, 1, 0, 0); g.drawImage(own, 0, 0); g.restore();
+  };
+  const add = (mesh, part) => { mesh.castShadow = false; mesh.receiveShadow = false; mesh.renderOrder = 2; if (part) mesh.userData.part = part; group.add(mesh); return mesh; };
+  const flat = (w, h, material, at, basis, part) => {
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), material);
     if (basis) m.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(...basis.map((v) => new THREE.Vector3(...v))));
-    m.position.set(...place);
-    group.add(m);
-    return m;
+    m.position.set(...at);
+    return add(m, part);
+  };
+  /**
+   * A skin wrapped over the model: a grid whose every point is dropped along -Z of `basis` onto the surface under it.
+   * A point with nothing near under it (more than `reach` away from the flat sheet) stays on the sheet.
+   */
+  const drape = (w, h, material, at, basis, { cols = 14, rows = 6, reach = 1.5, lift = 0.03 } = {}, part) => {
+    const [X, Y, Z] = basis.map((v) => new THREE.Vector3(...v)), C = new THREE.Vector3(...at);
+    const geo = new THREE.PlaneGeometry(w, h, cols, rows), pos = geo.attributes.position, q = new THREE.Vector3();
+    for (let i = 0; i < pos.count; i++) {
+      q.copy(C).addScaledVector(X, pos.getX(i)).addScaledVector(Y, pos.getY(i));
+      const hit = touch(root, q.clone().addScaledVector(Z, 25).toArray(), Z.clone().negate().toArray());
+      const off = hit ? hit.clone().sub(q).dot(Z) : 0;
+      if (hit && Math.abs(off) <= reach) q.addScaledVector(Z, off);
+      q.addScaledVector(Z, lift);
+      pos.setXYZ(i, q.x, q.y, q.z);
+    }
+    geo.computeVertexNormals();
+    return add(new THREE.Mesh(geo, material), part);
+  };
+  /** Note where a mark was laid, and how it sits on what carries it: the gap to the surface under its centre, and the angle to that surface. */
+  const note = (p, centre, normal, extra = {}) => {
+    const n = new THREE.Vector3(...normal).normalize(), c = new THREE.Vector3(...centre);
+    const hit = strike(root, c.clone().addScaledVector(n, extra.from ?? 6).toArray(), n.clone().negate().toArray());
+    let gap = null, tilt = null;
+    if (hit) {
+      gap = c.clone().sub(hit.point).dot(n);
+      const fn = hit.face?.normal?.clone().transformDirection(hit.object.matrixWorld);
+      if (fn) tilt = (Math.acos(Math.min(1, Math.abs(fn.dot(n)))) * 180) / Math.PI;
+    }
+    laid.push({ index: p.index, place: p.place, centre: c.toArray(), normal: n.toArray(), gap, tilt, host: hit ? partTag(hit.object) : null, ...extra });
   };
   const top = (px, py, fallback, highest) => { const hit = touch(root, [px, py, 40], [0, 0, -1]); return hit ? Math.min(hit.z, highest) : fallback; };
 
   for (const p of P.marks) {
     if (!p.ok) continue;
     const look = markLook(d, p, ctx);
-    if (p.view === 'front') {
-      const onDial = !['bezel', 'ring'].includes(p.place), arc = p.arc;
-      const w = arc ? 2 * (arc.r + p.h + 0.6) : Math.max(p.w, look.plate?.w ?? 0) + 1.6, h = arc ? w : Math.max(p.h * 1.8, look.plate?.h ?? 0) + 1.4;
-      const cx = arc ? 0 : p.x, cy = arc ? 0 : p.y;
-      // the highest point of the surface under the mark, so no part of it is buried
-      const reach = arc ? [[p.x, p.y]] : [[p.x, p.y], [p.x - p.w / 2, p.y], [p.x + p.w / 2, p.y]];
-      const limit = onDial ? 0.22 : 20, zs = reach.map(([sx, sy]) => top(sx, -sy, onDial ? 0.02 : 0.4, limit));
-      const z = Math.max(...zs) + (look.plate ? 0.06 : 0.035);
-      const mat = skin(w, h, (g) => {
-        if (p.place === 'bezel' && d.engravingMotif !== 'none' && d.engravingOn.includes('bezel')) {
-          // a plain reserve, so the decorative engraving never runs under the mark
-          g.strokeStyle = ctx.metal ?? '#c9ccd3'; g.lineWidth = p.h + 0.5; g.lineCap = 'round'; g.beginPath();
-          if (arc) { const mid = arc.top ? -Math.PI / 2 : Math.PI / 2, half = p.w / arc.r / 2 + 0.09; g.arc(0, 0, arc.r, mid - half, mid + half); } else { g.moveTo(-p.w / 2 - 0.4, 0); g.lineTo(p.w / 2 + 0.4, 0); }
-          g.stroke();
+    if (p.view === 'front' && p.arc) {
+      // the bezel and the chapter ring: a patch wrapped over the ring where the letters run
+      const r = p.arc.r, half = Math.min(1.4, p.w / r / 2 + 0.18), out = r + p.h, inn = (r - p.h) * Math.cos(half);
+      const w = 2 * out * Math.sin(Math.min(half, Math.PI / 2)) + 0.6, h = out - inn + 0.6, mid = (out + inn) / 2, sy = p.arc.top ? -1 : 1; // the patch centre, in the drawing's y (down)
+      const reserve = p.place === 'bezel' && d.engravingMotif !== 'none' && d.engravingOn.includes('bezel');
+      const arc = { ...p.arc, cx: 0, cy: -sy * mid };
+      const mat = skin(w, h, (g, heights) => {
+        if (reserve) { // a plain reserve, so the decorative engraving never runs under the mark
+          g.strokeStyle = heights ? '#808080' : ctx.metal ?? '#c9ccd3'; g.lineWidth = p.h + 0.5; g.lineCap = 'round'; g.beginPath();
+          const at = p.arc.top ? -Math.PI / 2 : Math.PI / 2, span = p.w / r / 2 + 0.09; g.arc(0, arc.cy, r, at - span, at + span); g.stroke();
         }
-        if (look.plate) plate(g, look, 0, 0);
-        paint(g, p, look, { x: arc ? p.x : 0, y: arc ? p.y : 0, arc, image });
-      });
-      lay(new THREE.PlaneGeometry(w, h), mat, [cx, -cy, z]);
+        cut(g, p, look, heights, { arc, image, outline: look.outline });
+      }, { metal: p.place === 'bezel' });
+      const z0 = top(0, -sy * r, 0.4, 20);
+      drape(w, h, mat, [0, -sy * mid, z0], [[1, 0, 0], [0, 1, 0], [0, 0, 1]], { cols: 18, rows: 5, reach: 2 }, p.place === 'bezel' ? 'bezel' : 'dial');
+      note(p, [0, -sy * r, top(0, -sy * r, z0, 20) + 0.03], [0, 0, 1], { wrapped: true });
+    } else if (p.place === 'bezel') {
+      // a straight run on the bezel of a shaped case: wrapped over the metal under it
+      const w = p.w + 1, h = p.h * 1.5 + 0.5, z0 = top(p.x, -p.y, 0.4, 20);
+      const mat = skin(w, h, (g, heights) => cut(g, p, look, heights, { image, outline: look.outline }), { metal: true });
+      drape(w, h, mat, [p.x, -p.y, z0], [[1, 0, 0], [0, 1, 0], [0, 0, 1]], { cols: 12, rows: 4, reach: 1.2 }, 'bezel');
+      note(p, [p.x, -p.y, z0 + 0.03], [0, 0, 1], { wrapped: true });
+    } else if (p.view === 'front') {
+      const glass = p.technique === 'glass';
+      const cx = p.arms ? 0 : p.x, w = p.arms ? 2 * p.arms.R + 1 : Math.max(p.bw ?? p.w, look.plate?.w ?? 0) + 1.6, h = Math.max(p.bh ?? p.h * 1.5, look.plate?.h ?? 0, p.h * 1.5) + 1.4;
+      // the highest point of the surface under the mark, so no part of it is buried
+      const reach = [[p.x, p.y], [p.x - p.w / 2, p.y], [p.x + p.w / 2, p.y]];
+      let z = Math.max(...reach.map(([sx, sy]) => top(sx, -sy, 0.02, 0.22))) + (look.plate ? 0.05 : 0.03);
+      if (glass) {
+        // under the glass: just beneath the crystal, above the hands
+        const lid = strike(root, [p.x, -p.y, 0.2], [0, 0, 1], (o) => partTag(o) === 'crystal');
+        z = lid ? lid.point.z - 0.05 : 1.4;
+      }
+      const mat = skin(w, h, (g, heights) => {
+        if (look.plate) { const outline = plate(g, look, p.x - cx, 0, p.rot); if (heights) { g.save(); if (p.rot) g.rotate((p.rot * Math.PI) / 180); g.fillStyle = '#b8b8b8'; g.fill(outline); g.restore(); } }
+        if (p.arms) arms(g, p, heights ? '#e0e0e0' : look.fill, cx);
+        cut(g, p, look, heights, { x: p.x - cx, y: 0, image, rot: p.rot, outline: look.outline, alpha: heights ? 1 : look.opacity ?? 1 });
+      }, { metal: look.metalHost || p.technique === 'applied', rough: glass ? 0.6 : 0.4 });
+      flat(w, h, mat, [cx, -p.y, z], null, glass ? 'crystal' : fr.skel ? 'movement' : 'dial');
+      if (!glass) note(p, [p.x, -p.y, z], [0, 0, 1], { flat: true });
+      else laid.push({ index: p.index, place: p.place, centre: [p.x, -p.y, z], normal: [0, 0, 1], gap: 0, tilt: 0, host: 'crystal' });
     } else if (p.place === 'flank') {
       const w = p.w + 1.2, h = Math.max(p.h * 1.8, 1.2) + 0.3;
-      const mat = skin(w, h, (g) => paint(g, p, look, { image }));
-      const outs = [-p.w / 2, 0, p.w / 2].map((py) => touch(root, [-80, py, zFlank], [1, 0, 0])?.x).filter((v) => v != null);
-      if (d.caseShape === 'round' && outs.length) {
-        const R = Math.abs(touch(root, [-80, 0, zFlank], [1, 0, 0])?.x ?? fr.A) + 0.035, sweep = w / R;
-        const geo = new THREE.CylinderGeometry(R, R, h, 32, 1, true, Math.PI * 1.5 - sweep / 2, sweep).rotateX(Math.PI / 2);
-        lay(geo, mat, [0, 0, zFlank]);
+      const reserve = d.engravingMotif !== 'none' && d.engravingOn.startsWith('case');
+      const mat = skin(w, h, (g, heights) => {
+        if (reserve) { g.fillStyle = heights ? '#808080' : ctx.metal ?? '#c9ccd3'; g.beginPath(); if (g.roundRect) g.roundRect(-p.w / 2 - 0.4, -p.h / 2 - 0.2, p.w + 0.8, p.h + 0.4, p.h / 2); else g.rect(-p.w / 2 - 0.4, -p.h / 2 - 0.2, p.w + 0.8, p.h + 0.4); g.fill(); }
+        cut(g, p, look, heights, { image, outline: look.outline });
+      }, { metal: true });
+      const edge = touch(root, [-80, 0, zFlank], [1, 0, 0]);
+      if (d.caseShape === 'round' && edge) {
+        const R = Math.abs(edge.x) + 0.03, sweep = w / R;
+        add(new THREE.Mesh(new THREE.CylinderGeometry(R, R, h, 32, 1, true, Math.PI * 1.5 - sweep / 2, sweep).rotateX(Math.PI / 2), mat), 'case').position.set(0, 0, zFlank);
+        note(p, [-R, 0, zFlank], [-1, 0, 0]);
       } else {
-        const xOut = (outs.length ? Math.min(...outs) : -fr.A) - 0.035;
-        lay(new THREE.PlaneGeometry(w, h), mat, [xOut, 0, zFlank], [[0, -1, 0], [0, 0, 1], [-1, 0, 0]]);
+        const xOut = edge ? edge.x : -fr.A;
+        drape(w, h, mat, [xOut, 0, zFlank], [[0, -1, 0], [0, 0, 1], [-1, 0, 0]], { cols: 18, rows: 2, reach: 2.5 }, 'case');
+        note(p, [xOut - 0.03, 0, zFlank], [-1, 0, 0], { wrapped: true });
       }
-    } else if (p.place === 'crown') {
-      const a = (crownDeg * Math.PI) / 180, u = [Math.sin(a), Math.cos(a), 0];
-      // the crown is turned on its axis, so a ray dead on the axis slips through its centre: aim a little beside it
-      const hit = touch(root, [u[0] * 80, u[1] * 80, zCrown + 0.4], [-u[0], -u[1], 0]);
-      if (!hit) continue;
-      const side = Math.max(p.w, p.h) * 1.8 + 0.6;
-      const mat = skin(side, side, (g) => paint(g, p, look, { image }));
-      lay(new THREE.PlaneGeometry(side, side), mat, [hit.x + u[0] * 0.12, hit.y + u[1] * 0.12, zCrown], [[-u[1], u[0], 0], [0, 0, 1], u]);
+    } else if (p.place === 'crown' && env.crown?.group) {
+      // the end of the crown: a small flat polished disc, as a signed crown has, and the mark cut into it, centred on the crown's own axis
+      const { group: cg, length, r, style, metal } = env.crown;
+      cg.updateMatrixWorld(true);
+      const [capR, drop] = crownCap(style, r);
+      const disc = new THREE.Mesh(new THREE.CylinderGeometry(capR, capR, drop + 0.04, 48).rotateX(Math.PI / 2), metal);
+      disc.position.set(0, 0, length - drop / 2 + 0.02); disc.userData.part = 'crown'; disc.userData.crownCap = true; disc.castShadow = true;
+      disc.applyMatrix4(cg.matrixWorld); // the crown's own group may have been merged away: the disc is set in the watch's axes
+      root.add(disc); disc.updateMatrixWorld(true);
+      const axis = new THREE.Vector3(0, 0, 1).transformDirection(cg.matrixWorld), tip = new THREE.Vector3(0, 0, length + 0.04).applyMatrix4(cg.matrixWorld);
+      const up = new THREE.Vector3(...crownUp(axis.toArray())), right = up.clone().cross(axis).normalize();
+      const side = 2 * capR;
+      const mat = skin(side, side, (g, heights) => cut(g, p, { ...look, relief: 'sunk' }, heights, { image, outline: look.outline }), { metal: true, rough: 0.5 });
+      const at = tip.clone().addScaledVector(axis, 0.012);
+      flat(side, side, mat, at.toArray(), [right.toArray(), up.toArray(), axis.toArray()], 'crown');
+      note(p, at.toArray(), axis.toArray(), { from: 0.4, up: up.toArray(), axis: axis.toArray(), capR, size: Math.max(p.w, p.h), offAxis: at.clone().sub(cg.getWorldPosition(new THREE.Vector3())).cross(axis).length() });
     }
   }
 
   if (items.length) {
-    // the back: the words exactly as written, and any mark with them, on one skin (seen from behind, so x runs the other way)
-    const side = 2 * (Math.min(fr.A, fr.B) - 3.1), ink = metalInk(d, true);
-    const mat = skin(side, side, (g) => {
+    // the back: the words exactly as written, and any mark with them, on one skin wrapped over the back (seen from behind, so x runs the other way)
+    const side = 2 * (Math.min(fr.A, fr.B) - 3.1);
+    const words = { fill: markLook(d, { place: 'back', technique: 'engraved', color: 'auto' }, ctx).fill, relief: 'sunk' };
+    const mat = skin(side, side, (g, heights) => {
       for (const it of items) {
-        if (it.p) paint(g, it.p, markLook(d, it.p, ctx), { x: 0, y: it.y, arc: it.arc, image });
-        else paint(g, { kind: 'text', text: it.text, font: it.font, letter: it.h }, { fill: ink.fill, lip: ink.lip, shadow: false }, { x: 0, y: it.y, arc: it.arc });
+        if (it.p) { const look = markLook(d, it.p, ctx); cut(g, it.p, look, heights, { x: it.x ?? 0, y: it.y, arc: it.arc, image, rot: it.rot ?? 0, outline: look.outline }); }
+        else shape(g, { kind: 'text', text: it.text, font: it.font, letter: it.h }, tones(words, heights), { x: 0, y: it.y, arc: it.arc });
       }
-    });
-    lay(new THREE.PlaneGeometry(side, side), mat, [0, 0, zBack - 0.045], [[-1, 0, 0], [0, 1, 0], [0, 0, -1]]);
+    }, { metal: true, rough: 0.5 });
+    drape(side, side, mat, [0, 0, zBack], [[-1, 0, 0], [0, 1, 0], [0, 0, -1]], { cols: 20, rows: 20, reach: 0.7, lift: 0.035 }, 'case');
+    for (const it of items) if (it.p) { const px = -(it.x ?? 0), py = -it.y, hit = touch(root, [px, py, zBack - 20], [0, 0, 1]); note(it.p, [px, py, (hit && Math.abs(hit.z - zBack) < 0.7 ? hit.z : zBack) - 0.035], [0, 0, -1], { wrapped: true }); }
   }
   root.add(group);
 }

@@ -60,7 +60,22 @@ function serverBackend(serverAi, googleClientId, canVisualise) {
     loginWithGoogle: async ({ credential, role, name, workshop, country, bio, password } = {}) => seen(
       (await http('api/google', { credential, role, name, workshop, country, bio, password })).user,
     ),
-    updateProfile: async ({ name, workshop, country, bio } = {}) => http('api/profile', { name, workshop, country, bio }),
+    updateProfile: async ({ name, workshop, country, bio, specialities, years, availability } = {}) => http('api/profile', { name, workshop, country, bio, specialities, years, availability }),
+    portfolio: {
+      list: async () => http('api/profile/portfolio'),
+      add: async (upload, caption) => http('api/profile/portfolio', { upload, caption }),
+      remove: async (id) => http('api/profile/portfolio/remove', { id }),
+    },
+    // A watchmaker's payout account with the payment provider: {url, ready}. `url` is the provider's own page, or null.
+    payoutLink: async () => http('api/payouts/link', {}),
+    orders: orderCalls((id, action, body = {}) => http(`api/orders/${encodeURIComponent(id)}/${action}`, body)),
+    // Trait's own account.
+    owner: {
+      overview: async () => http('api/owner'),
+      order: async (id) => http(`api/owner/orders/${encodeURIComponent(id)}`),
+      resolve: async (id, body) => http(`api/owner/orders/${encodeURIComponent(id)}/resolve`, body),
+      verify: async (makerId, approve = true) => http(`api/owner/makers/${encodeURIComponent(makerId)}/verify`, { approve }),
+    },
     designs: {
       list: async () => http('api/designs'),
       save: async (body) => http('api/designs', body),
@@ -74,10 +89,9 @@ function serverBackend(serverAi, googleClientId, canVisualise) {
       get: async (id) => http(at(id)),
       quote: async (id, body) => http(at(id, '/quotes'), body),
       accept: async (id, quoteId) => http(at(id, '/accept'), { quoteId }),
-      advance: async (id, stage) => http(at(id, '/advance'), { stage }),
       setOffersFrom: async (id, offersFrom) => http(at(id, '/region'), { offersFrom }),
       messages: async (id, makerId) => http(at(id, `/messages${makerId ? `?maker=${encodeURIComponent(makerId)}` : ''}`)),
-      send: async (id, text, makerId) => http(at(id, '/messages'), { text, makerId }),
+      send: async (id, text, makerId, photos) => http(at(id, '/messages'), { text, makerId, photos }),
     },
     // Verified watchmakers by country: {total, countries:{CH:2,…}}. Counts only.
     makerCounts: async () => http('api/makers'),
@@ -85,6 +99,21 @@ function serverBackend(serverAi, googleClientId, canVisualise) {
     // Photo view: -> {id, url, cached}. `url` is private to the signed-in user.
     canVisualise,
     visualise: async ({ design, reference } = {}) => http('api/visualise', { design, reference }),
+  };
+}
+
+/** The calls of an order, the same in both homes. `post(id, action, body)` returns the commission as the caller may see it. */
+function orderCalls(post) {
+  return {
+    step: async (id, body) => post(id, 'step', body), // watchmaker: {notes, photos, done, readings, shipping}
+    review: async (id, body) => post(id, 'review', body), // client: {approve:true} or {note}
+    deliver: async (id) => post(id, 'deliver'),
+    pay: async (id, paymentId) => post(id, 'pay', { paymentId }), // -> {paid:true, commission} or {url}
+    change: async (id, body) => post(id, 'change', body), // {text, price?, weeks?}
+    answer: async (id, changeId, body) => post(id, 'answer', { ...body, changeId }),
+    cancel: async (id, reason) => post(id, 'cancel', { reason }),
+    dispute: async (id, reason) => post(id, 'dispute', { reason }),
+    read: async (id, makerId) => post(id, 'read', { makerId }),
   };
 }
 
@@ -111,7 +140,16 @@ function demoBackend() {
     Object.defineProperty(db, 'openMakers', { value: true }); // never stored; clients are told these are demo watchmakers, not verified ones
     return db;
   };
+  /** The demo's payment provider: nothing moves. Releases and refunds are "sent" at once, and paid out a little later. */
+  const settle = (db) => {
+    for (const op of market.moneyOps(db)) {
+      if (op.kind === 'payout' && Date.now() - Date.parse(op.releasedAt) < 20_000) continue;
+      market.confirmOp(db, op, `demo_${op.kind}`);
+    }
+    if (Array.isArray(db.audit) && db.audit.length > 200) db.audit.splice(0, db.audit.length - 200); // browser storage is small
+  };
   const commit = (db) => {
+    settle(db);
     if (!disk) { memory = db; return; }
     try { disk.setItem(KEY, JSON.stringify(db)); } catch {
       throw new Error('This browser’s storage is full, so that could not be kept in the demo.');
@@ -130,12 +168,18 @@ function demoBackend() {
   };
   const user = (db) => db.users.find((u) => u.id === current()) ?? null;
 
-  const read = async (fn, ...args) => { const db = load(); return fn(db, user(db), ...args); };
+  // Time passing (the delivery auto-confirm, payouts) is noticed whenever something is read.
+  const read = async (fn, ...args) => {
+    const db = load();
+    if (market.sweep(db) || market.moneyOps(db).some((op) => op.kind !== 'payout' || Date.now() - Date.parse(op.releasedAt) >= 20_000)) commit(db);
+    return fn(db, user(db), ...args);
+  };
   const write = async (fn, ...args) => { const db = load(); const out = fn(db, user(db), ...args); commit(db); return out; };
 
   // No passwords or emails are asked for or kept: a demo identity is a role, a name and a workshop.
   const enter = async (body) => {
-    const { role, name, workshop, country, bio } = market.profile(body);
+    // The demo has no real Trait account: anyone may look at the owner's page, and it is labelled as a demo.
+    const { role, name, workshop, country, bio } = body?.role === 'owner' ? { role: 'owner', name: 'Trait (demo)', workshop: '', country: '', bio: '' } : market.profile(body);
     const db = load();
     let found = db.users.find((u) => u.role === role && u.name === name && u.workshop === workshop);
     if (!found) {
@@ -161,6 +205,33 @@ function demoBackend() {
     googleNonce: noGoogle,
     loginWithGoogle: noGoogle,
     updateProfile: async (body) => write(market.updateProfile, body),
+    portfolio: {
+      list: async () => read(market.listPortfolio),
+      add: async (upload, caption) => write(market.addPortfolio, { upload, caption }),
+      remove: async (id) => write(market.removePortfolio, id),
+    },
+    payoutLink: async () => ({ url: null, ready: true }),
+    orders: orderCalls(async (id, action, body = {}) => {
+      if (action === 'pay') {
+        return write((db, me) => {
+          const due = market.checkout(db, me, id, body.paymentId);
+          market.recordPaid(db, due.orderId, due.paymentId, { amount: due.amount, currency: due.currency, ref: `demo_pay_${market.uid()}` });
+          return { paid: true, commission: market.getCommission(db, me, id) };
+        });
+      }
+      const [fn, ...args] = {
+        step: [market.postStep, id, body], review: [market.reviewStep, id, body], deliver: [market.confirmDelivery, id],
+        change: [market.proposeChange, id, body], answer: [market.answerChange, id, body.changeId, body],
+        cancel: [market.cancelOrder, id, body.reason], dispute: [market.openDispute, id, body.reason], read: [market.markRead, id, body.makerId || undefined],
+      }[action];
+      return write(fn, ...args);
+    }),
+    owner: {
+      overview: async () => read(market.ownerOverview),
+      order: async (id) => read(market.ownerOrder, id),
+      resolve: async (id, body) => write(market.resolveDispute, id, body),
+      verify: async () => { throw new Error('Nobody is verified in the demo.'); },
+    },
     me: async () => market.publicUser(user(load())),
     register: enter,
     login: enter,
@@ -178,10 +249,9 @@ function demoBackend() {
       get: async (id) => read(market.getCommission, id),
       quote: async (id, body) => write(market.quoteCommission, id, body),
       accept: async (id, quoteId) => write(market.acceptQuote, id, quoteId),
-      advance: async (id, stage) => write(market.advanceCommission, id, stage),
       setOffersFrom: async (id, offersFrom) => write(market.setOffersFrom, id, offersFrom),
       messages: async (id, makerId) => read(market.listMessages, id, makerId),
-      send: async (id, text, makerId) => write(market.sendMessage, id, text, makerId),
+      send: async (id, text, makerId, photos) => write(market.sendMessage, id, text, makerId, photos),
     },
     makerCounts: async () => market.makerCounts(load()),
     upload: async (dataUrl) => {
@@ -191,9 +261,9 @@ function demoBackend() {
       return write((db, me) => {
         market.assertCanUpload(db, me);
         // Browser storage is tiny: drop older images that no commission shows.
-        const used = new Set(db.commissions.map((c) => c.referenceId));
+        const used = market.usedUploads(db);
         const spare = db.uploads.filter((u) => !used.has(u.id));
-        const drop = new Set(spare.slice(0, Math.max(0, spare.length - 2)));
+        const drop = new Set(spare.slice(0, Math.max(0, spare.length - market.RULES.maxPhotos)));
         db.uploads = db.uploads.filter((u) => !drop.has(u));
         return market.addUpload(db, me, { mime, size, url });
       });
@@ -203,12 +273,12 @@ function demoBackend() {
 
 /** Re-draw a large picture smaller, where the browser can. Otherwise keep it as it is. */
 async function shrink(dataUrl) {
-  if (dataUrl.length < 300_000 || !globalThis.document || !globalThis.Image) return dataUrl;
+  if (dataUrl.length < 120_000 || !globalThis.document || !globalThis.Image) return dataUrl;
   try {
     const img = new Image();
     img.src = dataUrl;
     await img.decode();
-    const scale = Math.min(1, 1000 / Math.max(img.width, img.height));
+    const scale = Math.min(1, 720 / Math.max(img.width, img.height));
     const canvas = document.createElement('canvas');
     canvas.width = Math.max(1, Math.round(img.width * scale));
     canvas.height = Math.max(1, Math.round(img.height * scale));
@@ -216,7 +286,7 @@ async function shrink(dataUrl) {
     pen.fillStyle = '#fff'; // JPEG has no transparency
     pen.fillRect(0, 0, canvas.width, canvas.height);
     pen.drawImage(img, 0, 0, canvas.width, canvas.height);
-    const small = canvas.toDataURL('image/jpeg', 0.82);
+    const small = canvas.toDataURL('image/jpeg', 0.72);
     return small.length < dataUrl.length ? small : dataUrl;
   } catch {
     return dataUrl;

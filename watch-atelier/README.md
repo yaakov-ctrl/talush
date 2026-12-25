@@ -15,7 +15,7 @@ The designer uses Claude: set `ANTHROPIC_API_KEY` for the server, or open the sh
 - Dimensions come from catalogue and secondary sources and need checking against current drawings.
 - Drawings are to scale but schematic, not photographs.
 - Google sign-in has only been tested with a stand-in key, never with Google itself.
-- No payments, email verification or password reset. Data is stored in a JSON file (or in the browser for the preview); run one server process per data folder.
+- No real payments yet: orders run on the demo payment provider, labelled "Demo payment: no money moves" on every screen (see Orders and payments). No e-mail is sent, and there is no email verification or password reset. Data is stored in a JSON file (or in the browser for the preview); run one server process per data folder.
 
 ## Sign in with Google
 Off until you give the server an OAuth client ID. It never appears in the browser demo. Google renames these screens from time to time.
@@ -67,6 +67,24 @@ It is safe while the server runs (it writes `verified.json`, never `db.json`). S
 Clients are told, beside every offer: "Verified: Trait approved this watchmaker by hand before they could see designs or send offers." The script only records your approval, so the claim is as true as your check: confirm the person's identity, that the workshop exists and is in the country on their profile, and that they have made watches before, and keep a note of what you saw. With `OPEN_MAKERS=1` and in the browser demo nobody is shown as verified; offers are labelled "Demo watchmaker".
 
 Every watchmaker gives a country (list in `public/js/countries.js`). A client can ask for offers from chosen countries only (`offersFrom` on the commission); watchmakers elsewhere do not see it and cannot quote.
+
+## Orders and payments
+
+After a client accepts an offer, client and watchmaker share one order page: the same steps, photos, money and conversation, read from one record. The rules live in `public/js/market.js` (used by the server and by the browser demo); the server routes are in `server/orders.js`.
+
+Money rules as built: the client pays Trait, never the watchmaker. The deposit is paid on acceptance and released when the client approves the drawing. The second payment is paid, and released, after the client approves the movement and case. The final payment is paid after the client approves the final photos and released when the client confirms delivery, or 21 days after shipping (the only automatic release). A dispute freezes whatever is held until the owner decides. Trait's fee is taken from each release.
+
+| Setting | Meaning |
+| --- | --- |
+| `PAYMENT_PROVIDER` | `demo` (default: nothing moves) or `stripe`. Stripe is used only when both keys below are set. |
+| `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET` | Stripe keys. The webhook address is `/api/payments/webhook`. |
+| `PLATFORM_FEE_PERCENT` | Trait's fee, 0 to 50. The default of 10 is a placeholder: the owner decides. |
+| `OWNER_EMAIL`, `OWNER_PASSWORD` | Trait's own account (password of 12 characters or more). It opens the Owner page: watchmakers waiting for approval, disputes, late steps. Nobody can register with that address. |
+| `PUBLIC_URL` | The site's public address, for payment return links. |
+
+The Stripe code in `server/payments.js` (Connect, separate charges and transfers) was written from documentation and has never run against Stripe. Test it with Stripe test keys before any real use.
+
+E-mail is a stub: each mail that would be sent is written to `mail.log` in the data folder (never message text). Every order event is appended to `audit.log` there.
 
 ## Server settings
 The Claude designer needs a signed-in user. All settings are optional environment variables.

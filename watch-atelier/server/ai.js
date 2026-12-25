@@ -23,7 +23,8 @@ export function replySchema() {
     dialColor: string, strapColor: string, engraving: string, customWork: string,
     // the client's own words and marks (personal.js): the uploaded logo picture itself is never sent or returned
     engraving2: string, engraving3: string, marksAction: { type: 'string', enum: [KEEP, 'replace'] },
-    marks: { type: 'array', items: object({ ...Object.fromEntries(Object.entries(MARK_OPTIONS).map(([k, map]) => [k, { type: 'string', enum: Object.keys(map) }])), text: string }) },
+    // x, y: mm from the centre for a freely placed mark (0, 0: the usual spot); mm: letter height (0: by size); angle: degrees clockwise; tint: '#rrggbb' or ''
+    marks: { type: 'array', items: object({ ...Object.fromEntries(Object.entries(MARK_OPTIONS).map(([k, map]) => [k, { type: 'string', enum: Object.keys(map) }])), text: string, x: { type: 'number' }, y: { type: 'number' }, mm: { type: 'number' }, angle: { type: 'number' }, outline: { type: 'boolean' }, tint: string }) },
     caseDiameter: { type: 'number' }, dateWindow: text(['yes', 'no']),
     thicknessTarget: { type: 'number' }, // 0 for no limit, else the thickest the client accepts, in mm
   });

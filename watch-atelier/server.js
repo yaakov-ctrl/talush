@@ -8,6 +8,8 @@ import * as market from './public/js/market.js';
 import { VERIFIED_FILE } from './server/verify-maker.js';
 import { createGoogleVerifier } from './server/google.js';
 import { createVisualiser, designKey } from './server/imagegen.js';
+import { demoPayments, paymentsFromEnv } from './server/payments.js';
+import { createOrders } from './server/orders.js';
 
 const { MarketError } = market;
 const root = dirname(fileURLToPath(import.meta.url));
@@ -37,6 +39,7 @@ const DEFAULT_LIMITS = {
   registrations: 200, registrationsPerIp: 20, // per day: REGISTRATIONS_PER_DAY, REGISTRATIONS_PER_IP
   imagePerUser: 5, imageGlobal: 50, imageConcurrency: 2, // IMAGE_DAILY_PER_USER, IMAGE_DAILY_GLOBAL, IMAGE_CONCURRENCY
   rendersPerUser: 20, renderBytes: 1024 * 1024 * 1024, // stored pictures: RENDERS_PER_USER, RENDER_GLOBAL_BYTES
+  messages: 20, uploads: 20, pay: 10, // per minute: messages sent, photos stored, payments started
 };
 const ENV_LIMITS = {
   LOGIN_PER_EMAIL: 'loginPerEmail', DESIGN_DAILY_PER_USER: 'designPerUser', DESIGN_DAILY_GLOBAL: 'designGlobal',
@@ -157,6 +160,7 @@ function checkSameOrigin(req) {
 export async function createApp({
   dataFile = join(root, 'data', 'db.json'), uploadDir, designer = null, visualiser = null, limits = {},
   openMakers = false, trustProxy = 0, allowedHosts = [], googleClientId = '', fetchJwks,
+  payments = demoPayments(), feePercent = market.RULES.feePercent, ownerEmail = '', ownerPassword = '', publicUrl = '',
 } = {}) {
   const clientId = String(googleClientId ?? '').trim() || null;
   const verifyGoogle = clientId && createGoogleVerifier({ clientId, fetchJwks });
@@ -168,6 +172,9 @@ export async function createApp({
   const db = await loadDb(dataFile);
   if (!Array.isArray(db.renders)) db.renders = [];
   Object.defineProperty(db, 'openMakers', { value: openMakers }); // not enumerable, so never saved
+  // Orders: the fee and the payment provider are settings, and the audit trail goes to a file of its own. None is saved with the data.
+  Object.defineProperty(db, 'config', { value: { feePercent, provider: payments.name, requirePayout: payments.live === true, mail: false } });
+  Object.defineProperty(db, 'audit', { value: [], writable: true });
   const verifiedFile = join(dirname(dataFile), VERIFIED_FILE);
   let verifiedStamp = null;
   /** server/verify-maker.js writes its own file, so it never races with our saves of the data. */
@@ -197,6 +204,7 @@ export async function createApp({
   let designing = 0;
   const imageLimit = limiter(max.design);
   const picturing = new Map(); // owner and design hash -> the request in flight, so a double click pays once
+  const orders = createOrders({ db, save, dataDir: dirname(dataFile), payments, limiter, limits: max, ownerEmail, ownerPassword, hashPassword, publicUrl, syncVerified });
 
   const clientIp = (req) => (trustProxy > 0
     && String(req.headers['x-forwarded-for'] ?? '').split(',').map((v) => v.trim()).filter(Boolean).at(-trustProxy))
@@ -217,7 +225,7 @@ export async function createApp({
 
   /** Drop images no commission shows: old ones, and all but each user's newest few. */
   async function sweepUploads() {
-    const used = new Set(db.commissions.map((c) => c.referenceId));
+    const used = market.usedUploads(db); // reference photos, and photos in conversations, on milestones and on profiles
     const kept = new Map();
     const drop = new Set();
     for (const u of [...db.uploads].reverse()) {
@@ -267,7 +275,7 @@ export async function createApp({
     const salt = randomBytes(16).toString('hex');
     const hash = await hashPassword(password, salt);
     // Checked after hashing: nothing may interleave between this check and the insert.
-    if (db.users.some((u) => u.email === email)) throw new MarketError(409, 'An account with this email already exists');
+    if (db.users.some((u) => u.email === email) || orders.isOwnerEmail(email)) throw new MarketError(409, 'An account with this email already exists');
     return startSession(req, res, addUser(req, { ...profile, email, salt, hash }));
   }
 
@@ -485,6 +493,8 @@ export async function createApp({
       res.end(JSON.stringify(body));
     };
     const m = req.method;
+    // The payment provider's own call: proved by its signature, not by a cookie or an origin.
+    if (path === '/api/payments/webhook' && m === 'POST') return orders.webhook(req, res);
     if (m !== 'GET' && m !== 'POST') throw new MarketError(405, 'Method not allowed');
     if (m === 'POST') {
       checkSameOrigin(req);
@@ -498,6 +508,7 @@ export async function createApp({
       if (user) writeLimit(user.id);
       const out = fn(db, user, ...args);
       await save();
+      await orders.after(); // money instructions for the payment provider, then the audit trail
       return send(status, out);
     };
     let match;
@@ -546,7 +557,8 @@ export async function createApp({
     }
     // How many verified watchmakers there are in each country: counts only, so a client can choose where offers come from.
     if (path === '/api/makers' && m === 'GET') return send(200, market.makerCounts(db));
-    if ((match = path.match(/^\/api\/commissions\/([\w-]+)(?:\/(quotes|accept|advance|messages|region))?$/))) {
+    if (await orders.handle({ req, path, m, user, send, body, change })) return undefined;
+    if ((match = path.match(/^\/api\/commissions\/([\w-]+)(?:\/(quotes|accept|messages|region))?$/))) {
       const [, id, action] = match;
       if (m === 'GET' && !action) return send(200, market.getCommission(db, user, id));
       if (m === 'GET' && action === 'messages') return send(200, market.listMessages(db, user, id, query.get('maker') || undefined));
@@ -554,14 +566,15 @@ export async function createApp({
         const data = await body();
         if (action === 'quotes') return change(201, market.quoteCommission, id, data);
         if (action === 'accept') return change(200, market.acceptQuote, id, data.quoteId);
-        if (action === 'advance') return change(200, market.advanceCommission, id, data.stage);
         if (action === 'region') return change(200, market.setOffersFrom, id, data.offersFrom);
-        return change(201, market.sendMessage, id, data.text, data.makerId || undefined);
+        if (user) orders.messageLimit(user.id);
+        return change(201, market.sendMessage, id, data.text, data.makerId || undefined, data.photos);
       }
     }
     if (path === '/api/uploads' && m === 'POST') {
       if (!user) throw new MarketError(401, 'Please sign in');
       writeLimit(user.id);
+      orders.uploadLimit(user.id);
       return send(201, await upload(user, (await readBody(req, IMAGE_BODY)).dataUrl));
     }
     if ((match = path.match(/^\/api\/uploads\/([\w-]+)$/)) && m === 'GET') {
@@ -580,6 +593,10 @@ export async function createApp({
   await sweepUploads();
   const sweeper = setInterval(() => sweepUploads().catch((err) => console.error(err)), 10 * 60_000);
   sweeper.unref();
+  await orders.ensureOwner();
+  await orders.tick();
+  const ticker = setInterval(() => orders.tick().catch((err) => console.error(err)), 60_000); // auto-confirm, late alerts, payouts
+  ticker.unref();
 
   const server = createServer(async (req, res) => {
     try {
@@ -604,7 +621,8 @@ export async function createApp({
       res.end(JSON.stringify({ error: status === 500 ? 'Server error' : err.message, ...(err instanceof MarketError && err.code && { code: err.code }) }));
     }
   });
-  server.on('close', () => clearInterval(sweeper));
+  server.on('close', () => { clearInterval(sweeper); clearInterval(ticker); });
+  server.tick = () => orders.tick();
   return server;
 }
 
@@ -626,7 +644,12 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     if (!/^\d+$/.test(value) || (key === 'sessions' && Number(value) < 1)) throw new Error(`${name} must be a whole number`);
     limits[key] = Number(value);
   }
+  const paying = paymentsFromEnv();
+  const fee = process.env.PLATFORM_FEE_PERCENT;
+  if (fee !== undefined && fee !== '' && !(/^\d+(\.\d+)?$/.test(fee) && Number(fee) <= 50)) throw new Error('PLATFORM_FEE_PERCENT must be a number from 0 to 50');
+  console.log(`Payments: ${paying.note}. E-mail notifications: off (intended mail is written to mail.log in the data folder).`);
   const options = {
+    payments: paying.provider, ...(fee && { feePercent: Number(fee) }), ownerEmail: process.env.OWNER_EMAIL, ownerPassword: process.env.OWNER_PASSWORD, publicUrl: process.env.PUBLIC_URL,
     designer, visualiser, dataFile, limits, googleClientId: process.env.GOOGLE_CLIENT_ID, openMakers: process.env.OPEN_MAKERS === '1',
     trustProxy: Number(process.env.TRUST_PROXY) || 0, allowedHosts: [process.env.ALLOWED_HOSTS, process.env.RENDER_EXTERNAL_HOSTNAME].filter(Boolean).join(',').split(','),
   };

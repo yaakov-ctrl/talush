@@ -13,13 +13,21 @@ const luma = (hex) => { const [r, g, b] = rgb(hex); return (0.299 * r + 0.587 * 
 const stops = (list) => list.map(([o, col, op]) => `<stop offset="${o}" stop-color="${col}"${op == null ? '' : ` stop-opacity="${op}"`}/>`).join('');
 const SANS = "'Hanken Grotesk', Futura, sans-serif";
 const SERIF = "Newsreader, 'Frank Ruhl Libre', Garamond, serif";
-/** The three letterings. There is no script typeface on the site, so "script" is the italic of the house serif. */
+/**
+ * The letterings. There is no script typeface on the site, so "script" is the italic of the house serif.
+ * squeeze: the letters are drawn narrower; stencil: each letter is bridged by a fine gap; stacked: one letter above the other;
+ * ringed: the letters stand in a circle.
+ */
 export const LETTERING = {
   block: { family: SANS, weight: 600, style: 'normal', spacing: 0.06 },
   serif: { family: SERIF, weight: 500, style: 'normal', spacing: 0.02 },
   script: { family: SERIF, weight: 500, style: 'italic', spacing: 0 },
+  condensed: { family: SANS, weight: 600, style: 'normal', spacing: 0.04, squeeze: 0.7 },
+  stencil: { family: SANS, weight: 700, style: 'normal', spacing: 0.08, stencil: true },
+  stacked: { family: SERIF, weight: 500, style: 'normal', spacing: 0, stacked: true },
+  ringed: { family: SERIF, weight: 500, style: 'normal', spacing: 0.02, ringed: true },
 };
-const TONE = { silver: '#d5d8de', gilt: '#d8b566', black: '#1c1c22', white: '#f4f2ea', blue: '#27479c' };
+const TONE = { silver: '#d5d8de', gilt: '#d8b566', rose: '#d49a7a', black: '#1c1c22', white: '#f4f2ea', blue: '#27479c' };
 const BRIDGE = { rhodium: '#bfc3ca', gilt: '#cfa95a', rose: '#d0957a', black: '#3a3c44', blue: '#2a4a98' };
 const caseColor = (d) => (d.coating === 'dlc-black' ? '#2c2d32' : d.coating === 'pvd-gold' ? '#d2ad58' : d.coating === 'pvd-rose' ? '#d49a7a' : CASE_MATERIALS[d.caseMaterial].color);
 
@@ -37,66 +45,121 @@ export const inlineUserText = (markup) => String(markup).replace(/ data-t="([0-9
 /** The client's words of a drawing made by this file, read back from the markup (for tests and for the sheet). */
 export const userTexts = (markup) => [...String(markup).matchAll(/data-t="([0-9a-f-]+)"/g)].map((m) => String.fromCodePoint(...m[1].split('-').map((h) => parseInt(h, 16))));
 
+/** The layers one mark is painted in, back to front: [colour, dx, dy, opacity]. Shared with the 3D skins (personal3d.js). */
+export function markLayers(look, size) {
+  const k = Math.min(1, size / 1.6), out = [];
+  if (look.float) out.push(['#000000', 0.45, 0.6, 0.16]); // on the glass: its shadow falls well below it
+  if (look.lip) out.push([look.lip, 0.06 * k, 0.075 * k, look.lipAlpha ?? 0.6]); // the lit far edge of a cut
+  if (look.shadow) out.push(['#000000', 0.1 * k, 0.13 * k, 0.38]); // low relief: a short shadow
+  out.push([look.fill, 0, 0, look.opacity ?? 1]);
+  return out;
+}
+
 let serial = 0;
 /**
  * One mark as markup, centred on (x, y).
  * @param p a placement from derive(d).personal.marks (kind, text, symbol, font, letter, w, h)
- * @param o { x, y, fill, lip (a light edge for cut metal, or null), shadow (for applied metal), arc: {r, top, cx, cy}, image, inline, id }
+ * @param o { x, y, fill, lip, lipAlpha, shadow, float, opacity, outline, rot, arc: {r, top, cx, cy}, image, inline, id }
  */
 export function glyph(p, o) {
-  const { x, y, fill, lip = null, shadow = false, arc = null, inline = false } = o;
+  const { x, y, arc = null, inline = false, rot = 0 } = o;
   const id = o.id ?? `pm${++serial}`;
   let defs = '', body = '';
-  const layers = (make) => (lip ? make(lip, 0.07, 0.09, 0.9) : '') + (shadow ? make('#000', 0.12, 0.16, 0.4) : '') + make(fill, 0, 0, 1);
-  const textAt = (text, tx, ty, letter, font) => {
-    const L = LETTERING[font] ?? LETTERING.serif, size = f(letter / 0.7);
-    const attrs = `font-size="${size}" font-family="${L.family}" font-weight="${L.weight}" font-style="${L.style}" letter-spacing="${f(size * L.spacing)}" text-anchor="middle"`;
-    const say = inline ? `>${esc(text)}<` : ` data-t="${hex(text)}"><`;
+  const size = p.kind === 'text' ? p.letter : Math.max(p.w, p.h) / 2.2;
+  const layers = (make) => markLayers(o, size).map(([col, dx, dy, op]) => make(col, dx, dy, op)).join('');
+  const paint = (col, width) => (o.outline ? `fill="none" stroke="${col}" stroke-width="${f(width)}" stroke-linejoin="round"` : `fill="${col}"`);
+  const textAt = (text, tx, ty, letter, font, lone = false) => {
+    const L = LETTERING[font] ?? LETTERING.serif, px = f(letter / 0.7);
+    const attrs = `font-size="${px}" font-family="${L.family}" font-weight="${L.weight}" font-style="${L.style}" letter-spacing="${f(px * L.spacing)}" text-anchor="middle"`;
+    const say = (t) => (inline ? `>${esc(t)}<` : ` data-t="${hex(t)}"><`);
     if (arc) {
       // the baseline is offset so the letters sit centred on the arc's radius
       const cx = arc.cx ?? 0, cy = arc.cy ?? 0, r = arc.r + (arc.top ? -letter / 2 : letter / 2);
       defs += `<path id="${id}a" d="M ${f(cx - r)} ${f(cy)} A ${f(r)} ${f(r)} 0 0 ${arc.top ? 1 : 0} ${f(cx + r)} ${f(cy)}" fill="none"/>`;
-      return layers((col, dx, dy, op) => `<text ${attrs} fill="${col}" opacity="${op}"${dx ? ` transform="translate(${dx} ${dy})"` : ''}><textPath href="#${id}a" startOffset="50%"${say}/textPath></text>`);
+      return layers((col, dx, dy, op) => `<text ${attrs} ${paint(col, letter * 0.07)} opacity="${op}"${dx ? ` transform="translate(${f(dx)} ${f(dy)})"` : ''}><textPath href="#${id}a" startOffset="50%"${say(text)}/textPath></text>`);
     }
-    return layers((col, dx, dy, op) => `<text x="${f(tx + dx)}" y="${f(ty + dy + letter / 2)}" ${attrs} fill="${col}" opacity="${op}"${say}/text>`);
+    const chars = [...text];
+    if (L.stacked && !lone) {
+      const step = letter * 1.22, y0 = ty - ((chars.length - 1) * step) / 2;
+      return layers((col, dx, dy, op) => chars.map((ch, i) => `<text x="${f(tx + dx)}" y="${f(y0 + i * step + dy + letter / 2)}" ${attrs} ${paint(col, letter * 0.07)} opacity="${op}"${say(ch)}/text>`).join(''));
+    }
+    let mask = '', ring = '';
+    if (L.stencil && !lone) {
+      // a fine upright gap through each letter, as a stencil has
+      const w = chars.length * 1.05 * letter, bar = letter * 0.1, top = ty - letter * 1.5, tall = letter * 3;
+      const cuts = chars.map((_, i) => tx - w / 2 + (i + 0.5) * 1.05 * letter), edges = [tx - w, ...cuts.flatMap((c) => [c - bar / 2, c + bar / 2]), tx + w];
+      let strips = '';
+      for (let k = 0; k < edges.length; k += 2) strips += `<rect x="${f(edges[k])}" y="${f(top)}" width="${f(edges[k + 1] - edges[k])}" height="${f(tall)}"/>`;
+      defs += `<clipPath id="${id}s" clipPathUnits="userSpaceOnUse">${strips}</clipPath>`;
+      mask = ` clip-path="url(#${id}s)"`;
+    }
+    if (L.ringed && !lone) ring = layers((col, dx, dy, op) => `<circle cx="${f(tx + dx)}" cy="${f(ty + dy)}" r="${f(p.w / 2 - letter * 0.07)}" fill="none" stroke="${col}" stroke-width="${f(letter * 0.1)}" opacity="${op}"/>`);
+    const squeeze = L.squeeze && !lone ? [`<g transform="translate(${f(tx)} 0) scale(${L.squeeze} 1) translate(${f(-tx)} 0)">`, '</g>'] : ['', ''];
+    return ring + squeeze[0] + layers((col, dx, dy, op) => `<text x="${f(tx + dx)}" y="${f(ty + dy + letter / 2)}" ${attrs} ${paint(col, letter * 0.07)} opacity="${op}"${mask}${say(text)}/text>`) + squeeze[1];
   };
   if (p.kind === 'text') body = textAt(p.text, x, y, p.letter, p.font);
   else if (p.kind === 'logo') {
     const img = o.image;
     if (img) {
       defs += `<mask id="${id}m" maskUnits="userSpaceOnUse" x="${f(x - p.w / 2)}" y="${f(y - p.h / 2)}" width="${f(p.w)}" height="${f(p.h)}"><image href="${img}" x="${f(x - p.w / 2)}" y="${f(y - p.h / 2)}" width="${f(p.w)}" height="${f(p.h)}" preserveAspectRatio="xMidYMid meet"/></mask>`;
-      body = layers((col, dx, dy, op) => `<rect x="${f(x - p.w / 2 + dx)}" y="${f(y - p.h / 2 + dy)}" width="${f(p.w)}" height="${f(p.h)}" fill="${col}" opacity="${op}" mask="url(#${id}m)"${dx ? ` transform="translate(${dx} ${dy})"` : ''}/>`);
-      if (lip || shadow) body = `<rect x="${f(x - p.w / 2)}" y="${f(y - p.h / 2)}" width="${f(p.w)}" height="${f(p.h)}" fill="${fill}" mask="url(#${id}m)"/>`;
+      body = `<rect x="${f(x - p.w / 2)}" y="${f(y - p.h / 2)}" width="${f(p.w)}" height="${f(p.h)}" fill="${o.fill}" opacity="${o.opacity ?? 1}" mask="url(#${id}m)"/>`;
     }
   } else {
     const sym = SYMBOLS[p.symbol] ?? SYMBOLS.star, k = p.w / 2;
-    const shape = (col, dx, dy, op) => `<g transform="translate(${f(x + dx)} ${f(y + dy)}) scale(${f(k)})" opacity="${op}">${sym.d ? `<path d="${sym.d}" fill="${col}" fill-rule="evenodd"/>` : ''}${sym.s ? `<path d="${sym.s}" fill="none" stroke="${col}" stroke-width="${sym.w}" stroke-linecap="round" stroke-linejoin="round"/>` : ''}</g>`;
+    const shape = (col, dx, dy, op) => `<g transform="translate(${f(x + dx)} ${f(y + dy)}) scale(${f(k)})" opacity="${op}">${sym.d ? `<path d="${sym.d}" ${o.outline ? `fill="none" stroke="${col}" stroke-width=".1" stroke-linejoin="round"` : `fill="${col}" fill-rule="evenodd"`}/>` : ''}${sym.s ? `<path d="${sym.s}" fill="none" stroke="${col}" stroke-width="${sym.w}" stroke-linecap="round" stroke-linejoin="round"/>` : ''}</g>`;
     body = layers(shape);
-    if (p.symbol === 'circle' && p.text) body += textAt(p.text, x, y, p.letter, p.font);
+    if (p.symbol === 'circle' && p.text) body += textAt(p.text, x, y, p.letter, ['stacked', 'ringed', 'stencil', 'condensed'].includes(p.font) ? 'serif' : p.font, true);
   }
+  if (rot) body = `<g transform="rotate(${f(rot)} ${f(x)} ${f(y)})">${body}</g>`;
   return { defs, svg: body };
 }
 
 /**
- * How one mark looks where it sits: the colour it is filled with, the light edge of cut metal (lip), whether it
- * casts a shadow (applied metal), and the plate under it, if any. Shared by the flat drawing and the 3D model.
+ * How one mark looks where it sits: the colour it is filled with, the lit edge of a cut (lip), whether it stands in
+ * low relief and casts a short shadow, and the plate under it, if any. Shared by the flat drawing and the 3D model.
+ * A cut is always the metal it is cut in, darker in the cut: never a colour of its own unless one was chosen.
  * ctx: { ink, printInk, applied, dialBase, metal }.
  */
 export function markLook(d, p, ctx = {}) {
-  const metal = ctx.metal ?? caseColor(d), chosen = TONE[p.color], cut = (tone) => ({ fill: chosen ?? mix(tone, '#000000', 0.82), lip: mix(tone, '#ffffff', 0.75), shadow: false });
-  if (p.place === 'bridge') { const tone = BRIDGE[d.bridgeColor] ?? BRIDGE.rhodium; return { tone, plate: { kind: 'bridge', w: p.plate.w + 3.2, h: p.plate.h }, ...cut(tone) }; }
-  if (p.place === 'plaque') {
-    const skel = d.dialFinish === 'skeleton', warm = skel && ['gilt', 'rose'].includes(d.bridgeColor);
-    const tone = skel ? (warm ? '#e2e4e9' : '#d8b566') : ctx.applied ?? '#d5d8de';
-    return { tone, plate: { kind: 'plaque', w: p.plate.w, h: p.plate.h }, ...(p.technique === 'applied' ? { fill: chosen ?? mix(tone, '#000000', 0.55), lip: null, shadow: true } : { fill: chosen ?? '#17161a', lip: '#ffffff', shadow: false }) };
-  }
-  if (p.place === 'ring') { const fill = chosen ?? ctx.printInk ?? ctx.ink ?? '#17171c'; return { fill, lip: p.technique === 'engraved' ? (luma(fill) > 0.5 ? '#000000' : '#ffffff') : null, shadow: false }; }
-  if (p.place === 'bezel') return { fill: chosen ?? mix(metal, '#000000', 0.78), lip: mix(metal, '#ffffff', 0.8), shadow: false };
-  if (['flank', 'crown', 'back', 'rotor'].includes(p.place)) { const ink = p.place === 'rotor' ? { fill: '#33353c', lip: '#ffffff' } : metalInk(d, p.place === 'back'); return { fill: chosen ?? ink.fill, lip: ink.lip, shadow: false }; }
-  const ground = ctx.dialBase ?? d.dialColor, applied = ctx.applied ?? '#d5d8de';
-  if (p.technique === 'applied') return { fill: chosen ?? applied, lip: null, shadow: true };
-  if (p.technique === 'engraved') return { fill: chosen ?? mix(ground, '#000000', luma(ground) > 0.4 ? 0.55 : 0.6), lip: mix(ground, '#ffffff', 0.55), shadow: false };
-  return { fill: chosen ?? ctx.ink ?? '#17171c', lip: null, shadow: false };
+  const metal = ctx.metal ?? caseColor(d), skel = d.dialFinish === 'skeleton';
+  const chosen = p.tint || (p.color === 'contrast' ? (luma(metal) > 0.45 ? '#1c1c22' : '#e8e9ee') : TONE[p.color]) || null;
+  const cutIn = (host) => (luma(host) < 0.3 ? { fill: chosen ?? mix(host, '#ffffff', 0.5), lip: '#000000', lipAlpha: 0.5 } : { fill: chosen ?? mix(host, '#000000', 0.62), lip: mix(host, '#ffffff', 0.55), lipAlpha: 0.55 });
+  let look, plate = null, host = ctx.dialBase ?? d.dialColor, sunk = true;
+  if (p.place === 'bridge') { host = BRIDGE[d.bridgeColor] ?? BRIDGE.rhodium; plate = { shape: 'bridge', w: p.plate.w + 3.2, h: p.plate.h }; }
+  else if (p.plate) { const warm = skel && ['gilt', 'rose'].includes(d.bridgeColor); host = skel ? (warm ? '#e2e4e9' : '#d8b566') : ctx.applied ?? '#d5d8de'; plate = { ...p.plate }; }
+  else if (p.place === 'bezel' || p.place === 'flank' || p.place === 'crown') host = metal;
+  else if (p.place === 'back' || p.place === 'backFree') host = d.caseMaterial === 'bronze' ? '#c4c6c8' : metal;
+  else if (p.place === 'rotor') host = '#c2c5cc';
+  const onMetal = plate || ['bezel', 'flank', 'crown', 'back', 'backFree', 'rotor'].includes(p.place);
+  const t = onMetal && !plate ? 'engraved' : p.technique;
+  if (p.place === 'ring') { const fill = chosen ?? ctx.printInk ?? ctx.ink ?? '#17171c'; look = { fill, lip: p.technique === 'engraved' ? (luma(fill) > 0.5 ? '#000000' : '#ffffff') : null, lipAlpha: 0.5 }; sunk = p.technique === 'engraved'; }
+  // a bare letter over an openworked movement: a bridge in its shape is the bridges' own metal; a cut-out letter is the other metal, so it stands out (steel over gilt bridges, gold over the rest)
+  else if (p.arms) { look = { fill: chosen ?? (p.technique === 'cutout' ? BRIDGE[d.bridgeColor] ?? BRIDGE.rhodium : ['gilt', 'rose'].includes(d.bridgeColor) ? '#e6e8ec' : '#d8b566'), shadow: true }; sunk = false; }
+  else if (t === 'glass') { look = { fill: chosen ?? (skel || luma(host) < 0.45 ? '#f4f2ea' : '#17171c'), float: true, opacity: 0.94 }; sunk = false; }
+  else if (t === 'applied') { look = { fill: chosen ?? (plate ? mix(host, '#000000', 0.5) : ctx.applied ?? '#d5d8de'), shadow: true }; sunk = false; }
+  else if (t === 'cutout') look = { fill: '#15130f', lip: mix(host, '#ffffff', 0.5), lipAlpha: 0.6, through: true };
+  else if (t === 'enamel') look = { fill: chosen ?? (luma(host) > 0.5 ? '#1d2c6b' : '#f1eee4'), lip: mix(host, '#ffffff', 0.5), lipAlpha: 0.5 };
+  else if (t === 'engraved') look = cutIn(host);
+  else { look = { fill: chosen ?? ctx.ink ?? '#17171c' }; sunk = false; }
+  // relief, when the client chose it: raised casts a short shadow, sunk shows the lit edge of the cut, flush shows neither
+  if (p.relief === 'raised') { look.shadow = true; look.lip = null; sunk = false; }
+  else if (p.relief === 'sunk') { look.shadow = false; look.lip ??= mix(host, '#ffffff', 0.55); sunk = true; }
+  else if (p.relief === 'flush') { look.shadow = false; look.lip = null; sunk = false; }
+  return { lip: null, shadow: false, float: false, ...look, outline: Boolean(p.outline), plate, tone: host, host, metalHost: Boolean(onMetal || p.arms), relief: look.shadow ? 'raised' : sunk && look.lip ? 'sunk' : 'flush' };
+}
+
+/** A plate under a mark: its outline as a path, centred on (x, y). */
+export function platePath(shape, x, y, w, h) {
+  const l = x - w / 2, r = x + w / 2, t = y - h / 2, b = y + h / 2;
+  if (shape === 'oval' || shape === 'round') return `M ${f(l)} ${f(y)} A ${f(w / 2)} ${f(h / 2)} 0 1 1 ${f(r)} ${f(y)} A ${f(w / 2)} ${f(h / 2)} 0 1 1 ${f(l)} ${f(y)} Z`;
+  if (shape === 'shield') return `M ${f(l)} ${f(t)} H ${f(r)} V ${f(y + h * 0.08)} Q ${f(r)} ${f(b - h * 0.18)} ${f(x)} ${f(b)} Q ${f(l)} ${f(b - h * 0.18)} ${f(l)} ${f(y + h * 0.08)} Z`;
+  const q = shape === 'bridge' ? h / 2 : 0.5;
+  return `M ${f(l + q)} ${f(t)} H ${f(r - q)} A ${f(q)} ${f(q)} 0 0 1 ${f(r)} ${f(t + q)} V ${f(b - q)} A ${f(q)} ${f(q)} 0 0 1 ${f(r - q)} ${f(b)} H ${f(l + q)} A ${f(q)} ${f(q)} 0 0 1 ${f(l)} ${f(b - q)} V ${f(t + q)} A ${f(q)} ${f(q)} 0 0 1 ${f(l + q)} ${f(t)} Z`;
+}
+/** The two fine arms that hold a bare letter over an openworked movement: from its sides to the edge, [from, to] for each side. */
+export function armSpans(p) {
+  const reach = Math.sqrt(Math.max(0, p.arms.R ** 2 - p.y ** 2)), half = p.bw / 2 - Math.min(0.25, p.bw * 0.1);
+  return [[p.x - half, -reach], [p.x + half, reach]].filter(([a, b]) => Math.abs(b - a) > 0.4);
 }
 
 /**
@@ -108,45 +171,37 @@ export function frontMarks(d, x, ctx, { inline = false } = {}) {
   const metal = ctx.metal ?? caseColor(d);
   for (const p of x.personal.marks) {
     if (!p.ok || p.view !== 'front') continue;
-    const id = `${ctx.u}pm${p.index}`, chosen = TONE[p.color], look = markLook(d, p, ctx);
-    let g = '', o = { x: p.x, y: p.y, inline, id, image: d.markImage, arc: p.arc };
-    if (p.place === 'bridge') {
-      const tone = look.tone, w = look.plate.w, h = look.plate.h;
-      defs += `<linearGradient id="${id}b" x1="0" y1="0" x2="1" y2="1">${stops([[0, mix(tone, '#ffffff', 0.55)], [0.45, tone], [1, mix(tone, '#000000', 0.38)]])}</linearGradient>`;
-      g += `<rect x="${f(p.x - w / 2 + 0.2)}" y="${f(p.y - h / 2 + 0.28)}" width="${f(w)}" height="${f(h)}" rx="${f(h / 2)}" fill="#000" opacity=".45"/>`;
-      g += `<rect x="${f(p.x - w / 2)}" y="${f(p.y - h / 2)}" width="${f(w)}" height="${f(h)}" rx="${f(h / 2)}" fill="url(#${id}b)" stroke="${mix(tone, '#ffffff', 0.7)}" stroke-width=".14"/>`;
-      if (d.bridgeFinish !== 'polished') for (let i = 1; i < 7; i++) g += `<path d="M ${f(p.x - w / 2 + h / 2)} ${f(p.y - h / 2 + (h * i) / 7)} H ${f(p.x + w / 2 - h / 2)}" stroke="${i % 2 ? '#fff' : '#000'}" stroke-width=".05" opacity=".16"/>`;
-      for (const sx of [-1, 1]) { const cx = p.x + sx * (w / 2 - h * 0.42), r = Math.min(0.62, h * 0.24); g += `<circle cx="${f(cx)}" cy="${f(p.y)}" r="${f(r)}" fill="#2b4aa0" stroke="#e8eaf0" stroke-width=".1"/><path d="M ${f(cx - r * 0.7)} ${f(p.y - r * 0.5)} L ${f(cx + r * 0.7)} ${f(p.y + r * 0.5)}" stroke="#0e1a44" stroke-width=".12"/>`; }
-      o = { ...o, fill: chosen ?? mix(tone, '#000000', 0.82), lip: mix(tone, '#ffffff', 0.75) };
-    } else if (p.place === 'plaque') {
-      const tone = look.tone, w = p.plate.w, h = p.plate.h;
-      defs += `<linearGradient id="${id}b" x1="0" y1="0" x2="1" y2="1">${stops([[0, '#ffffff'], [0.3, mix(tone, '#ffffff', 0.35)], [0.6, tone], [1, mix(tone, '#000000', 0.35)]])}</linearGradient>`;
-      g += `<rect x="${f(p.x - w / 2 + 0.25)}" y="${f(p.y - h / 2 + 0.35)}" width="${f(w)}" height="${f(h)}" rx=".5" fill="#000" opacity=".5"/>`;
-      g += `<rect x="${f(p.x - w / 2)}" y="${f(p.y - h / 2)}" width="${f(w)}" height="${f(h)}" rx=".5" fill="url(#${id}b)" stroke="${mix(tone, '#000000', 0.45)}" stroke-width=".1"/>`;
-      g += `<rect x="${f(p.x - w / 2 + 0.28)}" y="${f(p.y - h / 2 + 0.28)}" width="${f(w - 0.56)}" height="${f(h - 0.56)}" rx=".3" fill="none" stroke="${mix(tone, '#000000', 0.5)}" stroke-width=".06" opacity=".7"/>`;
-      for (const sx of [-1, 1]) { const cx = p.x + sx * (w / 2 - 0.7); g += `<circle cx="${f(cx)}" cy="${f(p.y)}" r=".34" fill="${mix(tone, '#000000', 0.3)}" stroke="#fff" stroke-width=".05"/><path d="M ${f(cx - 0.24)} ${f(p.y - 0.14)} L ${f(cx + 0.24)} ${f(p.y + 0.14)}" stroke="#000" stroke-width=".08" opacity=".7"/>`; }
-      o = p.technique === 'applied' ? { ...o, fill: chosen ?? mix(tone, '#000000', 0.55), shadow: true } : { ...o, fill: chosen ?? '#17161a', lip: '#ffffff' };
-    } else if (p.place === 'ring') {
-      o = { ...o, fill: chosen ?? ctx.printInk ?? ctx.ink };
-      if (p.technique === 'engraved') o.lip = luma(o.fill) > 0.5 ? '#000000' : '#ffffff';
-    } else if (p.place === 'bezel') {
+    const id = `${ctx.u}pm${p.index}`, look = markLook(d, p, ctx);
+    let g = '';
+    if (look.plate) {
+      const tone = look.tone, { shape, w, h } = look.plate, bridge = shape === 'bridge', turn = p.rot ? ` transform="rotate(${f(p.rot)} ${f(p.x)} ${f(p.y)})"` : '';
+      defs += `<linearGradient id="${id}b" x1="0" y1="0" x2="1" y2="1">${stops(bridge ? [[0, mix(tone, '#ffffff', 0.55)], [0.45, tone], [1, mix(tone, '#000000', 0.38)]] : [[0, '#ffffff'], [0.3, mix(tone, '#ffffff', 0.35)], [0.6, tone], [1, mix(tone, '#000000', 0.35)]])}</linearGradient>`;
+      g += `<g${turn}><path d="${platePath(shape, p.x + 0.22, p.y + 0.3, w, h)}" fill="#000" opacity=".45"/>`;
+      g += `<path d="${platePath(shape, p.x, p.y, w, h)}" fill="url(#${id}b)" stroke="${mix(tone, bridge ? '#ffffff' : '#000000', bridge ? 0.7 : 0.45)}" stroke-width=".12"/>`;
+      if (bridge && d.bridgeFinish !== 'polished') for (let i = 1; i < 7; i++) g += `<path d="M ${f(p.x - w / 2 + h / 2)} ${f(p.y - h / 2 + (h * i) / 7)} H ${f(p.x + w / 2 - h / 2)}" stroke="${i % 2 ? '#fff' : '#000'}" stroke-width=".05" opacity=".16"/>`;
+      if (!bridge && shape !== 'shield') g += `<path d="${platePath(shape, p.x, p.y, w - 0.56, h - 0.56)}" fill="none" stroke="${mix(tone, '#000000', 0.5)}" stroke-width=".06" opacity=".7"/>`;
+      if (bridge) for (const sx of [-1, 1]) { const cx = p.x + sx * (w / 2 - h * 0.42), r = Math.min(0.62, h * 0.24); g += `<circle cx="${f(cx)}" cy="${f(p.y)}" r="${f(r)}" fill="#2b4aa0" stroke="#e8eaf0" stroke-width=".1"/><path d="M ${f(cx - r * 0.7)} ${f(p.y - r * 0.5)} L ${f(cx + r * 0.7)} ${f(p.y + r * 0.5)}" stroke="#0e1a44" stroke-width=".12"/>`; }
+      else if (shape === 'rounded') for (const sx of [-1, 1]) { const cx = p.x + sx * (w / 2 - 0.7); g += `<circle cx="${f(cx)}" cy="${f(p.y)}" r=".34" fill="${mix(tone, '#000000', 0.3)}" stroke="#fff" stroke-width=".05"/><path d="M ${f(cx - 0.24)} ${f(p.y - 0.14)} L ${f(cx + 0.24)} ${f(p.y + 0.14)}" stroke="#000" stroke-width=".08" opacity=".7"/>`; }
+      g += '</g>';
+    }
+    if (p.arms) {
+      // the letter is the object: two fine arms carry it to the edge, and nothing lies under it
+      const wide = p.arms.heavy ? 0.5 : 0.26;
+      for (const [a0, a1] of armSpans(p)) {
+        g += `<path d="M ${f(a0)} ${f(p.y + 0.14)} H ${f(a1)}" stroke="#000" stroke-width="${wide}" opacity=".35" transform="translate(.1 .1)"/><path d="M ${f(a0)} ${f(p.y)} H ${f(a1)}" stroke="${look.fill}" stroke-width="${wide}" stroke-linecap="round"/><path d="M ${f(a0)} ${f(p.y - wide * 0.28)} H ${f(a1)}" stroke="#fff" stroke-width="${f(wide * 0.25)}" opacity=".5"/>`;
+        g += `<circle cx="${f(a1 - Math.sign(a1) * 0.35)}" cy="${f(p.y)}" r=".36" fill="${mix(look.fill, '#000000', 0.25)}" stroke="#fff" stroke-opacity=".6" stroke-width=".06"/>`;
+      }
+    }
+    if (p.place === 'bezel' && d.engravingMotif !== 'none' && d.engravingOn.includes('bezel')) {
       // a plain reserve first, so a decorative motif never runs under the mark
       const flat = p.h + 0.5;
-      if (d.engravingMotif !== 'none' && d.engravingOn.includes('bezel')) {
-        if (p.arc) { const half = (p.w / p.arc.r / 2) * (180 / Math.PI) + 5, a0 = rad(180 - half), a1 = rad(180 + half); g += `<path d="M ${f(p.arc.r * Math.sin(a0))} ${f(-p.arc.r * Math.cos(a0))} A ${f(p.arc.r)} ${f(p.arc.r)} 0 0 1 ${f(p.arc.r * Math.sin(a1))} ${f(-p.arc.r * Math.cos(a1))}" fill="none" stroke="${metal}" stroke-width="${f(flat)}" stroke-linecap="round"/>`; } else g += `<rect x="${f(p.x - p.w / 2 - 0.8)}" y="${f(p.y - flat / 2)}" width="${f(p.w + 1.6)}" height="${f(flat)}" rx="${f(flat / 2)}" fill="${metal}"/>`;
-      }
-      o = { ...o, fill: chosen ?? mix(metal, '#000000', 0.78), lip: mix(metal, '#ffffff', 0.8) };
-    } else {
-      // on the dial itself
-      const ground = ctx.dialBase ?? d.dialColor, auto = p.technique === 'applied' ? ctx.applied ?? '#d5d8de' : ctx.ink;
-      if (p.technique === 'applied') o = { ...o, fill: chosen ?? auto, shadow: true, lip: null };
-      else if (p.technique === 'engraved') o = { ...o, fill: chosen ?? mix(ground, '#000000', luma(ground) > 0.4 ? 0.55 : 0.6), lip: mix(ground, '#ffffff', 0.55) };
-      else o = { ...o, fill: chosen ?? auto };
+      if (p.arc) { const half = (p.w / p.arc.r / 2) * (180 / Math.PI) + 5, a0 = rad(180 - half), a1 = rad(180 + half); g += `<path d="M ${f(p.arc.r * Math.sin(a0))} ${f(-p.arc.r * Math.cos(a0))} A ${f(p.arc.r)} ${f(p.arc.r)} 0 0 1 ${f(p.arc.r * Math.sin(a1))} ${f(-p.arc.r * Math.cos(a1))}" fill="none" stroke="${metal}" stroke-width="${f(flat)}" stroke-linecap="round"/>`; } else g += `<rect x="${f(p.x - p.w / 2 - 0.8)}" y="${f(p.y - flat / 2)}" width="${f(p.w + 1.6)}" height="${f(flat)}" rx="${f(flat / 2)}" fill="${metal}"/>`;
     }
-    o = { ...o, fill: look.fill, lip: look.lip, shadow: look.shadow };
-    const made = glyph(p, o);
+    const made = glyph(p, { ...look, x: p.x, y: p.y, inline, id, image: d.markImage, arc: p.arc, rot: p.rot });
     defs += made.defs;
-    svg += `<g data-mark="${p.index}" data-place="${p.place}">${g}${made.svg}</g>`;
+    // data-drag: where the mark itself is (mm, with its plate), so it can be picked up and moved by hand
+    const box = [p.x, p.y, Math.max(p.bw ?? p.w, look.plate?.w ?? 0), Math.max(p.bh ?? p.h, look.plate?.h ?? 0)].map((v) => f(v)).join(' ');
+    svg += `<g data-mark="${p.index}" data-place="${p.place}"${p.free || ['dial12', 'dial6', 'dialCentre', 'plaque'].includes(p.place) ? ` data-drag="${box}"` : ''}>${g}${made.svg}</g>`;
   }
   return { defs, svg };
 }
@@ -183,6 +238,7 @@ export function backItems(d, x) {
       back.lines.forEach((t, i) => out.push({ text: t, y: y0 + i * gap, h: back.h, font: back.font, arc: null }));
     }
   }
+  for (const p of P.marks) if (p.ok && p.place === 'backFree') out.push({ p, x: p.x, y: p.y, rot: p.rot, arc: null });
   for (const p of marks) {
     const y = fr.display ? p.y : !(back.on && back.ok) ? 0 : back.layout === 'arc' ? (back.lines[2] ? -rr * 0.14 : 0) : -(back.lines.length - 1) * back.h * 0.875 - p.h / 2 - back.h * 1.4 + rr * 0.16;
     out.push({ p, y, arc: p.kind === 'text' ? p.arc : null });
@@ -239,7 +295,7 @@ export function renderBack(design, { inline = false } = {}) {
         s += `<path d="M ${f(-w * 0.95)} 0 A ${f(w * 0.95)} ${f(w * 0.95)} 0 0 0 ${f(w * 0.95)} 0 L ${f(w * 0.2)} 0 A ${f(w * 0.2)} ${f(w * 0.2)} 0 0 0 ${f(-w * 0.2)} 0 Z" fill="url(#${u}r)" stroke="#5c5e66" stroke-width=".1"/><path d="M ${f(-w * 0.95)} 0 A ${f(w * 0.95)} ${f(w * 0.95)} 0 0 0 ${f(w * 0.95)} 0 L ${f(w * 0.78)} 0 A ${f(w * 0.78)} ${f(w * 0.78)} 0 0 1 ${f(-w * 0.78)} 0 Z" fill="#d7b46a" opacity=".85"/><circle r="${f(w * 0.2)}" fill="url(#${u}r)" stroke="#5c5e66" stroke-width=".1"/><circle r="${f(w * 0.07)}" fill="#44464d"/>`;
       }
     }
-    for (const p of P.marks) if (p.ok && p.place === 'rotor') s += `<g data-mark="${p.index}" data-place="rotor">${own(p, { x: 0, y: p.y, fill: TONE[p.color] ?? '#33353c', lip: '#ffffff', image: d.markImage })}</g>`;
+    for (const p of P.marks) if (p.ok && p.place === 'rotor') s += `<g data-mark="${p.index}" data-place="rotor">${own(p, { ...markLook(d, p), x: 0, y: p.y, image: d.markImage })}</g>`;
     s += `</g><circle r="${f(w)}" fill="url(#${u}g)" pointer-events="none"/><circle r="${f(w)}" fill="none" stroke="#fff" stroke-opacity=".4" stroke-width=".12"/>`;
     if (!back.on && fr.ringBack > 1.5) s += line(facts, 0, Math.min(small, fr.ringBack - 0.8), 'block', { arc: { r: fr.windowR + 0.5 + fr.ringBack / 2, top: true } });
   } else {
@@ -252,7 +308,7 @@ export function renderBack(design, { inline = false } = {}) {
   // the client's own words and marks, laid out once for this drawing and for the 3D back (backItems)
   const items = backItems(d, x), words = items.filter((it) => it.text);
   if (words.length) s += `<g data-back="text">${words.map((it, i) => line(it.text, it.y, it.h, it.font, { arc: it.arc, id: `${u}l${i}` })).join('')}</g>`;
-  for (const it of items) if (it.p) s += `<g data-mark="${it.p.index}" data-place="back">${own(it.p, { x: 0, y: it.y, ...ink, arc: it.arc, image: d.markImage })}</g>`;
+  for (const it of items) if (it.p) s += `<g data-mark="${it.p.index}" data-place="${it.p.place}"${fr.display ? '' : ` data-drag="${[it.x ?? 0, it.y, it.p.bw ?? it.p.w, it.p.bh ?? it.p.h].map((v) => f(v)).join(' ')}"`}>${own(it.p, { ...markLook(d, it.p), x: it.x ?? 0, y: it.y, rot: it.rot ?? 0, arc: it.arc, image: d.markImage })}</g>`;
   return `<svg viewBox="-31 -48 62 96" role="img" aria-label="The back of the watch" xmlns="http://www.w3.org/2000/svg" text-rendering="geometricPrecision"><defs>${defs}</defs>${s}</svg>`;
 }
 
@@ -293,19 +349,19 @@ export function renderSides(design, { inline = false } = {}) {
     for (const p of P.marks) if (p.ok && p.place === 'flank') {
       // a plain reserve, so decorative engraving never runs under the mark
       if (d.engravingMotif !== 'none' && d.engravingOn.startsWith('case')) g += `<rect x="${f(-p.w / 2 - 1)}" y="${f(yMid - p.h / 2 - 0.3)}" width="${f(p.w + 2)}" height="${f(p.h + 0.6)}" rx="${f(p.h / 2)}" fill="${metal}"/>`;
-      g += `<g data-mark="${p.index}" data-place="flank">${own(p, { x: 0, y: yMid, ...ink })}</g>`;
+      g += `<g data-mark="${p.index}" data-place="flank">${own(p, { ...markLook(d, p), x: 0, y: yMid })}</g>`;
     }
     return g;
   });
   // 2. the crown side, the crown seen end-on
-  const cr = fr.crownR * (d.crownStyle === 'onion' ? 1.1 : d.crownStyle === 'conical' ? 1.4 : 1), cyCrown = T - mm.back - fr.c.height * 0.5;
+  const cr = fr.crownR * (fr.crownStyle === 'onion' ? 1.1 : fr.crownStyle === 'conical' ? 1.4 : 1), cyCrown = T - mm.back - fr.c.height * 0.5;
   s += elevation(16, top12 ? fr.A : fr.B, !top12, top12 ? 'Crown side (seen from 12)' : `Crown side (seen from ${d.crownPosition})`, () => {
     const cx = d.crownPosition === '4' ? fr.B * 0.5 : 0;
     let g = `<circle cx="${f(cx)}" cy="${f(cyCrown)}" r="${f(cr)}" fill="url(#${u}p)" stroke="#000" stroke-opacity=".6" stroke-width=".12"/>`;
     for (let i = 0; i < 30; i++) g += `<path d="M 0 ${f(-cr)} v ${f(Math.min(0.5, cr * 0.16))}" transform="translate(${f(cx)} ${f(cyCrown)}) rotate(${i * 12})" stroke="#000" stroke-opacity=".45" stroke-width=".1"/>`;
     g += `<circle cx="${f(cx)}" cy="${f(cyCrown)}" r="${f(cr * 0.74)}" fill="url(#${u}p)" stroke="#fff" stroke-opacity=".5" stroke-width=".08"/>`;
-    if (d.crownStyle === 'cabochon') g += `<circle cx="${f(cx)}" cy="${f(cyCrown)}" r="${f(cr * 0.5)}" fill="#1d3fa6" stroke="#fff" stroke-opacity=".6" stroke-width=".08"/>`;
-    for (const p of P.marks) if (p.ok && p.place === 'crown') g += `<g data-mark="${p.index}" data-place="crown">${own(p, { x: cx, y: cyCrown, ...ink })}</g>`;
+    if (fr.crownStyle === 'cabochon') g += `<circle cx="${f(cx)}" cy="${f(cyCrown)}" r="${f(cr * 0.5)}" fill="#1d3fa6" stroke="#fff" stroke-opacity=".6" stroke-width=".08"/>`;
+    for (const p of P.marks) if (p.ok && p.place === 'crown') g += `<g data-mark="${p.index}" data-place="crown">${own(p, { ...markLook(d, p), x: cx, y: cyCrown })}</g>`;
     return g;
   });
   return `<svg viewBox="-31 -48 62 96" role="img" aria-label="The sides of the watch" xmlns="http://www.w3.org/2000/svg" text-rendering="geometricPrecision"><defs>${defs}</defs>${s}</svg>`;

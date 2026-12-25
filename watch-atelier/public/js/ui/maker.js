@@ -1,19 +1,21 @@
-// The watchmaker portal: open commissions, one job (spec sheet, offer, conversation, stages), orders and profile.
+// The watchmaker's side: the workshop dashboard, requests, one job (sheet, offer, the shared order, conversation), orders, money and profile.
 import { CASE_MATERIALS, OPTIONS } from '../catalog.js';
 import { normalize, validate } from '../engine.js';
 import { renderTop } from '../render.js';
 import { productionRoute } from '../designer.js';
-import { el, svg, loading, empty, failure, pageHead, statusLine, busyWhile, confirmButton, money, date } from './dom.js';
+import { RULES } from '../market.js';
+import { el, svg, loading, empty, failure, pageHead, statusLine, busyWhile, money, date } from './dom.js';
 import { backend, session, selection, signIn } from './session.js';
 import { specList, specLine, checks, referenceFigure, sectionView, techSheet } from './spec.js';
-import { milestones, stageName } from './timeline.js';
+import { orderLine } from './timeline.js';
 import { thread } from './thread.js';
-import { writeTerms, readTerms, offerFacts } from './orders.js';
+import { offerFacts } from './orders.js';
 import { profileForm } from './auth.js';
 import { countryName, countryList } from '../countries.js';
+import { orderPanel, howPaymentWorks, demoNote, photoPicker, photoRow, cash, DEMO_PAYMENT } from './order.js';
 
 export function drawMakerWelcome(ctx) {
-  ctx.root.replaceChildren(...pageHead('For watchmakers', 'Commissions, ready to quote', 'Clients arrive with a checked, buildable specification. Send a sealed offer, talk privately, and move the piece through production. No payment is taken here.').filter(Boolean),
+  ctx.root.replaceChildren(...pageHead('For watchmakers', 'Build watches clients have already designed', 'Every request is a checked, buildable specification. Send an offer. The client pays Trait, and Trait pays you as the client approves your work.').filter(Boolean),
     el('div', { class: 'actions' },
       el('button', { type: 'button', class: 'btn primary', onclick: () => signIn('makers', 'maker') }, 'Watchmaker sign in'),
       el('button', { type: 'button', class: 'btn line', onclick: () => signIn('makers', 'maker', 'join') }, 'Join as a watchmaker')),
@@ -38,20 +40,36 @@ const jobRow = (ctx, r, extra) => {
       el('p', { class: 'meta' }, `${r.client?.name ?? 'Client'} · ${date(r.createdAt)}${r.reference ? ' · reference photo' : ''}${r.offersFrom?.length ? ` · offers asked from ${countryList(r.offersFrom)}` : ''}`),
       extra, el('button', { type: 'button', class: 'btn small', onclick: () => openJob(ctx, r.id) }, 'Open the sheet')));
 };
-const offerNote = (r) => r.myQuote && el('p', {}, el('span', { class: 'badge badge--quoted' }, `Your offer: ${money(r.myQuote.price, r.myQuote.currency)}, ${r.myQuote.weeks} weeks`));
+const offerNote = (r) => r.myQuote && el('p', {}, el('span', { class: 'badge badge--quoted' }, `Your offer: ${money(r.myQuote.price, r.myQuote.currency)}, ${r.myQuote.weeks} weeks`),
+  r.myQuote.expired && r.status === 'open' && el('span', { class: 'badge' }, 'Expired: send it again'));
+const newBadge = (r) => r.unread > 0 && el('span', { class: 'badge badge--new' }, `${r.unread} new message${r.unread === 1 ? '' : 's'}`);
+const orderNote = (r) => el('p', {}, el('span', { class: `badge badge--${r.order?.next.actor === 'maker' ? 'turn' : r.status}` }, orderLine(r, 'maker')), newBadge(r));
+/** Where each commission stands for this watchmaker. */
+const sort = (list) => {
+  const mine = (r) => r.myQuote && r.myQuote.id === r.acceptedQuoteId;
+  return {
+    requests: list.filter((r) => r.status === 'open' && !r.myQuote),
+    sent: list.filter((r) => r.status === 'open' && r.myQuote && !r.myQuote.expired),
+    expired: list.filter((r) => r.status === 'open' && r.myQuote?.expired),
+    declined: list.filter((r) => r.status !== 'open' && r.myQuote && !mine(r)),
+    active: list.filter((r) => mine(r) && r.order && !r.order.cancelled && r.order.step !== 'warranty'),
+    completed: list.filter((r) => mine(r) && r.order && !r.order.cancelled && r.order.step === 'warranty'),
+    cancelled: list.filter((r) => mine(r) && r.order?.cancelled),
+  };
+};
 
 async function withList(ctx, head, retry, show) {
   ctx.root.replaceChildren(...head, loading('Fetching commissions…'));
   try {
     const list = await (await backend()).commissions.list();
-    if (ctx.alive()) show(list);
+    if (ctx.alive()) await show(list);
   } catch (e) {
     if (ctx.alive()) ctx.root.replaceChildren(...head, failure(e, retry));
   }
 }
 
 export function drawOpen(ctx) {
-  const head = pageHead('Watchmaker portal', 'Open commissions', 'Designs waiting for offers. Only the client sees yours.').filter(Boolean);
+  const head = pageHead('Watchmaker portal', 'New requests', 'Designs waiting for offers. Only the client sees yours.').filter(Boolean);
   return withList(ctx, head, () => drawOpen(ctx), (list) => {
     const all = list.filter((r) => r.status === 'open');
     const results = el('div', { class: 'order-list' });
@@ -66,7 +84,7 @@ export function drawOpen(ctx) {
       });
       count.textContent = `${shown.length} of ${all.length} open`;
       results.replaceChildren(...(shown.length ? shown.map((r) => jobRow(ctx, r, offerNote(r)))
-        : [empty(all.length ? 'No commission matches these filters.' : 'No open commissions yet. New ones appear here.')]));
+        : [empty(all.length ? 'No request matches these filters.' : 'No open requests yet. New ones appear here.')]));
     };
     const select = (key, label, options) => {
       const node = el('select', { 'aria-label': label, onchange: (e) => { filters[key] = e.target.value; apply(); } }, options.map(([v, t]) => el('option', { value: v }, t)));
@@ -86,72 +104,160 @@ export function drawOpen(ctx) {
   });
 }
 
-export function drawOrders(ctx) {
-  const head = pageHead('Watchmaker portal', 'My orders', 'Commissions you won, and offers still waiting.').filter(Boolean);
-  return withList(ctx, head, () => drawOrders(ctx), (list) => {
-    const won = list.filter((r) => r.status !== 'open' && r.myQuote && r.myQuote.id === r.acceptedQuoteId);
-    const waiting = list.filter((r) => r.status === 'open' && r.myQuote);
-    const lost = list.filter((r) => r.status !== 'open' && r.myQuote && r.myQuote.id !== r.acceptedQuoteId);
-    const group = (title, items, none, extra) => el('section', { class: 'order-group' }, el('h3', {}, title),
-      items.length ? el('div', { class: 'order-list' }, items.map((r) => jobRow(ctx, r, extra(r)))) : empty(none));
-    ctx.root.replaceChildren(...head,
-      group('Won', won, 'No won orders yet.', (r) => el('p', {}, el('span', { class: `badge badge--${r.status}` }, stageName(r.status)))),
-      group('Awaiting the client’s decision', waiting, 'No offers awaiting a decision.', offerNote),
-      lost.length ? group('Went to another watchmaker', lost, '', offerNote) : '');
+/** Held, released and paid out across every order, by currency. */
+function moneyTotals(orders) {
+  const by = new Map();
+  for (const r of orders) {
+    const m = r.order.money, t = by.get(m.currency) ?? { currency: m.currency, held: 0, released: 0, paidOut: 0, fees: 0, coming: 0 };
+    for (const p of m.payments) {
+      const net = p.amount - p.refunded;
+      if (p.state === 'held') t.held += net;
+      if (p.state === 'released') t.released += net - p.fee;
+      if (p.state === 'paid_out') t.paidOut += net - p.fee;
+      if (p.state === 'released' || p.state === 'paid_out') t.fees += p.fee;
+      if (p.state === 'due' || p.state === 'not_due') t.coming += p.amount;
+    }
+    by.set(m.currency, t);
+  }
+  return [...by.values()];
+}
+
+/** The workshop's front page: what needs you now, then where everything stands. */
+export function drawDashboard(ctx) {
+  const u = session.user;
+  const head = pageHead('Workshop', u.workshop || u.name, null).filter(Boolean);
+  return withList(ctx, head, () => drawDashboard(ctx), (list) => {
+    const s = sort(list);
+    const turn = s.active.filter((r) => r.order.next.actor === 'maker');
+    const unread = list.filter((r) => r.unread > 0);
+    const totals = moneyTotals([...s.active, ...s.completed, ...s.cancelled]);
+    const heldWords = totals.length ? totals.map((t) => cash(t.held, t.currency)).join(' + ') : 'Nothing yet';
+    const tile = (href, label, count, note) => el('a', { class: 'dash-tile', href: `#${href}` }, el('span', { class: 'dash-count' }, String(count)), el('span', { class: 'dash-label' }, label), note && el('span', { class: 'meta' }, note));
+    const now = turn.length ? el('section', { class: 'dash-now' }, el('h3', {}, 'Your turn'), el('div', { class: 'order-list' }, turn.map((r) => jobRow(ctx, r, orderNote(r)))))
+      : s.requests.length ? el('section', { class: 'dash-now' }, el('h3', {}, 'New requests'), el('p', { class: 'meta' }, `${s.requests.length} design${s.requests.length === 1 ? '' : 's'} waiting for your offer.`), el('a', { class: 'btn primary', href: '#requests' }, 'See the requests'))
+        : el('section', { class: 'dash-now' }, el('h3', {}, 'Nothing needs you right now'), el('p', { class: 'meta' }, 'New requests and messages appear here.'));
+    const where = !u.country && el('p', { class: 'country-ask', role: 'note' }, 'Your country is not given. Clients who choose a country will not see you. ', el('a', { href: '#workshop' }, 'Add your country'));
+    ctx.root.replaceChildren(...head, where || '', now,
+      el('div', { class: 'dash-tiles' },
+        tile('requests', 'New requests', s.requests.length),
+        tile('orders', 'My offers', s.sent.length, s.expired.length ? `${s.expired.length} expired` : null),
+        tile('orders', 'Active builds', s.active.length, turn.length ? `${turn.length} waiting for you` : null),
+        tile('orders', 'Completed', s.completed.length),
+        tile('makers-messages', 'Messages', unread.reduce((sum, r) => sum + r.unread, 0), 'unread'),
+        tile('money', 'Money', heldWords, 'held by Trait for you')),
+      el('section', { class: 'order-group', id: 'makers-messages' }, el('h3', {}, 'Messages'),
+        unread.length ? el('div', { class: 'order-list' }, unread.map((r) => jobRow(ctx, r, el('p', {}, newBadge(r))))) : empty('No unread messages.')));
+    ctx.root.querySelector('a[href="#makers-messages"]')?.addEventListener('click', (e) => { e.preventDefault(); ctx.root.querySelector('#makers-messages').scrollIntoView({ behavior: 'smooth' }); });
   });
 }
 
-// The next step a maker may take from each stage.
-const ADVANCE = {
-  awarded: ['drawing_sent', 'Mark the drawing as sent', 'Send the technical drawing to the client in the conversation and agree it there. Then mark it as sent, so the client can approve it.'],
-  drawing_approved: ['in_production', 'Start production', 'The client has approved the drawing. Mark the start of production when you begin cutting.'],
-  in_production: ['testing', 'Move to testing', 'When the watch is assembled, move it to testing.'],
-  testing: ['delivered', 'Mark as delivered', 'When every test on the sheet has passed and the watch has been handed over, mark it as delivered.'],
-};
+export function drawOrders(ctx) {
+  const head = pageHead('Watchmaker portal', 'Orders and offers', null).filter(Boolean);
+  return withList(ctx, head, () => drawOrders(ctx), (list) => {
+    const s = sort(list);
+    const group = (title, items, none, extra) => (items.length || none) && el('section', { class: 'order-group' }, el('h3', {}, `${title} (${items.length})`),
+      items.length ? el('div', { class: 'order-list' }, items.map((r) => jobRow(ctx, r, extra(r)))) : empty(none));
+    ctx.root.replaceChildren(...head,
+      group('Active builds', s.active, 'No active builds yet.', orderNote),
+      group('Offers sent', s.sent, 'No offers waiting for a client’s decision.', (r) => [offerNote(r), el('p', {}, newBadge(r))]),
+      group('Offers expired', s.expired, '', offerNote),
+      group('Offers declined', s.declined, '', (r) => [offerNote(r), el('p', { class: 'meta' }, 'The client chose another watchmaker.')]),
+      group('Completed', s.completed, 'Nothing delivered yet.', orderNote),
+      group('Cancelled', s.cancelled, '', orderNote));
+  });
+}
 
-const day = (offset) => { const d = new Date(Date.now() + offset * 864e5); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+/** What is held, what is released, what is paid out: every payment on every order. */
+export function drawMoney(ctx) {
+  const head = pageHead('Watchmaker portal', 'Money', 'The client pays Trait. Trait holds each payment and releases it to you when the client approves the work.').filter(Boolean);
+  return withList(ctx, head, () => drawMoney(ctx), async (list) => {
+    const api = await backend();
+    const s = sort(list), orders = [...s.active, ...s.completed, ...s.cancelled].filter((r) => r.order.money.payments.length);
+    const totals = moneyTotals(orders);
+    const provider = list.find((r) => r.payments)?.payments ?? (api.mode === 'demo' ? 'demo' : null);
+    const fee = list.find((r) => r.feePercent != null)?.feePercent ?? RULES.feePercent;
+    const STATE = { not_due: 'Not due yet', due: 'Waiting for the client to pay', held: 'Held by Trait', released: 'Released to you', paid_out: 'Paid out', refunded: 'Refunded to the client', void: 'Not taken' };
+    const status = statusLine();
+    const payout = provider && provider !== 'demo' && el('section', { class: 'profile-card' }, el('h3', {}, 'Your payout account'),
+      el('p', { class: 'meta' }, session.user.payoutReady ? 'Your payout account is ready.' : 'To be paid, set up a payout account with our payment provider. It checks who you are; Trait never sees your bank details.'),
+      el('button', { type: 'button', class: 'btn small', onclick: (e) => busyWhile(e.target, status, async () => { const out = await api.payoutLink(); if (out.url) location.assign(out.url); else ctx.go('money'); }) }, session.user.payoutReady ? 'Open payout settings' : 'Set up payouts'), status);
+    const figure = (label, amount, currency, note) => el('div', { class: 'ord-figure' }, el('dt', {}, label), el('dd', {}, cash(amount, currency)), note && el('span', { class: 'meta' }, note));
+    ctx.root.replaceChildren(...head, demoNote(provider), payout || '',
+      ...(totals.length ? totals.map((t) => el('dl', { class: 'ord-money money-totals' },
+        figure('Held by Trait', t.held, t.currency, 'released when the client approves'), figure('Released to you', t.released, t.currency, 'on its way to your account'),
+        figure('Paid out', t.paidOut, t.currency), figure('Still to be paid by clients', t.coming, t.currency))) : [empty('No payments yet. They appear here when a client accepts your offer.')]),
+      el('p', { class: 'meta' }, `Trait keeps ${fee}% of each payment released to you. Amounts released and paid out are shown after that fee.`),
+      ...orders.map((r) => el('section', { class: 'order-group money-order' },
+        el('h3', {}, el('button', { type: 'button', class: 'quiet', onclick: () => openJob(ctx, r.id) }, r.title), ' ', el('span', { class: 'meta' }, orderLine(r, 'maker'))),
+        el('ul', { class: 'ord-payments' }, r.order.money.payments.map((p) => el('li', { class: `ord-payment ord-payment--${p.state}` },
+          el('span', { class: 'ord-payment-name' }, p.name), el('span', { class: 'ord-payment-amount' }, cash(p.amount, r.order.money.currency)),
+          el('span', { class: 'ord-payment-state' }, `${STATE[p.state] ?? p.state}${p.frozen ? ' · frozen by a dispute' : ''}`),
+          el('span', { class: 'meta ord-payment-rule' }, p.state === 'released' || p.state === 'paid_out' ? `You receive ${cash(p.amount - p.refunded - p.fee, r.order.money.currency)} after the ${r.order.money.feePercent}% fee.` : p.state === 'refunded' || p.state === 'void' ? '' : `Released ${p.releases}.`)))))));
+  });
+}
+
+const day = (offset) => { const d = new Date(Date.now() + offset * 864e5); return d.toISOString().slice(0, 10); };
 
 function quoteForm(r, done) {
   const q = r.myQuote, status = statusLine();
-  const terms = readTerms(q?.notes);
+  const t = q?.terms ?? {};
   const field = (label, node, wide, hint) => el('label', { class: wide ? 'wide' : '' }, el('span', { class: 'eyebrow' }, label), node, hint && el('span', { class: 'field-hint' }, hint));
-  const options = (name, map, value) => { const n = el('select', { name }, Object.entries(map).map(([v, t]) => el('option', { value: v }, t))); n.value = value; return n; };
+  const options = (name, map, value) => { const n = el('select', { name }, Object.entries(map).map(([v, text]) => el('option', { value: v }, text))); n.value = value; return n; };
   const submit = el('button', { class: 'btn primary wide' }, q ? 'Replace my offer' : 'Send sealed offer');
-  return el('form', {
-    class: 'form quote-form', onsubmit: (e) => {
+  const number = (name, attrs) => el('input', { name, type: 'number', required: true, ...attrs });
+  const deposit = number('deposit', { min: RULES.deposit.min, max: RULES.deposit.max, step: 1, value: t.deposit ?? RULES.deposit.usual });
+  const progress = number('progress', { min: 0, max: 100 - RULES.finalMin - RULES.deposit.min, step: 1, value: t.progress ?? RULES.progress.usual });
+  const price = number('price', { min: 1, max: 9999999, step: 'any', value: q?.price });
+  const schedule = el('p', { class: 'wide meta quote-schedule', role: 'status' });
+  const fee = r.feePercent ?? RULES.feePercent;
+  const sum = () => {
+    const d = Number(deposit.value), p = Number(progress.value), last = 100 - d - p, total = Number(price.value) || 0;
+    schedule.textContent = last < RULES.finalMin ? `At least ${RULES.finalMin}% must stay for the final payment.`
+      : `Final payment: ${last}%, held until delivery.${total ? ` You receive ${money(total * (100 - fee) / 100, form.currency.value)} of ${money(total, form.currency.value)} after Trait’s ${fee}% fee.` : ''}`;
+    schedule.classList.toggle('form-status--error', last < RULES.finalMin);
+  };
+  const form = el('form', {
+    class: 'form quote-form', oninput: () => sum(), onsubmit: (e) => {
       e.preventDefault();
       const data = Object.fromEntries(new FormData(e.target));
       busyWhile(submit, status, async () => {
-        const notes = writeTerms({ deposit: Number(data.deposit), revisions: Number(data.revisions), warranty: Number(data.warranty), validUntil: data.validUntil, notes: data.notes });
-        await (await backend()).commissions.quote(r.id, { price: Number(data.price), currency: data.currency, weeks: Number(data.weeks), quality: data.quality, notes, confirmed: data.confirmed === 'on' });
+        const terms = { deposit: data.deposit, progress: data.progress, revisions: data.revisions, warranty: data.warranty, validUntil: data.validUntil, included: data.included, shipping: data.shipping, insured: true, designFee: data.designFee || 0, cancelTerms: data.cancelTerms };
+        await (await backend()).commissions.quote(r.id, { price: Number(data.price), currency: data.currency, weeks: Number(data.weeks), quality: data.quality, notes: data.notes, terms, confirmed: data.confirmed === 'on' });
         await done();
       });
     },
   },
-  field('Price, all inclusive', el('input', { name: 'price', type: 'number', min: 1, max: 9999999, required: true, value: q?.price })),
+  field('Price, all inclusive', price),
   field('Currency', options('currency', { USD: 'USD', EUR: 'EUR', CHF: 'CHF', ILS: 'ILS' }, q?.currency ?? 'USD')),
-  field('Lead time, weeks', el('input', { name: 'weeks', type: 'number', min: 1, max: 156, step: 1, required: true, value: q?.weeks })),
+  field('Lead time, weeks', number('weeks', { min: 1, max: 156, step: 1, value: q?.weeks })),
   field('Finishing grade you offer', options('quality', OPTIONS.quality, q?.quality ?? r.design.quality ?? 'fine')),
-  field('Deposit you ask, %', el('input', { name: 'deposit', type: 'number', min: 0, max: 100, step: 1, required: true, value: terms.deposit ?? 30 })),
-  field('Drawing revisions included', el('input', { name: 'revisions', type: 'number', min: 0, max: 20, step: 1, required: true, value: terms.revisions ?? 2 })),
-  field('Warranty, months', el('input', { name: 'warranty', type: 'number', min: 0, max: 120, step: 1, required: true, value: terms.warranty ?? 24 })),
-  field('Offer valid until', el('input', { name: 'validUntil', type: 'date', min: day(0), required: true, value: terms.validUntil && terms.validUntil >= day(0) ? terms.validUntil : day(30) })),
-  field('Reservations and confirmations', el('textarea', { name: 'notes', class: 'plain-text', rows: 3, maxlength: 400 }, terms.notes ?? ''), true, 'Say what you would change, what you must verify first, and how you handle the open points on the sheet.'),
+  field(`Deposit on acceptance, % (${RULES.deposit.min} to ${RULES.deposit.max})`, deposit, false, 'Released to you when the client approves the drawing.'),
+  field('Second payment, % (0 for none)', progress, false, 'Paid and released when the client approves the movement and case.'),
+  schedule,
+  field('Drawing revisions included', number('revisions', { min: 0, max: 20, step: 1, value: t.revisions ?? 2 })),
+  field('Warranty, months', number('warranty', { min: 0, max: 120, step: 1, value: t.warranty ?? 24 })),
+  field('Offer valid until', el('input', { name: 'validUntil', type: 'date', min: day(0), max: day(RULES.offerDays), required: true, value: t.validUntil && t.validUntil >= day(0) ? t.validUntil : day(30) })),
+  field('Drawing fee if the client cancels, optional', el('input', { name: 'designFee', type: 'number', min: 0, step: 'any', value: t.designFee ? t.designFee / 100 : '' }), false, `Kept from the deposit if the client cancels after your drawing and before approving it. At most ${RULES.designFeeMax}% of the price.`),
+  field('What is included', el('textarea', { name: 'included', class: 'plain-text', rows: 2, maxlength: 400, placeholder: 'Box, papers, strap, buckle, engraving…' }, t.included ?? ''), true),
+  field('Shipping', el('input', { name: 'shipping', maxlength: 200, placeholder: 'Carrier and service. Always insured, with a signature.', value: t.shipping ?? '' }), true),
+  field('If the client cancels after the drawing is approved', el('textarea', { name: 'cancelTerms', class: 'plain-text', rows: 2, maxlength: 400, placeholder: 'For example: parts already ordered and hours worked are not refunded.' }, t.cancelTerms ?? ''), true, 'Shown to the client before they accept. Trait decides by these terms.'),
+  field('Reservations and confirmations', el('textarea', { name: 'notes', class: 'plain-text', rows: 3, maxlength: 400 }, q?.notes ?? ''), true, 'Say what you would change, what you must verify first, and how you handle the open points on the sheet.'),
   el('label', { class: 'check wide' }, el('input', { type: 'checkbox', name: 'confirmed', required: true }), 'I have read the watchmaker’s sheet and can make this watch, or have written my reservations above'),
-  el('p', { class: 'wide meta no-payment' }, 'No payment is taken here. The deposit and balance are agreed in writing with the client.'),
   submit, status);
+  sum();
+  return form;
 }
 
 export async function drawJob(ctx) {
   const id = selection.get().job;
   if (!id) return ctx.go('makers');
-  const back = () => el('p', { class: 'back-links' }, el('a', { href: '#makers' }, '← Open commissions'), ' · ', el('a', { href: '#orders' }, 'My orders'));
+  const back = () => el('p', { class: 'back-links' }, el('a', { href: '#makers' }, '← Workshop'), ' · ', el('a', { href: '#requests' }, 'Requests'), ' · ', el('a', { href: '#orders' }, 'Orders'));
   ctx.root.replaceChildren(back(), loading('Opening the specification…'));
   let talk = null;
   async function load(message = '') {
     try {
       const r = await (await backend()).commissions.get(id);
-      if (ctx.alive()) show(r, message);
+      if (ctx.alive()) show(r, typeof message === 'string' ? message : '');
     } catch (e) {
       if (ctx.alive()) ctx.root.replaceChildren(back(), failure(e, () => load()));
     }
@@ -161,53 +267,110 @@ export async function drawJob(ctx) {
     const client = r.client?.name ?? 'the client';
     const won = r.status !== 'open' && r.myQuote && r.myQuote.id === r.acceptedQuoteId;
     const lost = r.status !== 'open' && !won;
-    // A watchmaker may write only after making an offer, and not at all once the work went to someone else.
-    talk = r.myQuote ? thread(ctx, {
-      id: r.id, role: 'maker', title: `Conversation with ${client}`,
+    // Before an offer a watchmaker may ask a few questions; once the work went to someone else the conversation is closed.
+    talk = thread(ctx, {
+      id: r.id, role: 'maker', title: `Conversation with ${client}`, unread: r.unread,
       closed: lost ? 'This commission went to another watchmaker, so this conversation is closed. Earlier messages stay readable.' : undefined,
-    }) : null;
+    });
     const design = normalize(r.design), status = statusLine();
     status.textContent = message;
-    const next = won && ADVANCE[r.status];
-    let work;
-    if (r.status === 'open') work = el('section', { class: 'job-quote' }, el('h3', {}, r.myQuote ? 'Your sealed offer' : 'Make a sealed offer'),
-      r.myQuote ? [el('p', { class: 'meta' }, 'This is what the client sees. Sending the form again replaces it.'), offerFacts(r.myQuote)] : el('p', { class: 'meta' }, 'Only the client sees your offer. Other watchmakers never do.'),
-      quoteForm(r, () => load('Your offer has been sent to the client.')));
-    else if (won) work = el('section', { class: 'job-stage' }, el('h3', {}, 'Your order'),
-      el('p', { class: 'meta' }, 'The client accepted this offer. No payment is taken here: agree payment in writing with the client.'),
-      offerFacts(r.myQuote),
-      next ? [el('p', { class: 'job-next' }, next[2]), confirmButton(next[1], 'Confirm', () => busyWhile(null, status, async () => { await (await backend()).commissions.advance(r.id, next[0]); await load(); }), 'btn primary')] : '');
-    else work = el('section', { class: 'job-stage job-stage--lost' }, el('h3', {}, 'Not selected'),
-      el('p', {}, 'The client chose another watchmaker for this commission. Your offer and the conversation are closed, and the client’s reference photo is no longer shown.'));
+    const head = pageHead('', r.title, `${r.client?.name ?? 'Client'} · commissioned ${date(r.createdAt)}${r.notes ? `. Client’s note: ${r.notes}` : ''}`).filter(Boolean);
+    const spec = [sectionView(design), techSheet(design, { title: r.title, notes: r.notes, issued: r.createdAt, expanded: !won, intro: 'The full build document for this commission, frozen when the client sent it out. Read it before you quote; print it for the bench.' })];
+    const sheetFacts = [specList(design), checks(design),
+      el('p', { class: 'eyebrow' }, `Route to production: ${productionRoute(design).name}`), el('p', { class: 'sub' }, productionRoute(design).note),
+      el('details', {}, el('summary', {}, 'Manufacturing notes'), validate(design).filter((i) => i.level === 'info').map((i) => el('p', {}, i.message)))];
 
-    ctx.root.replaceChildren(back(),
-      ...pageHead('', r.title, `${r.client?.name ?? 'Client'} · commissioned ${date(r.createdAt)}${r.notes ? `. Client’s note: ${r.notes}` : ''}`).filter(Boolean),
-      won ? milestones(r.status, 'maker') : '',
-      status,
+    if (won && r.order) {
+      // The same page the client has: what is next, the money, every step, and the conversation.
+      ctx.root.replaceChildren(back(), ...head, status,
+        el('div', { class: 'order-body order-body--made' },
+          el('div', { class: 'order-main' }, orderPanel({ r, role: 'maker', reload: load }), talk.node),
+          el('aside', { class: 'order-side' }, el('div', { class: 'sheet-art' }, svg(renderTop(design), 'portrait'), referenceFigure(r.reference)),
+            el('section', { class: 'offer offer--accepted' }, el('details', {}, el('summary', {}, 'Your accepted offer'), offerFacts(r.myQuote))),
+            el('details', { class: 'frozen-fold' }, el('summary', {}, 'Specification'), sheetFacts))),
+        ...spec);
+      return;
+    }
+
+    const work = r.status === 'open' ? el('section', { class: 'job-quote' }, el('h3', {}, r.myQuote ? 'Your sealed offer' : 'Make a sealed offer'),
+      r.myQuote ? [el('p', { class: 'meta' }, r.myQuote.expired ? 'This offer has passed its date. Send it again to confirm it.' : 'This is what the client sees. Sending the form again replaces it.'), offerFacts(r.myQuote)]
+        : el('p', { class: 'meta' }, 'Only the client sees your offer. Other watchmakers never do. A question first? Write to the client below.'),
+      demoNote(r.payments),
+      quoteForm(r, () => load('Your offer has been sent to the client.')),
+      howPaymentWorks({ terms: r.myQuote?.terms ?? { deposit: RULES.deposit.usual, progress: RULES.progress.usual, final: 100 - RULES.deposit.usual - RULES.progress.usual }, currency: r.myQuote?.currency, total: r.myQuote ? Math.round(r.myQuote.price * 100) : 0, feePercent: r.feePercent, provider: r.payments, role: 'maker' }))
+      : el('section', { class: 'job-stage job-stage--lost' }, el('h3', {}, 'Not selected'),
+        el('p', {}, 'The client chose another watchmaker for this commission. Your offer and the conversation are closed, and the client’s reference photo is no longer shown.'));
+
+    ctx.root.replaceChildren(back(), ...head, status,
       el('div', { class: 'sheet job-sheet' },
         el('div', { class: 'sheet-art' }, svg(renderTop(design), 'portrait'), referenceFigure(r.reference)),
-        el('div', {}, specList(design), checks(design),
-          el('p', { class: 'eyebrow' }, `Route to production: ${productionRoute(design).name}`), el('p', { class: 'sub' }, productionRoute(design).note),
-          el('details', {}, el('summary', {}, 'Manufacturing notes'), validate(design).filter((i) => i.level === 'info').map((i) => el('p', {}, i.message))),
-          work)),
-      sectionView(design),
-      techSheet(design, { title: r.title, notes: r.notes, issued: r.createdAt, expanded: true, intro: 'The full build document for this commission, frozen when the client sent it out. Read it before you quote; print it for the bench.' }),
-      talk?.node ?? el('p', { class: 'state state--empty thread-locked' }, lost ? 'This commission went to another watchmaker.' : 'Send your offer first, then you can write to the client.'));
+        el('div', {}, sheetFacts, work)),
+      ...spec, talk.node);
   }
   await load();
 }
 
+/** Photos of past work, with a caption each. Clients see them on your offers. */
+function portfolioEditor(ctx) {
+  const status = statusLine(), grid = el('div', { class: 'offer-work' });
+  const picker = photoPicker(1, 'Choose a photo');
+  const caption = el('input', { maxlength: 80, placeholder: 'A caption: what it is, and when', 'aria-label': 'Caption' });
+  const draw = (list) => grid.replaceChildren(...(list.length ? list.map((w) => el('figure', {}, photoRow([w]), el('figcaption', { class: 'meta' }, w.caption || 'No caption'),
+    el('button', { type: 'button', class: 'quiet', onclick: (e) => busyWhile(e.target, status, async () => draw(await (await backend()).portfolio.remove(w.id))) }, 'Remove')))
+    : [el('p', { class: 'meta' }, 'No photos yet.')]));
+  backend().then((api) => api.portfolio.list()).then((list) => { if (ctx.alive()) draw(list); }).catch((e) => { status.textContent = e.message; });
+  const add = el('button', { type: 'button', class: 'btn small', onclick: () => busyWhile(add, status, async () => {
+    if (picker.busy()) throw new Error('The photo is still being added. Please wait a moment.');
+    const [id] = picker.ids();
+    if (!id) throw new Error('Choose a photo first.');
+    draw(await (await backend()).portfolio.add(id, caption.value));
+    picker.clear();
+    caption.value = '';
+  }) }, 'Add to my profile');
+  return el('section', { class: 'profile-card' }, el('h3', {}, 'Past work'), el('p', { class: 'meta' }, `Up to ${RULES.portfolio} photos. Clients you send an offer to can see them.`),
+    grid, el('div', { class: 'portfolio-add' }, picker.node, caption, add), status);
+}
+
+/** Specialities, years, and whether you are taking work. */
+function detailsForm(ctx) {
+  const u = session.user, status = statusLine();
+  const busy = u.availability?.state === 'busy';
+  const until = el('input', { type: 'date', name: 'until', min: day(0), value: busy ? u.availability.until : '', 'aria-label': 'Busy until' });
+  const state = el('select', { name: 'state', onchange: () => { until.hidden = state.value !== 'busy'; until.required = state.value === 'busy'; } }, el('option', { value: 'open' }, 'Accepting work'), el('option', { value: 'busy' }, 'Busy until…'));
+  state.value = busy ? 'busy' : 'open';
+  until.hidden = !busy;
+  const submit = el('button', { class: 'btn small' }, 'Save');
+  return el('section', { class: 'profile-card' }, el('h3', {}, 'What clients see about you'),
+    el('form', { class: 'form profile-form', onsubmit: (e) => {
+      e.preventDefault();
+      const data = Object.fromEntries(new FormData(e.target));
+      busyWhile(submit, status, async () => {
+        const api = await backend();
+        const out = await api.updateProfile({ specialities: data.specialities, years: data.years, availability: data.state === 'busy' ? { state: 'busy', until: data.until } : { state: 'open' } });
+        session.user = out?.id ? out : (await api.me()) ?? session.user;
+        ctx.go('workshop');
+      });
+    } },
+    el('label', { class: 'wide' }, el('span', { class: 'eyebrow' }, 'Specialities, separated by commas'), el('input', { name: 'specialities', maxlength: 330, placeholder: 'Enamel dials, skeleton work, tourbillons', value: (u.specialities ?? []).join(', ') })),
+    el('label', {}, el('span', { class: 'eyebrow' }, 'Years making watches'), el('input', { name: 'years', type: 'number', min: 0, max: 80, step: 1, value: u.years ?? '' })),
+    el('label', {}, el('span', { class: 'eyebrow' }, 'Availability'), state, until),
+    submit, status));
+}
+
 export function drawWorkshop(ctx) {
   const u = session.user, demo = session.api?.mode === 'demo';
-  ctx.root.replaceChildren(...pageHead('Workshop profile', u.workshop || u.name, 'Clients see your workshop name, your country and whether you are verified on every offer you send.').filter(Boolean),
+  ctx.root.replaceChildren(...pageHead('Workshop profile', u.workshop || u.name, 'Clients see this on every offer you send.').filter(Boolean),
     el('p', { class: 'workshop-id' }, el('span', { class: 'maker-country' }, countryName(u.country) || 'Country not given'),
-      el('span', { class: `badge badge--${demo ? 'demo' : u.verified ? 'verified' : 'unverified'}` }, demo ? 'Demo watchmaker' : u.verified ? '✓ Verified' : 'Waiting to be verified')),
+      el('span', { class: `badge badge--${demo ? 'demo' : u.verified ? 'verified' : 'unverified'}` }, demo ? 'Demo watchmaker' : u.verified ? '✓ Verified' : 'Waiting to be verified'),
+      el('span', { class: 'badge' }, u.availability?.state === 'busy' ? `Busy until ${date(u.availability.until)}` : 'Accepting work')),
     u.country ? '' : el('p', { class: 'country-ask', role: 'note' }, 'Please add your country below. Clients choose where their offers come from.'),
     el('p', { class: 'sub verify-note' }, demo ? 'Demo only. Nobody checks watchmakers here, and clients are told so.' : u.verified
       ? 'Verified means Trait approved your workshop by hand before you could see designs or send offers. It is not a guarantee of any single piece of work.'
-      : 'Trait approves each workshop by hand. Until yours is approved you cannot see commissions or client photos. Fill in your details below to help.'),
+      : 'Trait approves each workshop by hand. Until yours is approved you cannot see requests or client photos. Fill in your details below to help.'),
     el('section', { class: 'profile-card' }, el('h3', {}, 'Your details'),
       u.email && el('p', { class: 'meta' }, `Signed in as ${u.email}. The address cannot be changed here.`),
       profileForm(u, () => ctx.go('workshop'))),
+    detailsForm(ctx), portfolioEditor(ctx),
+    demo ? el('p', { class: 'ord-demo', role: 'note' }, DEMO_PAYMENT) : '',
     el('button', { type: 'button', class: 'btn small profile-signout', onclick: () => ctx.signOut() }, 'Sign out'));
 }

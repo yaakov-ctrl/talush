@@ -3,16 +3,18 @@
 // Side and 3D views. The client's text only ever reaches the page as text nodes and input values.
 import { MARK_OPTIONS, MARKS_MAX, MARK_IMAGE_MAX, SYMBOLS, TEXT_LIMITS, OPTIONS } from '../catalog.js';
 import { normalize, derive, validate } from '../engine.js';
-import { readMarks, writeMarks, choices, placeProblem, markName, cleanText, MIN_LETTER, isMarkImage } from '../personal.js';
+import { readMarks, writeMarks, choices, placeProblem, markName, cleanText, MIN_LETTER, isMarkImage, fullMark, waysFor, markSentence, readPersonal, notesOf, withoutMarkNotes, upgradeNotes } from '../personal.js';
 import { el } from './dom.js';
 
 const NS = 'http://www.w3.org/2000/svg';
 const count = (t) => [...String(t ?? '')].length;
 const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
+const FONT_NAME = { block: 'Block', serif: 'Serif', script: 'Italic', condensed: 'Narrow', stencil: 'Stencil', stacked: 'Stacked', ringed: 'In a circle' };
+const WAY_NAME = { printed: 'Printed', applied: 'Applied metal', engraved: 'Engraved', cutout: 'Cut through', enamel: 'Enamel-filled', glass: 'Under the glass' };
 const BLANK = { kind: 'text', text: '', symbol: 'star', place: 'auto', font: 'serif', technique: 'engraved', size: 'small', color: 'auto' };
 
 // what the panel has open; kept between redraws
-const ui = { open: null, draft: null, caret: null, logoOk: false, timer: 0 };
+const ui = { open: null, draft: null, caret: null, logoOk: false, timer: 0, said: null, more: false };
 /** Open the panel on one job: 'back' (words on the back), 'side' (a line on the side of the case), 'dial' (a mark on the dial), or nothing. */
 export function personaliseStart(job = null, design = null) {
   const marks = design ? readMarks(normalize(design).marks) : [];
@@ -75,6 +77,82 @@ export async function logoFromFile(file) {
   }
   throw new Error('That logo has too much fine detail to be made this small. A simpler version of it will work.');
 }
+
+const round1 = (v) => Math.round(v * 10) / 10;
+/**
+ * A mark moved by hand to (x, y), in mm from the centre of the drawing it is seen in (y down).
+ * It becomes a freely placed mark there, keeps its size and its plate, and the engine keeps it buildable:
+ * the answer says where it went and why, when it had to give way.
+ * Returns { patch, what } or null when this mark cannot be moved by hand.
+ */
+export function moveMark(design, index, x, y) {
+  const d = normalize(design), marks = readMarks(d.marks), m = marks[index], was = derive(d).personal.marks[index];
+  if (!m || !was?.ok) return null;
+  const onBack = was.view === 'back';
+  if (!(was.free || ['dial12', 'dial6', 'dialCentre', 'plaque'].includes(was.place) || (onBack && ['back', 'backFree'].includes(was.place) && !derive(d).personal.frame.display))) return null;
+  const next = { ...m, place: onBack ? 'backFree' : 'free', technique: was.technique ?? m.technique, x: round1(x) || 0.1, y: round1(y) || 0.1 };
+  if (was.place === 'plaque' && !m.backing) next.backing = 'rounded';
+  if (was.kind === 'text' && !m.mm) next.mm = was.letter; // it keeps the size it had
+  const list = [...marks]; list[index] = next;
+  const patch = { marks: writeMarks(list) }, now = derive(normalize({ ...d, ...patch })).personal.marks[index];
+  if (!now?.ok) return null;
+  return { patch, what: `Mark moved: ${now.where}${now.short ? ` (${now.short})` : ''}`, note: now.notes.join(' ') };
+}
+/**
+ * Let the client drag their marks on a flat drawing (front or back).
+ * stage: the element that receives the pointer; picture: the drawing's <svg>;
+ * done(index, at): at is { x, y } in mm after a drag, or null after a plain click on the mark.
+ */
+export function wireMarkDrag(stage, picture, done) {
+  if (!picture) return;
+  let drag = null;
+  const nodes = () => [...picture.querySelectorAll('[data-mark][data-drag]')];
+  const local = (node, e) => { const m = node.getScreenCTM?.(); if (!m) return null; const q = new DOMPoint(e.clientX, e.clientY).matrixTransform(m.inverse()); return [q.x, q.y]; };
+  const boxOf = (node) => node.getAttribute('data-drag').split(' ').map(Number); // x, y, width, height of the mark itself, in mm
+  // the mark under the pointer: the mark itself (not the arms that hold it), with a little room for a finger
+  const under = (e) => nodes().find((n) => { const q = local(n, e), [x, y, w, h] = boxOf(n), pad = e.pointerType === 'mouse' ? 0.5 : 1.6; return q && Math.abs(q[0] - x) <= Math.max(w / 2, 1) + pad && Math.abs(q[1] - y) <= Math.max(h / 2, 1) + pad; });
+  for (const n of nodes()) n.style.cursor = 'grab';
+  stage.addEventListener('pointerdown', (e) => {
+    if ((e.pointerType === 'mouse' && e.button !== 0) || drag) return;
+    const node = under(e), from = node && local(node, e);
+    if (!from) return;
+    const mid = boxOf(node);
+    drag = { node, id: e.pointerId, from, mid, sx: e.clientX, sy: e.clientY, moved: false, had: node.getAttribute('transform') };
+    e.stopPropagation(); // the drawing itself does not pan, and no part is picked
+    try { stage.setPointerCapture(e.pointerId); } catch { /* gone */ }
+  }, true);
+  stage.addEventListener('pointermove', (e) => {
+    if (!drag || e.pointerId !== drag.id) return;
+    e.stopPropagation();
+    if (!drag.moved && Math.hypot(e.clientX - drag.sx, e.clientY - drag.sy) < 5) return;
+    drag.moved = true;
+    drag.node.removeAttribute('transform');
+    const at = local(drag.node, e);
+    if (!at) return;
+    drag.by = [at[0] - drag.from[0], at[1] - drag.from[1]];
+    drag.node.setAttribute('transform', `translate(${drag.by[0].toFixed(2)} ${drag.by[1].toFixed(2)})`);
+    drag.node.style.cursor = 'grabbing';
+  }, true);
+  const end = (e, cancelled) => {
+    if (!drag || e.pointerId !== drag.id) return;
+    const { node, moved, by, mid, had } = drag;
+    drag = null;
+    e.stopPropagation();
+    try { stage.releasePointerCapture(e.pointerId); } catch { /* gone */ }
+    const swallow = (c) => { c.stopPropagation(); c.preventDefault(); };
+    stage.addEventListener('click', swallow, { capture: true, once: true });
+    setTimeout(() => stage.removeEventListener('click', swallow, true), 350);
+    const index = Number(node.getAttribute('data-mark'));
+    if (cancelled || !moved || !by) { if (had) node.setAttribute('transform', had); else node.removeAttribute('transform'); if (!cancelled && !moved) done(index, null); return; }
+    done(index, { x: mid[0] + by[0], y: mid[1] + by[1] });
+  };
+  stage.addEventListener('pointerup', (e) => end(e, false), true);
+  stage.addEventListener('pointercancel', (e) => end(e, true), true);
+}
+/** Open the panel on one mark (its number). */
+export function personaliseOpen(index) { ui.open = index; ui.draft = null; ui.focus = null; }
+/** Notes written before marks could be drawn ("Engraved letter W on the case flank ...") become real marks, once. Returns a patch, or {}. */
+export const upgradeOldNotes = (design) => { const d = normalize(design); return upgradeNotes(d, derive(d)); };
 
 /**
  * The panel.
@@ -156,14 +234,15 @@ export function personalisePanel(ctx) {
     const { __image, ...mark } = next;
     const list = [...marks]; list[index] = mark;
     const at = index;
-    ctx.onApply({ marks: writeMarks(list), ...(__image && { markImage: __image }) }, what, { merge, show: show ? at : null });
+    const notes = d.customWork ? withoutMarkNotes(d.customWork, list) : d.customWork; // a note that only describes this mark is no longer needed
+    ctx.onApply({ marks: writeMarks(list), ...(__image && { markImage: __image }), ...(notes !== d.customWork && { customWork: notes }) }, what, { merge, show: show ? at : null });
   };
   const placement = editing && ui.open !== 'new' ? P.marks[ui.open] : null;
   // where it could go on this watch, tried with what is being edited
   const probe = editing ? { ...d, marks: writeMarks(Object.assign([...marks], { [index]: { ...editing, text: editing.text || 'A' } })) } : null;
   const probeX = probe ? derive(normalize(probe)) : null;
-  const PLACES = skel ? ['auto', 'plaque', 'bridge', 'ring', 'bezel', 'flank', 'crown', 'back', 'rotor'] : ['auto', 'dial12', 'dial6', 'dialCentre', 'plaque', 'bezel', 'flank', 'crown', 'back', 'rotor'];
-  const PLACE_NAME = { auto: 'Best place', dial12: 'Dial, under 12', dial6: 'Dial, above 6', dialCentre: 'Dial, centre line', bridge: 'A bridge', plaque: 'Small plaque', ring: 'Chapter ring', bezel: 'Bezel', flank: 'Side of the case', crown: 'End of the crown', back: 'Back', rotor: 'Rotor' };
+  const PLACES = (skel ? ['auto', 'free', 'bridge', 'ring', 'bezel', 'flank', 'crown', 'back', 'rotor'] : ['auto', 'dial12', 'dial6', 'dialCentre', 'free', 'bezel', 'flank', 'crown', 'back', 'backFree', 'rotor']).concat(editing?.place === 'plaque' ? ['plaque'] : []);
+  const PLACE_NAME = { free: 'Anywhere on the front', backFree: 'Anywhere on the back', auto: 'Best place', dial12: 'Dial, under 12', dial6: 'Dial, above 6', dialCentre: 'Dial, centre line', bridge: 'A bridge', plaque: 'Small plaque', ring: 'Chapter ring', bezel: 'Bezel', flank: 'Side of the case', crown: 'End of the crown', back: 'Back', rotor: 'Rotor' };
 
   function editor() {
     const m = editing, kindRow = pills('own-kind', [
@@ -176,7 +255,7 @@ export function personalisePanel(ctx) {
       field('mark-text', m.text, TEXT_LIMITS.mark, 'Your letters or word', 'For example: YW', (v) => { if (v || ui.open === 'new') put({ text: v }, `Mark: “${v}”`, { merge: `own:mark${index}`, show: ui.open === 'new' }); else say('A mark needs at least one letter. Use “Remove” to take it away.', true); }),
       fits != null && el('p', { class: 'pick-plain own-fits' }, `Up to ${Math.min(fits, TEXT_LIMITS.mark)} characters fit here: the smallest letters that stay readable are ${MIN_LETTER[placement?.technique ?? m.technique] ?? 0.8} mm tall.`),
       el('p', { class: 'pick-sub', id: 'own-mfont' }, 'Lettering'),
-      pills('own-mfont', Object.entries(MARK_OPTIONS.font).map(([k, name]) => pill(`mfont:${k}`, name.split(' ')[0], m.font === k, () => put({ font: k }, `Mark lettering: ${name.toLowerCase()}`), { hint: name }))),
+      pills('own-mfont', Object.entries(MARK_OPTIONS.font).map(([k, name]) => pill(`mfont:${k}`, FONT_NAME[k] ?? name.split(' ')[0], m.font === k, () => put({ font: k }, `Mark lettering: ${name.toLowerCase()}`), { hint: name }))),
       m.font === 'script' && el('p', { class: 'pick-plain own-script' }, 'Script is drawn here in italic serif letters, at the true size and place. Your engraver cuts it in a flowing hand and sends a proof first.'),
     ] : m.kind === 'symbol' ? [
       el('div', { class: 'pick-options own-symbols', role: 'radiogroup', 'aria-label': 'Symbol' }, Object.entries(SYMBOLS).map(([k, s]) => pill(`sym:${k}`, s.name, m.symbol === k, () => put({ symbol: k }, `Mark: ${s.name.toLowerCase()}`), { icon: symbolIcon(k), hint: s.name }))),
@@ -198,18 +277,47 @@ export function personalisePanel(ctx) {
       return pill(`place:${pl}`, PLACE_NAME[pl], m.place === pl, () => put({ place: pl, ...(technique && { technique }), ...(size && { size }) }, `Mark placed: ${PLACE_NAME[pl].toLowerCase()}${size ? ', at the small size that fits there' : ''}`), { no });
     });
     const sizeNow = placement ? (placement.kind === 'text' ? `${placement.letter} mm letters` : `${Math.round(Math.max(placement.w, placement.h) * 10) / 10} mm across`) : '';
-    const dialPlace = placement ? placement.place.startsWith('dial') || placement.place === 'plaque' : !['flank', 'crown', 'back', 'bezel', 'bridge', 'rotor', 'ring'].includes(m.place);
+    const M = fullMark(m), nowPlace = placement?.place ?? m.place;
+    const frontFree = ['free', 'plaque', 'dial12', 'dial6', 'dialCentre', 'auto'].includes(nowPlace) && (placement ? placement.view === 'front' : true);
+    const movable = Boolean(placement?.ok && (placement.free && placement.view === 'front' || ['dial12', 'dial6', 'dialCentre', 'plaque'].includes(placement.place)));
+    const ways = placement?.ok ? waysFor(placement.place, M, skel) : frontFree ? waysFor('free', M, skel) : [];
+    const coloured = frontFree || nowPlace === 'ring';
+    const range = placement?.ok && placement.kind === 'text' && placement.range ? placement.range.map(round1) : null;
+    const slider = (id, label, min, max, step, value, show, commit) => {
+      const out = el('span', { class: 'own-count' }, show(value));
+      const input = el('input', { type: 'range', min, max, step, value, class: 'own-range', 'aria-label': label, 'data-focus': id });
+      input.addEventListener('input', () => { out.textContent = show(Number(input.value)); });
+      input.addEventListener('change', () => { const v = Number(input.value); if (v !== value) commit(v); });
+      return el('label', { class: 'own-slider' }, input, out);
+    };
     return el('div', { class: 'own-editor' },
       el('p', { class: 'pick-sub', id: 'own-kind' }, 'What'), kindRow, what,
       el('p', { class: 'pick-sub', id: 'own-place' }, 'Where'),
       placement && el('p', { class: 'pick-plain' }, `Now ${placement.where}. ${placement.auto ? 'This is the most noticeable place that works.' : ''}`),
       pills('own-place', places),
+      placement?.notes.length > 0 && el('p', { class: 'pick-plain own-why' }, placement.notes.join(' ')),
+      movable && el('p', { class: 'pick-plain own-drag' }, 'Drag it on the drawing to move it, or use the arrows.'),
+      movable && el('div', { class: 'own-nudge', role: 'group', 'aria-label': 'Move the mark' }, [['\u2190', 'left', -0.5, 0], ['\u2191', 'up', 0, -0.5], ['\u2193', 'down', 0, 0.5], ['\u2192', 'right', 0.5, 0]].map(([sign, word, dx, dy]) =>
+        el('button', { type: 'button', class: 'pill own-arrow', 'aria-label': `Move ${word} half a millimetre`, title: `Move ${word}`, 'data-focus': `nudge:${word}`, onclick: () => { const mv = moveMark(d, ui.open, placement.x + dx, placement.y + dy); if (mv) ctx.onApply(mv.patch, mv.what, { merge: `own:move${ui.open}`, show: null }); else say('It cannot go further that way.', true); } }, sign))),
       el('p', { class: 'pick-sub', id: 'own-size' }, 'Size', sizeNow && el('span', { class: 'pick-now' }, ` ${sizeNow}`)),
-      pills('own-size', Object.entries(MARK_OPTIONS.size).map(([k, name]) => pill(`size:${k}`, name, m.size === k, () => put({ size: k }, `Mark size: ${name.toLowerCase()}`)))),
-      dialPlace && el('p', { class: 'pick-sub', id: 'own-tech' }, 'How it is made'),
-      dialPlace && pills('own-tech', Object.entries(MARK_OPTIONS.technique).map(([k, name]) => pill(`tech:${k}`, name.split(' ')[0], (placement?.technique ?? m.technique) === k, () => put({ technique: k }, `Mark made: ${name.toLowerCase()}`), { hint: name }))),
-      dialPlace && el('p', { class: 'pick-sub', id: 'own-colour' }, 'Colour'),
-      dialPlace && pills('own-colour', Object.entries(MARK_OPTIONS.color).map(([k, name]) => pill(`colour:${k}`, name.split(' ')[0], m.color === k, () => put({ color: k }, `Mark colour: ${name.toLowerCase()}`), { hint: name }))),
+      pills('own-size', Object.entries(MARK_OPTIONS.size).map(([k, name]) => pill(`size:${k}`, name, m.size === k && !M.mm, () => put({ size: k, mm: 0 }, `Mark size: ${name.toLowerCase()}`)))),
+      range && range[1] > range[0] + 0.15 && slider('own:mm', 'Letter height', range[0], range[1], 0.1, placement.letter, (v) => `${v} mm`, (v) => put({ mm: v }, `Mark size: ${v} mm letters`, { merge: `own:mm${index}`, show: false })),
+      frontFree && el('p', { class: 'pick-sub', id: 'own-plate' }, 'Plate under it'),
+      frontFree && pills('own-plate', Object.entries(MARK_OPTIONS.backing).map(([k, name]) => pill(`plate:${k}`, name.split(':')[0], M.backing === k, () => put({ backing: k, ...(m.place !== 'free' && m.place !== 'plaque' && { place: 'free' }), ...(k !== 'none' && !['engraved', 'applied', 'enamel'].includes(m.technique) && { technique: 'engraved' }), ...(k === 'none' && skel && !['applied', 'glass', 'cutout'].includes(m.technique) && { technique: 'applied' }) }, k === 'none' ? 'Mark: no plate' : `Mark on ${name.toLowerCase().split(':')[0]}`), { hint: name }))),
+      ways.length > 1 && el('p', { class: 'pick-sub', id: 'own-tech' }, 'How it is made'),
+      ways.length > 1 && pills('own-tech', ways.map((k) => pill(`tech:${k}`, skel && !M.backing.replace('none', '') && k === 'applied' ? 'Cut-out metal letter' : skel && k === 'cutout' && M.backing === 'none' ? 'A bridge in its shape' : WAY_NAME[k], (placement?.technique ?? m.technique) === k, () => put({ technique: k }, `Mark made: ${WAY_NAME[k].toLowerCase()}`), { hint: MARK_OPTIONS.technique[k] }))),
+      placement?.place === 'bridge' && el('p', { class: 'pick-plain' }, `Cut straight into the bridge, with no plate added. The largest letter this bridge takes is ${placement.maxLetter ?? placement.letter} mm.`),
+      (movable || placement?.place === 'backFree') && el('p', { class: 'pick-sub', id: 'own-turn' }, 'Angle'),
+      (movable || placement?.place === 'backFree') && pills('own-turn', Object.entries(MARK_OPTIONS.turn).map(([k, name]) => pill(`turn:${k}`, name.split(':')[0], M.turn === k, () => put({ turn: k, ...(k === 'free' && !M.angle && { angle: 15 }) }, `Mark angle: ${name.toLowerCase().split(':')[0]}`), { hint: name }))),
+      (movable || placement?.place === 'backFree') && M.turn === 'free' && slider('own:angle', 'Angle', -90, 90, 1, M.angle, (v) => `${v}\u00b0`, (v) => put({ angle: v }, `Mark turned ${v}\u00b0`, { merge: `own:angle${index}`, show: false })),
+      coloured && el('p', { class: 'pick-sub', id: 'own-colour' }, 'Colour'),
+      coloured && pills('own-colour', Object.entries(MARK_OPTIONS.color).map(([k, name]) => pill(`colour:${k}`, name.split(' (')[0], m.color === k && !M.tint, () => put({ color: k, tint: '' }, `Mark colour: ${name.toLowerCase()}`), { hint: name }))),
+      coloured && el('label', { class: 'own-tint' }, el('span', {}, 'Any colour'),
+        el('input', { type: 'color', value: M.tint || '#27479c', 'aria-label': 'Pick any colour for the mark', 'data-focus': 'own:tint', onchange: (e) => put({ tint: e.target.value.toLowerCase() }, `Mark colour: ${e.target.value.toLowerCase()}`, { show: false }) }),
+        el('input', { type: 'text', class: 'own-hex', value: M.tint, maxlength: 7, placeholder: '#1f3a5f', 'aria-label': 'Or type a colour as # and six characters', spellcheck: 'false', autocomplete: 'off', 'data-focus': 'own:hex', onchange: (e) => { const v = e.target.value.trim().toLowerCase(); if (!v) return put({ tint: '' }, 'Mark colour: as made', { show: false }); if (/^#[0-9a-f]{6}$/.test(v)) put({ tint: v }, `Mark colour: ${v}`, { show: false }); else say('A colour is written as # and six characters, for example #1f3a5f.', true); } })),
+      coloured && el('p', { class: 'pick-sub', id: 'own-relief' }, 'Surface'),
+      coloured && pills('own-relief', [...Object.entries(MARK_OPTIONS.relief).map(([k, name]) => pill(`relief:${k}`, name.split(':')[0].split(' (')[0], M.relief === k, () => put({ relief: k }, `Mark surface: ${name.toLowerCase().split(':')[0]}`), { hint: name })),
+        el('button', { type: 'button', class: 'pill', role: 'switch', 'aria-checked': String(M.outline), 'data-focus': 'own:outline', title: 'Only the outline of the letters, not filled', onclick: () => put({ outline: !M.outline }, M.outline ? 'Mark: filled' : 'Mark: outline only') }, 'Outline only')]),
       ui.open !== 'new' && el('div', { class: 'own-actions' },
         el('button', { type: 'button', class: 'btn small', 'data-focus': 'own:notice', title: 'Move it to the place and size where it is easiest to see', onclick: () => {
           const better = choices(d, x, ui.open, { bigger: true }).filter((c) => c.score > (placement?.score ?? 0) + 0.02)[0];
@@ -253,8 +361,8 @@ export function personalisePanel(ctx) {
   const markSection = el('div', { class: 'pick own', 'data-field': 'marks' },
     head('own-marks', 'Your mark', marks.length ? `${marks.length} of ${MARKS_MAX}` : ''),
     el('p', { class: 'pick-plain' }, skel
-      ? 'Initials, a word, a symbol or your logo. This watch is openworked, so there is no solid dial: a mark goes on a small plaque, a bridge, the chapter ring, the bezel, the side, the crown or the back. You see it drawn at once.'
-      : 'Initials, a word, a symbol or your logo: on the dial, the bezel, the side of the case, the end of the crown or the back. You see it drawn at once.'),
+      ? 'Initials, a word, a symbol or your logo. This watch is openworked, so your mark can be a cut-out metal letter across the movement, printed under the glass, cut into a bridge, or set on the chapter ring, the bezel, the side, the crown or the back. No plate, unless you want one. You see it drawn at once.'
+      : 'Initials, a word, a symbol or your logo: anywhere on the dial, on the bezel, the side of the case, the end of the crown or the back. No plate, unless you want one. You see it drawn at once.'),
     marks.map(row),
     adding && el('div', { class: 'own-mark own-mark--open' }, el('p', { class: 'own-mark-head own-mark-head--new' }, el('b', {}, 'New mark'), el('button', { type: 'button', class: 'more', 'data-focus': 'own:cancel', onclick: () => { ui.open = null; ui.draft = null; ctx.onRedraw(); } }, 'Cancel')), editor()),
     !adding && marks.length < MARKS_MAX && el('div', { class: 'pick-options own-add' },
@@ -263,6 +371,47 @@ export function personalisePanel(ctx) {
       add({ kind: 'logo', technique: skel ? 'engraved' : 'printed', size: 'medium' }, 'Add your logo', 'own:add-logo')),
     !adding && marks.length >= MARKS_MAX && el('p', { class: 'pick-plain' }, `A watch carries up to ${MARKS_MAX} marks. Remove one to add another.`));
 
+  // ---------- 0. say it in your own words ----------
+  const describe = (text) => {
+    const t = cleanText(text, 240);
+    if (!t) return;
+    // the mark that is open; or, with none open, the mark these words name again (its own letters), so it is changed and not doubled
+    const named = marks.findIndex((m) => m.kind === 'text' && m.text && new RegExp(`(^|[^\\p{L}\\p{N}])${m.text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}($|[^\\p{L}\\p{N}])`, 'u').test(t));
+    const open = typeof ui.open === 'number' ? ui.open : named >= 0 && !/\b(add|another|second|also|new)\b/i.test(t) ? named : 'new';
+    const r = readPersonal(t, d, x, { about: open }) ?? (open === 'new' && marks.length ? readPersonal(t, d, x, { about: marks.length - 1 }) : null);
+    if (!r) { ui.said = { lead: 'I could not read a mark in that. Say what it is and where, for example: \u201ca big W in the middle, no plate, blued steel, slightly raised\u201d.', alts: [], no: true }; return ctx.onRedraw(); }
+    // what was drawn, in the engine's own words: where it is, how it is made, how big
+    const now = r.focus >= 0 && Object.keys(r.patch).length ? derive(normalize({ ...d, ...r.patch })).personal.marks[r.focus] : null;
+    const drawn = now?.ok ? markSentence(now).replace(/ Look at the front view\.$/, '') : '';
+    ui.said = { lead: [drawn, r.lead && !drawn.includes(r.lead) ? r.lead : ''].filter(Boolean).join(' ') || 'Nothing changed.', alts: r.alts ?? [], no: Boolean(r.needsLogo) };
+    if (!Object.keys(r.patch).length) return ctx.onRedraw();
+    if (r.focus >= 0) { ui.open = r.focus; ui.draft = null; }
+    ctx.onApply(r.patch, `Mark described: \u201c${t}\u201d`, { show: r.focus >= 0 ? r.focus : null });
+  };
+  const wish = el('input', { type: 'text', class: 'own-input', maxlength: 240, placeholder: 'A big W in the middle, no plate, blued steel', 'aria-label': 'Describe your mark in your own words', autocomplete: 'off', 'data-focus': 'own:describe' });
+  wish.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); describe(wish.value); } });
+  const said = el('p', { class: `pick-plain own-said${ui.said?.no ? ' own-said--no' : ''}`, role: 'status' }); // the reply holds the client's own letters: text only
+  if (ui.said) said.textContent = ui.said.lead;
+  const describeSection = el('div', { class: 'pick own own-describe', 'data-field': 'describe' },
+    head('own-describe', 'Describe your mark'),
+    el('p', { class: 'pick-plain' }, 'Say it in your own words: what, where, how big, what it is made of. It is drawn at once, and you can then drag it.'),
+    el('div', { class: 'own-wish' }, el('label', { class: 'own-field' }, wish), el('button', { type: 'button', class: 'btn small', 'data-focus': 'own:describe-go', onclick: () => describe(wish.value) }, 'Draw it')),
+    ui.said && said,
+    ui.said?.alts.length > 0 && el('div', { class: 'pick-options own-alts' }, ui.said.alts.map((a, i) => el('button', { type: 'button', class: 'pill', 'data-focus': `own:alt${i}`, onclick: () => describe(a) }, a))));
+
+  // ---------- 3. notes for the watchmaker that the drawing does not show ----------
+  const notes = notesOf(d, x);
+  const dropNote = (i) => notes.filter((_, j) => j !== i).map((n) => n.text).join('; ');
+  const notesSection = notes.length > 0 && el('div', { class: 'pick own own-notes', 'data-field': 'notes' },
+    head('own-notes', 'Notes for the watchmaker', `${notes.length}`),
+    el('p', { class: 'pick-plain' }, 'Written for the watchmaker to read and price. The drawing does not show them.'),
+    notes.map((n, i) => {
+      const line = el('span', { class: 'own-note-text' }); line.textContent = n.text.replace(/\s*\(#[0-9a-f]{3,8}\)/gi, '');
+      return el('div', { class: 'own-note' }, line,
+        n.mark && marks.length < MARKS_MAX && el('button', { type: 'button', class: 'more', 'data-focus': `own:draw-note${i}`, title: 'Turn this note into a mark that is drawn on the watch', onclick: () => { ui.open = marks.length; ui.draft = null; ctx.onApply({ marks: writeMarks([...marks, n.mark]), customWork: [...notes.slice(0, i).map((o) => o.text), n.rest, ...notes.slice(i + 1).map((o) => o.text)].filter(Boolean).join('; ') }, `Note drawn as a mark: ${markName(n.mark)}`, { show: marks.length }); } }, 'Draw this'),
+        el('button', { type: 'button', class: 'more own-remove', 'data-focus': `own:drop-note${i}`, 'aria-label': 'Remove this note', onclick: () => ctx.onApply({ customWork: dropNote(i) }, 'Note for the watchmaker removed', {}) }, 'Remove'));
+    }));
+
   const order = ui.focus === 'engraving' || (!marks.length && !adding && back.on) ? [backSection, markSection] : [markSection, backSection];
   const want = ui.focus; ui.focus = null;
   const inner = el('div', { class: 'panel-inner personalise', inert: Boolean(ctx.busy) },
@@ -270,7 +419,7 @@ export function personalisePanel(ctx) {
       el('div', {}, el('h3', { id: 'part-panel-title', tabindex: -1 }, 'Personalise'), el('p', { class: 'panel-now' }, 'Your words and your mark, drawn exactly as they will be made.')),
       el('button', { type: 'button', class: 'panel-close', 'aria-label': 'Close Personalise', title: 'Close (Esc)', 'data-focus': 'close', onclick: ctx.onClose }, '×')),
     note,
-    el('div', { class: 'panel-body' }, order));
+    el('div', { class: 'panel-body' }, describeSection, order, notesSection));
   if (want) queueMicrotask(() => inner.querySelector(`[data-focus="${want}"]`)?.focus({ preventScroll: false }));
   return inner;
 }

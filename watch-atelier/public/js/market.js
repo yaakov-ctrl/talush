@@ -9,22 +9,23 @@ export class MarketError extends Error {
 }
 const fail = (status, message) => { throw new MarketError(status, message); };
 
-/** A commission's life, in order. `open` and `awarded` are reached by creating and accepting. */
-export const STAGES = ['open', 'awarded', 'drawing_sent', 'drawing_approved', 'in_production', 'testing', 'delivered'];
-/** Who may move a commission into each later stage. */
-export const STAGE_ACTOR = { drawing_sent: 'maker', drawing_approved: 'client', in_production: 'maker', testing: 'maker', delivered: 'maker' };
+/** A commission's coarse status, for lists and badges. The order itself moves through STEPS (below). */
+export const STAGES = ['open', 'awarded', 'drawing_sent', 'drawing_approved', 'in_production', 'testing', 'shipped', 'delivered', 'cancelled'];
 
 export const CURRENCIES = ['ILS', 'USD', 'EUR', 'CHF'];
 export const QUALITIES = ['standard', 'fine', 'haute'];
 export const MAX_IMAGE_BYTES = 2 * 1024 * 1024;
-const LIMITS = { designs: 400, commissions: 100, messages: 500, messagesPerSender: 250, uploads: 100 };
+const LIMITS = { designs: 400, commissions: 100, messages: 1000, messagesPerSender: 250, uploads: 400 };
 export const PENDING = 'Your workshop is waiting to be verified. You can see and quote commissions once it has been approved.';
 
 const text = (v, max) => (typeof v === 'string' || typeof v === 'number' ? String(v).trim().slice(0, max) : '');
 export const uid = () => (globalThis.crypto.randomUUID
   ? globalThis.crypto.randomUUID()
   : Array.from(globalThis.crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, '0')).join(''));
-const now = () => new Date().toISOString();
+// The clock can be moved in tests (time limits, the delivery auto-confirm).
+let clock = () => Date.now();
+export const setClock = (fn) => { clock = typeof fn === 'function' ? fn : () => Date.now(); };
+const now = () => new Date(clock()).toISOString();
 const copy = (v) => JSON.parse(JSON.stringify(v));
 
 /** Add any missing collection to stored data. */
@@ -32,6 +33,7 @@ export function prepare(db) {
   const out = db && typeof db === 'object' ? db : {};
   for (const key of ['users', 'sessions', 'designs', 'commissions', 'uploads']) if (!Array.isArray(out[key])) out[key] = [];
   groupLegacy(out.designs);
+  for (const c of out.commissions) legacyOrder(c);
   return out;
 }
 
@@ -47,10 +49,40 @@ export function profile(body) {
   return { role, name, workshop: text(body.workshop, 60), country, bio: text(body.bio, 600) };
 }
 
+const DAY_STRING = /^\d{4}-\d{2}-\d{2}$/;
+const today = () => now().slice(0, 10);
+/** A watchmaker's extra details: specialities, years at the bench, and whether they take new work. */
+function makerDetails(body, before = {}) {
+  const out = {};
+  if (body?.specialities !== undefined) {
+    const list = Array.isArray(body.specialities) ? body.specialities : String(body.specialities ?? '').split(',');
+    out.specialities = [...new Set(list.map((v) => text(v, 40)).filter(Boolean))].slice(0, 8);
+  }
+  if (body?.years !== undefined && body.years !== '') {
+    const years = Number(body.years);
+    if (!(Number.isInteger(years) && years >= 0 && years <= 80)) fail(400, 'Years of experience must be 0 to 80');
+    out.years = years;
+  }
+  if (body?.availability !== undefined) {
+    const a = body.availability ?? {};
+    if (a.state === 'busy') {
+      if (typeof a.until !== 'string' || !DAY_STRING.test(a.until) || Number.isNaN(Date.parse(a.until)) || a.until < today()) fail(400, 'Choose the date you are busy until');
+      out.availability = { state: 'busy', until: a.until };
+    } else out.availability = { state: 'open' };
+  }
+  return { ...before, ...out };
+}
+/** Busy only until the date given: after it, a watchmaker is accepting work again without doing anything. */
+const availability = (u) => (u?.availability?.state === 'busy' && u.availability.until >= today() ? { state: 'busy', until: u.availability.until } : { state: 'open' });
+
 /** The signed-in user's own record, without secrets. */
 export const publicUser = (u) => (u ? {
   id: u.id, role: u.role, name: u.name, ...(u.email && { email: u.email }),
   workshop: u.workshop ?? '', country: countryCode(u.country), bio: u.bio ?? '', verified: Boolean(u.verified),
+  ...(u.role === 'maker' && {
+    specialities: Array.isArray(u.specialities) ? u.specialities : [], years: Number.isInteger(u.years) ? u.years : null, availability: availability(u),
+    payoutReady: Boolean(u.payout?.ready),
+  }),
 } : null);
 
 const signedIn = (user) => user ?? fail(401, 'Please sign in');
@@ -63,11 +95,13 @@ export function updateProfile(db, user, body) {
     name: body?.name ?? user.name, workshop: body?.workshop ?? user.workshop,
     country: body?.country ?? user.country, bio: body?.bio ?? user.bio,
   });
-  return publicUser(Object.assign(user, fields));
+  const details = user.role === 'maker' ? makerDetails(body, { specialities: user.specialities, years: user.years, availability: user.availability }) : {};
+  for (const key of Object.keys(details)) if (details[key] === undefined) delete details[key];
+  return publicUser(Object.assign(user, fields, details));
 }
 const as = (user, role) => {
   signedIn(user);
-  if (user.role !== role) fail(403, role === 'maker' ? 'Only watchmakers can do this' : 'Only clients can do this');
+  if (user.role !== role) fail(403, role === 'maker' ? 'Only watchmakers can do this' : role === 'owner' ? 'Only Trait can do this' : 'Only clients can do this');
   return user;
 };
 // `openMakers` is a local-testing switch set by the server; it is never stored.
@@ -218,14 +252,42 @@ export function addUpload(db, user, { id = uid(), mime, size, url }) {
   return { id, url: uploadUrl(record) };
 }
 
-/** An image is private: its owner, or a verified watchmaker while the commission is open, then only the chosen one. */
+/**
+ * An image is private. Its owner always sees it. A reference photo: verified watchmakers while the commission is open,
+ * then only the chosen one. A photo in a conversation or on a milestone: the two people in that conversation, and Trait.
+ * A photo of past work on a watchmaker's profile: clients that watchmaker has written or made an offer to, and Trait.
+ */
 export function getUpload(db, user, id) {
   signedIn(user);
   const upload = db.uploads.find((u) => u.id === id);
   const allowed = upload && (upload.ownerId === user.id
-    || (user.role === 'maker' && db.commissions.some((c) => c.referenceId === upload.id && keepsAccess(db, c, user))));
+    || (user.role === 'owner' && Boolean(upload.at || upload.pf))
+    || (user.role === 'maker' && db.commissions.some((c) => c.referenceId === upload.id && keepsAccess(db, c, user)))
+    || (upload.at && inThread(db, user, upload.at))
+    || (upload.pf && user.role === 'client' && db.commissions.some((c) => c.clientId === user.id && (c.quotes.some((q) => q.makerId === upload.pf) || Object.hasOwn(c.threads, upload.pf)))));
   return allowed ? upload : fail(404, 'Image not found');
 }
+function inThread(db, user, { c: id, k: key }) {
+  const c = db.commissions.find((x) => x.id === id);
+  if (!c) return false;
+  if (user.role === 'client') return c.clientId === user.id;
+  return user.role === 'maker' && user.id === key && keepsAccess(db, c, user);
+}
+/** Images something still shows: these are never swept away. */
+export const usedUploads = (db) => new Set([...db.commissions.map((c) => c.referenceId), ...db.uploads.filter((u) => u.at || u.pf).map((u) => u.id)]);
+/** Tie the signed-in user's own fresh uploads to one conversation. Returns their ids. */
+function attach(db, user, c, key, ids, max = RULES.maxPhotos) {
+  if (ids === undefined || ids === null) return [];
+  if (!Array.isArray(ids) || ids.length > max) fail(400, `Attach up to ${max} photos`);
+  const found = [...new Set(ids)].map((id) => {
+    const upload = db.uploads.find((u) => u.ownerId === user.id && (u.id === id || uploadUrl(u) === id));
+    if (!upload || upload.pf || (upload.at && (upload.at.c !== c.id || upload.at.k !== key))) fail(400, 'Photo not found. Please add it again');
+    return upload;
+  });
+  for (const upload of found) upload.at = { c: c.id, k: key };
+  return found.map((u) => u.id);
+}
+const photoList = (db, ids) => (ids ?? []).map((id) => db.uploads.find((u) => u.id === id)).filter(Boolean).map((u) => ({ id: u.id, url: uploadUrl(u) }));
 
 // ---------- commissions ----------
 const myQuote = (c, user) => c.quotes.find((q) => q.makerId === user.id);
@@ -234,9 +296,11 @@ const isChosen = (c, user) => Boolean(c.acceptedQuoteId) && myQuote(c, user)?.id
 const offersFrom = (c) => (Array.isArray(c.offersFrom) ? c.offersFrom.filter((code) => countryCode(code) === code) : []);
 /** A watchmaker with no country on file matches only "anywhere". */
 const inRegion = (c, user) => { const from = offersFrom(c); return !from.length || from.includes(countryCode(user.country)); };
+const hasThread = (c, key) => Object.hasOwn(c.threads, key) && c.threads[key].length > 0;
 function canSee(db, c, user) {
   if (user.role === 'client') return c.clientId === user.id;
-  return isVerified(db, user) && (Boolean(myQuote(c, user)) || (c.status === 'open' && inRegion(c, user)));
+  if (user.role !== 'maker') return false; // Trait's own account reads orders through the owner functions only
+  return isVerified(db, user) && (Boolean(myQuote(c, user)) || (c.status === 'open' && (inRegion(c, user) || hasThread(c, user.id))));
 }
 /** Check a client's choice of countries. Nothing, 'anywhere' or an empty list means anywhere. */
 function regionList(value) {
@@ -247,10 +311,14 @@ function regionList(value) {
   return codes;
 }
 /** What a client is told about whoever made an offer, read from the watchmaker's record as it is now. */
-const makerFacts = (db, q) => {
-  const maker = db.users.find((u) => u.id === q.makerId);
+const makerFacts = (db, makerId) => {
+  const maker = db.users.find((u) => u.id === makerId);
   // With the testing switch on (and in the browser demo) nobody has been checked, so nobody is shown as verified.
-  return { makerCountry: countryCode(maker?.country), makerVerified: Boolean(maker?.verified) && db.openMakers !== true, makerAbout: text(maker?.bio, 600) };
+  return {
+    makerCountry: countryCode(maker?.country), makerVerified: Boolean(maker?.verified) && db.openMakers !== true, makerAbout: text(maker?.bio, 600),
+    makerYears: Number.isInteger(maker?.years) ? maker.years : null, makerSpecialities: Array.isArray(maker?.specialities) ? maker.specialities : [],
+    makerAvailability: availability(maker), makerWork: portfolioOf(db, maker),
+  };
 };
 /** Photos and new messages: the client, and makers while it is open; after the award only the chosen maker. */
 const keepsAccess = (db, c, user) => canSee(db, c, user) && (user.role === 'client' || c.status === 'open' || isChosen(c, user));
@@ -263,12 +331,23 @@ const findCommission = (db, user, id) => {
 
 function view(db, c, user) {
   const reference = keepsAccess(db, c, user) ? db.uploads.find((u) => u.id === c.referenceId) : null;
+  const client = user.role === 'client';
+  // The order is one record. The client and the chosen watchmaker are handed the very same copy of it.
+  const party = client || isChosen(c, user);
   return copy({
     id: c.id, title: c.title, notes: c.notes, design: c.design, reference: reference ? uploadUrl(reference) : null,
     status: c.status, createdAt: c.createdAt, client: { name: db.users.find((u) => u.id === c.clientId)?.name ?? 'Client' },
     // Offers are sealed: a watchmaker only ever sees their own.
-    ...(user.role === 'client' ? { quotes: c.quotes.map((q) => ({ ...q, ...makerFacts(db, q) })) } : { myQuote: myQuote(c, user) ?? null }),
+    ...(client ? {
+      quotes: c.quotes.map((q) => ({ ...quoteView(q), ...makerFacts(db, q.makerId), unread: unreadIn(c, q.makerId, user) })),
+      // Watchmakers who asked a question before making an offer.
+      questions: Object.keys(c.threads).filter((key) => hasThread(c, key) && !c.quotes.some((q) => q.makerId === key)).map((key) => {
+        const maker = db.users.find((u) => u.id === key);
+        return { makerId: key, maker: maker?.workshop || maker?.name || 'Watchmaker', ...makerFacts(db, key), unread: unreadIn(c, key, user) };
+      }),
+    } : { myQuote: myQuote(c, user) ? quoteView(myQuote(c, user)) : null, unread: unreadIn(c, user.id, user) }),
     acceptedQuoteId: c.acceptedQuoteId ?? null, offersFrom: offersFrom(c), ...(db.openMakers === true && { openMakers: true }),
+    order: party ? orderView(db, c) : null, payments: settings(db).provider, feePercent: settings(db).feePercent,
   });
 }
 
@@ -292,6 +371,7 @@ export function createCommission(db, user, body) {
     notes: text(body.notes, 500), design, referenceId, quotes: [], acceptedQuoteId: null, threads: {}, offersFrom: from,
   };
   db.commissions.unshift(c);
+  event(db, c, 'commission.created', user);
   return view(db, c, user);
 }
 
@@ -334,25 +414,92 @@ export function getCommission(db, user, id) {
   return view(db, findCommission(db, user, id), user);
 }
 
+// ---------- the platform's rules: every number here is the owner's decision ----------
+export const RULES = {
+  feePercent: 10, // OWNER'S DECISION. Kept by Trait from every payment released to a watchmaker. Server: PLATFORM_FEE_PERCENT.
+  deposit: { min: 10, max: 50, usual: 30 }, // % of the price paid on acceptance
+  progress: { usual: 40 }, // % paid when the movement and case are approved; 0 is allowed
+  finalMin: 20, // % that must stay for the final payment, held until delivery
+  designFeeMax: 10, // % of the price a watchmaker may keep for the drawing if the client cancels before approving it
+  payDays: 7, reviewDays: 7, // how long a client has to pay or to answer before Trait is alerted
+  autoConfirmDays: 21, // days after shipping when delivery is confirmed without the client (the only automatic release)
+  offerDays: 180, // an offer can be valid at most this long
+  maxPhotos: 4, questions: 5, changes: 20, updates: 20, portfolio: 8,
+};
+/** Settings the server (or the browser demo) hangs on the data without storing them: fee, payment provider, payout rule. */
+const settings = (db) => ({ feePercent: RULES.feePercent, provider: 'demo', requirePayout: false, mail: false, ...(db.config ?? {}) });
+
+const DAY = 864e5;
+const whole = (v) => (typeof v === 'number' || (typeof v === 'string' && v.trim() !== '') ? Number(v) : NaN);
+const between = (v, min, max) => Number.isInteger(v) && v >= min && v <= max;
+const minor = (amount) => Math.round(Number(amount) * 100);
+const laterDay = (days) => new Date(clock() + days * DAY).toISOString().slice(0, 10);
+
+// ---------- offers ----------
+const USUAL_TERMS = { deposit: RULES.deposit.usual, progress: RULES.progress.usual, final: 100 - RULES.deposit.usual - RULES.progress.usual,
+  revisions: 2, warranty: 24, validUntil: '', included: '', shipping: '', insured: true, designFee: 0, cancelTerms: '' };
+// Offers made before terms had fields of their own carried them on the first line of the notes.
+const OLD_TERMS = /^Terms: deposit (\d{1,3})% · (\d{1,2}) drawing revisions? · (\d{1,3})-month warranty · valid until (\d{4}-\d{2}-\d{2})(?:\n|$)/;
+
+/** The terms of any offer, new or old, in one shape. Amounts are in minor units; percentages add up to 100. */
+export function quoteTerms(q) {
+  if (q?.terms && typeof q.terms === 'object') return { ...USUAL_TERMS, ...q.terms };
+  const m = OLD_TERMS.exec(q?.notes ?? '');
+  if (!m) return { ...USUAL_TERMS };
+  const deposit = Math.min(100, Number(m[1]));
+  return { ...USUAL_TERMS, deposit, progress: 0, final: 100 - deposit, revisions: Number(m[2]), warranty: Number(m[3]), validUntil: m[4] };
+}
+const expired = (terms) => Boolean(terms.validUntil) && terms.validUntil < today();
+const quoteView = (q) => {
+  const terms = quoteTerms(q);
+  return { ...q, notes: String(q.notes ?? '').replace(OLD_TERMS, '').trim(), terms, expired: expired(terms) };
+};
+
+/** Check the terms a watchmaker proposes against the platform's bounds. Left out, the usual terms apply. */
+function readTerms(body, price) {
+  const t = body && typeof body === 'object' ? body : {};
+  const pick = (key, fallback) => (t[key] === undefined || t[key] === '' ? fallback : whole(t[key]));
+  const deposit = pick('deposit', USUAL_TERMS.deposit), progress = pick('progress', USUAL_TERMS.progress);
+  if (!between(deposit, RULES.deposit.min, RULES.deposit.max)) fail(400, `The deposit must be ${RULES.deposit.min}% to ${RULES.deposit.max}%`);
+  if (!between(progress, 0, 100) || 100 - deposit - progress < RULES.finalMin) fail(400, `At least ${RULES.finalMin}% must stay for the final payment`);
+  const revisions = pick('revisions', USUAL_TERMS.revisions), warranty = pick('warranty', USUAL_TERMS.warranty);
+  if (!between(revisions, 0, 20)) fail(400, 'Drawing revisions must be 0 to 20');
+  if (!between(warranty, 0, 120)) fail(400, 'Warranty must be 0 to 120 months');
+  const validUntil = t.validUntil === undefined || t.validUntil === '' ? laterDay(30) : t.validUntil;
+  if (typeof validUntil !== 'string' || !DAY_STRING.test(validUntil) || Number.isNaN(Date.parse(validUntil)) || validUntil < today() || validUntil > laterDay(RULES.offerDays)) {
+    fail(400, `The offer must be valid until a day within the next ${RULES.offerDays} days`);
+  }
+  const designFee = t.designFee === undefined || t.designFee === '' ? 0 : minor(whole(t.designFee));
+  const cap = Math.min(Math.round(minor(price) * RULES.designFeeMax / 100), Math.round(minor(price) * deposit / 100));
+  if (!(Number.isInteger(designFee) && designFee >= 0 && designFee <= cap)) fail(400, `The drawing fee can be at most ${RULES.designFeeMax}% of the price, and no more than the deposit`);
+  return {
+    deposit, progress, final: 100 - deposit - progress, revisions, warranty, validUntil, designFee,
+    included: text(t.included, 400), shipping: text(t.shipping, 200), insured: t.insured !== false, cancelTerms: text(t.cancelTerms, 400),
+  };
+}
+
 export function quoteCommission(db, user, id, body) {
   as(user, 'maker');
   const c = findCommission(db, user, id);
   if (c.status !== 'open') fail(409, 'This commission is closed');
   if (!inRegion(c, user)) fail(403, 'The client now asks for offers from other countries, so your offer cannot be changed');
-  const number = (v) => (typeof v === 'number' || typeof v === 'string' ? Number(v) : NaN);
-  const price = number(body?.price), weeks = number(body?.weeks);
+  if (settings(db).requirePayout && !user.payout?.ready) fail(409, 'Set up your payouts first, so that you can be paid');
+  const price = whole(body?.price), weeks = whole(body?.weeks);
   if (!(price > 0 && price < 1e7)) fail(400, 'Invalid price');
   if (!(Number.isInteger(weeks) && weeks > 0 && weeks <= 156)) fail(400, 'Lead time must be 1 to 156 weeks');
   if (!body.confirmed) fail(400, 'Please confirm you have reviewed the specification');
+  const terms = readTerms(body.terms, price);
   // A revised offer gets a new id, so a client can never accept terms they have not seen.
   const quote = {
     id: uid(), makerId: user.id, maker: user.workshop || user.name, price, weeks,
     currency: CURRENCIES.includes(body.currency) ? body.currency : 'USD',
     quality: QUALITIES.includes(body.quality) ? body.quality : 'standard',
-    notes: text(body.notes, 500), createdAt: now(),
+    notes: text(body.notes, 500), terms, createdAt: now(),
   };
+  const revised = c.quotes.some((q) => q.makerId === user.id);
   c.quotes = [...c.quotes.filter((q) => q.makerId !== user.id), quote];
-  return copy(quote);
+  event(db, c, revised ? 'offer.revised' : 'offer.sent', user, { quote: quote.id, price, currency: quote.currency }, ['client']);
+  return quoteView(copy(quote));
 }
 
 export function acceptQuote(db, user, id, quoteId) {
@@ -362,55 +509,673 @@ export function acceptQuote(db, user, id, quoteId) {
   const quote = c.quotes.find((q) => q.id === quoteId) ?? fail(404, 'Offer not found. It may have been revised');
   const maker = db.users.find((u) => u.id === quote.makerId);
   if (!isVerified(db, maker)) fail(409, 'This watchmaker is not yet verified, so the offer cannot be accepted');
+  const terms = quoteTerms(quote);
+  if (expired(terms)) fail(409, 'This offer has expired. Ask the watchmaker to confirm it');
+  if (settings(db).requirePayout && !maker.payout?.ready) fail(409, 'This watchmaker cannot be paid yet. Ask them to finish setting up payouts');
   c.status = 'awarded';
   c.acceptedQuoteId = quoteId;
+  const total = minor(quote.price);
+  const deposit = Math.round(total * terms.deposit / 100), progress = Math.round(total * terms.progress / 100);
+  const amounts = { deposit, progress, final: total - deposit - progress };
+  c.order = {
+    makerId: quote.makerId, acceptedAt: now(), currency: quote.currency, total, weeks: quote.weeks, feePercent: settings(db).feePercent, terms,
+    at: 0, since: now(), steps: { accepted: { doneAt: now(), by: 'client' } }, revision: 0, shipBy: null,
+    payments: PAYMENTS.filter((key) => amounts[key] > 0).map((key) => ({ id: uid(), key, amount: amounts[key], state: 'not_due', refunded: 0, fee: 0 })),
+    ledger: [], changes: [],
+  };
+  say(c, `Offer accepted: ${quote.maker}, ${money(total, quote.currency)}, ${quote.weeks} weeks.`);
+  event(db, c, 'offer.accepted', user, { quote: quoteId, total, currency: quote.currency }, ['maker']);
+  advance(db, c);
   return view(db, c, user);
 }
 
-export function advanceCommission(db, user, id, stage) {
-  signedIn(user);
+// ---------- the order: one record, read by both sides ----------
+/**
+ * The steps of an order, in order. `work`: the watchmaker posts photos and notes and marks it done. `approve`: the client
+ * approves the step named in `of`, or asks for a change. `pay`: the client pays; the money is held by Trait.
+ * `release` names the payment that goes to the watchmaker when the step is done. Money is never released without the
+ * client's approval, except the delivery confirmation after RULES.autoConfirmDays.
+ */
+export const STEPS = [
+  { key: 'accepted', label: 'Offer accepted', kind: 'auto', status: 'awarded' },
+  { key: 'deposit', label: 'Deposit paid', kind: 'pay', pay: 'deposit', status: 'awarded' },
+  { key: 'drawing', label: 'Technical drawing sent', kind: 'work', photo: true, status: 'awarded' },
+  { key: 'drawing_ok', label: 'Drawing approved', kind: 'approve', of: 'drawing', release: 'deposit', status: 'drawing_sent' },
+  { key: 'parts', label: 'Parts ordered', kind: 'work', status: 'drawing_approved' },
+  { key: 'case_dial', label: 'Case and dial', kind: 'work', status: 'in_production' },
+  { key: 'movement', label: 'Movement fitted and regulated', kind: 'work', photo: true, status: 'in_production' },
+  { key: 'movement_ok', label: 'Movement and case approved', kind: 'approve', of: 'movement', needs: 'progress', status: 'in_production' },
+  { key: 'progress', label: 'Second payment', kind: 'pay', pay: 'progress', release: 'progress', status: 'in_production' },
+  { key: 'assembly', label: 'Assembly', kind: 'work', status: 'in_production' },
+  { key: 'testing', label: 'Testing', kind: 'work', readings: true, status: 'testing' },
+  { key: 'final_photos', label: 'Final photos', kind: 'work', photo: true, status: 'testing' },
+  { key: 'final_ok', label: 'Final photos approved', kind: 'approve', of: 'final_photos', status: 'testing' },
+  { key: 'final', label: 'Final payment', kind: 'pay', pay: 'final', status: 'testing' },
+  { key: 'shipped', label: 'Shipped', kind: 'work', shipping: true, status: 'testing' },
+  { key: 'delivered', label: 'Delivered', kind: 'confirm', release: 'final', status: 'shipped' },
+  { key: 'warranty', label: 'Warranty', kind: 'end', status: 'delivered' },
+];
+const PAYMENTS = ['deposit', 'progress', 'final'];
+const PAYMENT_NAMES = { deposit: 'Deposit', progress: 'Second payment', final: 'Final payment' };
+const WHEN_RELEASED = {
+  deposit: 'when the client approves the drawing',
+  progress: 'as soon as it is paid: the client approved the movement and case first',
+  final: `when the client confirms delivery, or ${RULES.autoConfirmDays} days after shipping`,
+};
+const stepIndex = (key) => STEPS.findIndex((s) => s.key === key);
+const payment = (o, key) => o.payments.find((p) => p.key === key);
+const money = (amount, currency) => `${(amount / 100).toLocaleString('en-US', { minimumFractionDigits: amount % 100 ? 2 : 0, maximumFractionDigits: 2 })} ${currency}`;
+const disputed = (o) => o.dispute?.status === 'open';
+/** A step with nothing to do is passed over: a payment of nothing, and the approval that only exists to trigger it. */
+const skipped = (o, s) => (s.kind === 'pay' && !payment(o, s.pay)) || (Boolean(s.needs) && !payment(o, s.needs));
+
+/** Orders accepted before this lifecycle existed keep their place; no payment was ever taken for them here. */
+function legacyOrder(c) {
+  if (!c || typeof c !== 'object' || c.order || !c.acceptedQuoteId || c.status === 'open' || !Array.isArray(c.quotes)) return;
+  const quote = c.quotes.find((q) => q.id === c.acceptedQuoteId);
+  if (!quote) return;
+  const at = Math.max(2, stepIndex({ awarded: 'drawing', drawing_sent: 'drawing_ok', drawing_approved: 'parts', in_production: 'case_dial', testing: 'testing', delivered: 'warranty' }[c.status] ?? 'drawing'));
+  const steps = {};
+  for (const s of STEPS.slice(0, at)) if (s.kind !== 'pay' && !s.needs) steps[s.key] = { doneAt: null };
+  c.order = {
+    makerId: quote.makerId, acceptedAt: c.createdAt, currency: quote.currency, total: minor(quote.price), weeks: quote.weeks, feePercent: 0,
+    terms: quoteTerms(quote), at, since: c.createdAt, steps, revision: 0, shipBy: null, payments: [], ledger: [], changes: [], legacy: true,
+  };
+  if (!c.threads || typeof c.threads !== 'object') c.threads = {};
+}
+
+/** A line in the order's conversation that nobody typed: every change of state leaves one. */
+function say(c, words) {
+  const key = c.order?.makerId;
+  if (!key) return;
+  const list = Object.hasOwn(c.threads, key) ? c.threads[key] : (c.threads[key] = []);
+  list.push({ id: uid(), from: 'system', text: words, createdAt: now() });
+}
+
+/** The append-only record of every change of state and every movement of money. The server writes it to a file of its own. */
+function event(db, c, type, by, data = {}, notify = []) {
+  if (!Array.isArray(db.audit)) db.audit = [];
+  db.audit.push({ at: now(), type, order: c?.id ?? null, by: by?.id ?? 'system', role: by?.role ?? 'system', ...(notify.length && { notify }), data });
+}
+
+/** Move to the next step that needs someone. */
+function advance(db, c) {
+  const o = c.order;
+  do { o.at += 1; } while (skipped(o, STEPS[o.at]));
+  o.since = now();
+  const s = STEPS[o.at];
+  if (s.kind === 'pay') payment(o, s.pay).state = 'due';
+  c.status = s.status;
+  event(db, c, 'step.current', null, { step: s.key }, [actorOf(s)].filter(Boolean));
+}
+const actorOf = (s) => (s.kind === 'work' ? 'maker' : s.kind === 'end' || s.kind === 'auto' ? null : 'client');
+
+// ---------- the ledger ----------
+// A payment goes: not_due > due > held (paid, kept by Trait) > released (to the watchmaker, less the fee) > paid_out.
+// A held payment can be refunded in full or in part; a dispute freezes whatever is held. `void`: never asked for.
+function entry(o, type, p, amount, note) {
+  o.ledger.push({ id: uid(), at: now(), type, payment: p.id, key: p.key, amount, ...(note && { note }) });
+}
+function release(db, c, p) {
+  const o = c.order;
+  if (!p || p.state !== 'held') return;
+  const net = p.amount - p.refunded;
+  p.state = 'released';
+  p.releasedAt = now();
+  p.fee = Math.round(net * o.feePercent / 100);
+  delete p.frozen;
+  entry(o, 'release', p, net - p.fee);
+  if (p.fee) entry(o, 'fee', p, p.fee);
+  say(c, `${PAYMENT_NAMES[p.key]} released to the watchmaker: ${money(net - p.fee, o.currency)}${p.fee ? ` after Trait’s ${o.feePercent}% fee` : ''}.`);
+  event(db, c, 'money.released', null, { payment: p.id, key: p.key, amount: net - p.fee, fee: p.fee, currency: o.currency }, ['maker']);
+}
+function refund(db, c, p, amount, why) {
+  const o = c.order;
+  if (!p || p.state !== 'held' || !Number.isInteger(amount) || amount <= 0 || amount > p.amount - p.refunded) fail(409, 'That amount cannot be refunded');
+  p.refunded += amount;
+  if (p.refunded === p.amount) { p.state = 'refunded'; p.refundedAt = now(); delete p.frozen; }
+  entry(o, 'refund', p, amount, why);
+  say(c, `${money(amount, o.currency)} of the ${PAYMENT_NAMES[p.key].toLowerCase()} refunded to the client.`);
+  event(db, c, 'money.refunded', null, { payment: p.id, key: p.key, amount, currency: o.currency, why }, ['client']);
+}
+const held = (o) => o.payments.filter((p) => p.state === 'held');
+
+/** What the order's money looks like right now. Both sides are given exactly this. */
+function moneyView(o) {
+  const sum = (list, value = (p) => p.amount) => list.reduce((total, p) => total + value(p), 0);
+  const of = (...states) => o.payments.filter((p) => states.includes(p.state));
+  const gone = of('released', 'paid_out');
+  return {
+    currency: o.currency, total: o.total, feePercent: o.feePercent,
+    due: sum(of('due')), held: sum(held(o), (p) => p.amount - p.refunded), released: sum(of('released'), (p) => p.amount - p.refunded),
+    paidOut: sum(of('paid_out'), (p) => p.amount - p.refunded), refunded: sum(o.payments, (p) => p.refunded), fees: sum(gone, (p) => p.fee),
+    toMaker: sum(gone, (p) => p.amount - p.refunded - p.fee), frozen: o.payments.some((p) => p.frozen),
+    payments: o.payments.map((p) => ({
+      id: p.id, key: p.key, name: PAYMENT_NAMES[p.key], amount: p.amount, state: p.state, refunded: p.refunded, fee: p.fee, frozen: Boolean(p.frozen),
+      releases: WHEN_RELEASED[p.key], paidAt: p.paidAt ?? null, releasedAt: p.releasedAt ?? null, paidOutAt: p.paidOutAt ?? null,
+    })),
+    ledger: o.ledger.map(({ id, at, type, key, amount, note }) => ({ id, at, type, key, amount, ...(note && { note }) })),
+  };
+}
+
+/** What happens next, who must act, and by when. `late` once the time has passed: Trait is then alerted. */
+function nextAction(o) {
+  if (o.cancelled) return { actor: null, key: 'cancelled', text: 'This order was cancelled.', due: null, late: false };
+  if (disputed(o)) return { actor: 'owner', key: 'dispute', text: 'Trait is looking into this order. Payments that are held stay frozen until it decides.', due: null, late: false };
+  const s = STEPS[o.at], since = Date.parse(o.since) || clock();
+  const p = s.pay && payment(o, s.pay);
+  const [actor, words, due] = s.kind === 'pay' ? ['client', `The client pays the ${PAYMENT_NAMES[s.pay].toLowerCase()}: ${money(p.amount, o.currency)}.`, since + RULES.payDays * DAY]
+    : s.kind === 'approve' ? ['client', `The client checks “${STEPS[stepIndex(s.of)].label}” and approves it, or asks for a change.`, since + RULES.reviewDays * DAY]
+      : s.kind === 'confirm' ? ['client', `The client confirms the watch has arrived. Without an answer it is confirmed after ${RULES.autoConfirmDays} days.`, since + RULES.autoConfirmDays * DAY]
+        : s.kind === 'work' ? ['maker', `The watchmaker completes “${s.label}”.`, o.shipBy ? Date.parse(o.shipBy) : null]
+          : [null, o.warrantyUntil ? `Delivered. Under warranty until ${o.warrantyUntil.slice(0, 10)}.` : 'Delivered.', null];
+  const when = o.legacy ? null : due; // orders from before this lifecycle carry no dates
+  return { actor, key: s.key, kind: s.kind, text: words, due: when ? new Date(when).toISOString() : null, late: Boolean(when) && when < clock(), ...(s.kind === 'confirm' && { auto: true }) };
+}
+
+function orderView(db, c) {
+  const o = c.order;
+  if (!o) return null;
+  const done = (s, i) => (o.at > i ? 'done' : o.at === i ? 'current' : 'todo');
+  const steps = STEPS.map((s, i) => ({ s, i })).filter(({ s }) => !skipped(o, s)).map(({ s, i }) => {
+    const rec = o.steps[s.key] ?? {};
+    return {
+      key: s.key, label: s.label, kind: s.kind, actor: actorOf(s), state: o.cancelled && o.at === i ? 'todo' : done(s, i), doneAt: rec.doneAt ?? null,
+      ...(s.pay && { payment: s.pay }), ...(s.photo && { photo: true }), ...(s.readings && { readings: true }), ...(s.shipping && { shipping: true }),
+      ...(s.of && { of: s.of }), ...(rec.auto && { auto: true }),
+      updates: (rec.updates ?? []).map((u) => ({ id: u.id, at: u.at, notes: u.notes, photos: photoList(db, u.photos), ...(u.readings && { readings: u.readings }), ...(u.shipping && { shipping: u.shipping }) })),
+      asks: rec.asks ?? [],
+    };
+  });
+  const maker = db.users.find((u) => u.id === o.makerId);
+  return {
+    makerId: o.makerId, maker: maker?.workshop || maker?.name || 'Watchmaker', acceptedAt: o.acceptedAt, terms: o.terms, weeks: o.weeks,
+    step: STEPS[o.at].key, steps, next: nextAction(o), money: moneyView(o), shipBy: o.shipBy, shipping: o.shipping ?? null,
+    revision: o.revision, warrantyUntil: o.warrantyUntil ?? null,
+    changes: o.changes, dispute: o.dispute ?? null, cancelled: o.cancelled ?? null,
+    messages: (Object.hasOwn(c.threads, o.makerId) ? c.threads[o.makerId] : []).length,
+    payments: settings(db).provider, ...(o.legacy && { legacy: true }),
+  };
+}
+
+/** The order a signed-in client or its chosen watchmaker is working on. */
+function ownOrder(db, user, id, role) {
+  if (role) as(user, role); else signedIn(user);
   const c = findCommission(db, user, id);
-  if (typeof stage !== 'string' || !Object.hasOwn(STAGE_ACTOR, stage)) fail(400, 'Unknown stage');
-  as(user, STAGE_ACTOR[stage]);
-  if (user.role === 'maker' && c.quotes.find((q) => q.id === c.acceptedQuoteId)?.makerId !== user.id) {
-    fail(403, 'Only the chosen watchmaker can do this');
+  if (!c.order || (user.role === 'maker' && !isChosen(c, user))) fail(user.role === 'maker' ? 403 : 409, user.role === 'maker' ? 'Only the chosen watchmaker can do this' : 'No offer has been accepted yet');
+  return c;
+}
+/** Nothing moves while an order is cancelled or under review. */
+function live(c) {
+  if (c.order.cancelled) fail(409, 'This order was cancelled');
+  if (disputed(c.order)) fail(409, 'This order is paused while Trait looks into it');
+}
+
+function readReadings(body) {
+  const rate = whole(body?.rate), waterBar = whole(body?.waterBar), reserve = body?.reserve === undefined || body.reserve === '' ? null : whole(body.reserve);
+  if (!(rate >= -120 && rate <= 120)) fail(400, 'Enter the accuracy you measured, in seconds a day');
+  if (!(waterBar >= 0 && waterBar <= 300)) fail(400, 'Enter the pressure you tested to, in bar (0 if not tested)');
+  if (reserve !== null && !(reserve >= 0 && reserve <= 1000)) fail(400, 'Power reserve must be 0 to 1000 hours');
+  return { rate, waterBar, ...(reserve !== null && { reserve }) };
+}
+function readShipping(body, o) {
+  const carrier = text(body?.carrier, 60), tracking = text(body?.tracking, 80), insured = minor(whole(body?.insuredValue));
+  if (!carrier) fail(400, 'Name the carrier');
+  if (!tracking) fail(400, 'Enter the tracking number');
+  if (!(Number.isInteger(insured) && insured > 0 && insured < 1e11)) fail(400, 'Enter the value the parcel is insured for');
+  return { carrier, tracking, insuredValue: insured, currency: o.currency, signature: body?.signature !== false };
+}
+
+/**
+ * The watchmaker's work on the current step: a note, photos, and `done` when it is finished.
+ * Some steps need more before they can be done: a photo, the test readings, or the shipping details.
+ */
+export function postStep(db, user, id, body) {
+  const c = ownOrder(db, user, id, 'maker');
+  live(c);
+  const o = c.order, s = STEPS[o.at];
+  if (s.kind !== 'work') fail(409, 'It is not your turn yet');
+  const notes = text(body?.notes, 1000), finish = body?.done === true;
+  const rec = o.steps[s.key] ?? (o.steps[s.key] = {});
+  if (!Array.isArray(rec.updates)) rec.updates = [];
+  if (rec.updates.length >= RULES.updates && !finish) fail(409, 'This step has many updates already. Mark it done');
+  const readings = finish && s.readings ? readReadings(body.readings) : null;
+  const shipping = finish && s.shipping ? readShipping(body.shipping, o) : null;
+  if (!notes && !finish && !(Array.isArray(body?.photos) && body.photos.length)) fail(400, 'Add a note or a photo');
+  const photos = attach(db, user, c, o.makerId, body?.photos);
+  const update = { id: uid(), at: now(), notes, photos, ...(readings && { readings }), ...(shipping && { shipping }) };
+  if (finish && s.photo && ![...rec.updates.slice(rec.from ?? 0), update].some((u) => u.photos.length)) fail(400, 'Add at least one photo before you mark this done');
+  if (notes || photos.length || readings || shipping) rec.updates.push(update);
+  event(db, c, finish ? 'step.done' : 'step.update', user, { step: s.key, photos: photos.length, ...(readings && { readings }), ...(shipping && { shipping }) });
+  if (finish) {
+    rec.doneAt = now();
+    rec.by = 'maker';
+    if (shipping) o.shipping = { ...shipping, at: now() };
+    say(c, s.shipping ? `Shipped with ${shipping.carrier}, tracking ${shipping.tracking}, insured for ${money(shipping.insuredValue, o.currency)}.`
+      : s.readings ? `Testing done: ${readings.rate >= 0 ? '+' : ''}${readings.rate} s/day${readings.waterBar ? `, water tested to ${readings.waterBar} bar` : ''}.` : `${s.label}.`);
+    advance(db, c);
   }
-  if (STAGES.indexOf(stage) !== STAGES.indexOf(c.status) + 1) fail(409, 'That step is not next for this commission');
-  c.status = stage;
   return view(db, c, user);
+}
+
+/** The client approves the step waiting for them, or asks for a change with a note. Approving is what releases money. */
+export function reviewStep(db, user, id, body) {
+  const c = ownOrder(db, user, id, 'client');
+  live(c);
+  const o = c.order, s = STEPS[o.at];
+  if (s.kind !== 'approve') fail(409, 'There is nothing to approve right now');
+  const rec = o.steps[s.key] ?? (o.steps[s.key] = {});
+  if (body?.approve === true) {
+    rec.doneAt = now();
+    rec.by = 'client';
+    say(c, `${s.label}.`);
+    event(db, c, 'step.approved', user, { step: s.key }, ['maker']);
+    if (s.release) release(db, c, payment(o, s.release));
+    advance(db, c);
+    return view(db, c, user);
+  }
+  const note = text(body?.note, 600);
+  if (!note) fail(400, 'Say what should change');
+  (rec.asks ?? (rec.asks = [])).push({ note, at: now() });
+  // Back to the watchmaker: the same step is open again, and needs a new photo.
+  const work = o.steps[s.of];
+  delete work.doneAt;
+  work.from = work.updates.length;
+  o.at = stepIndex(s.of);
+  o.since = now();
+  if (s.of === 'drawing') o.revision += 1;
+  c.status = STEPS[o.at].status;
+  say(c, `The client asked for a change to “${STEPS[o.at].label}”: ${note}`);
+  event(db, c, 'step.change_asked', user, { step: s.of, note }, ['maker']);
+  return view(db, c, user);
+}
+
+function deliver(db, c, by) {
+  const o = c.order;
+  o.steps.delivered = { doneAt: now(), by: by?.role ?? 'system', ...(by ? {} : { auto: true }) };
+  const until = new Date(clock());
+  until.setMonth(until.getMonth() + (o.terms.warranty || 0));
+  o.warrantyUntil = until.toISOString();
+  say(c, by ? 'The client confirmed the watch has arrived.' : `Delivery confirmed automatically, ${RULES.autoConfirmDays} days after shipping.`);
+  event(db, c, by ? 'delivery.confirmed' : 'delivery.auto_confirmed', by, {}, ['maker', 'client']);
+  for (const p of held(o)) release(db, c, p);
+  advance(db, c);
+}
+export function confirmDelivery(db, user, id) {
+  const c = ownOrder(db, user, id, 'client');
+  live(c);
+  if (STEPS[c.order.at].key !== 'delivered') fail(409, 'The watch has not been shipped yet');
+  deliver(db, c, user);
+  return view(db, c, user);
+}
+
+/** What the client is about to pay, checked: the payment provider is given exactly this and nothing from the browser. */
+export function checkout(db, user, id, paymentId) {
+  const c = ownOrder(db, user, id, 'client');
+  live(c);
+  const o = c.order, p = o.payments.find((x) => x.id === paymentId);
+  if (!p || p.state !== 'due') fail(409, 'Nothing is due for this payment');
+  return { orderId: c.id, paymentId: p.id, key: p.key, name: PAYMENT_NAMES[p.key], amount: p.amount, currency: o.currency, title: c.title };
+}
+
+/**
+ * The payment provider says money arrived. Called by the server (never by a browser) with what was actually paid;
+ * the amount and currency must be exactly what was due. Safe to call twice for one payment.
+ */
+export function recordPaid(db, orderId, paymentId, { amount, currency, ref } = {}) {
+  const c = db.commissions.find((x) => x.id === orderId), o = c?.order;
+  const p = o?.payments.find((x) => x.id === paymentId);
+  if (!p) fail(404, 'Payment not found');
+  if (p.state !== 'due') {
+    if (p.ref && p.ref === ref) return { ok: true, repeated: true };
+    fail(409, 'This payment is not due');
+  }
+  if (amount !== p.amount || String(currency ?? '').toUpperCase() !== o.currency) {
+    event(db, c, 'money.mismatch', null, { payment: p.id, expected: p.amount, got: amount, currency }, ['owner']);
+    fail(409, 'The amount paid does not match what is due');
+  }
+  p.state = 'held';
+  p.paidAt = now();
+  p.ref = String(ref ?? '');
+  entry(o, 'charge', p, p.amount);
+  say(c, `${PAYMENT_NAMES[p.key]} paid: ${money(p.amount, o.currency)}. Held by Trait.`);
+  event(db, c, 'money.paid', null, { payment: p.id, key: p.key, amount: p.amount, currency: o.currency, ref: p.ref }, ['maker', 'client']);
+  if (o.cancelled) refund(db, c, p, p.amount, 'Paid after the order was cancelled');
+  else if (disputed(o)) p.frozen = true;
+  else paidStep(db, c);
+  return { ok: true };
+}
+/** The payment the order was waiting for has arrived: the step is done and the order moves on. */
+function paidStep(db, c) {
+  const o = c.order, s = STEPS[o.at], p = s.kind === 'pay' && payment(o, s.pay);
+  if (!p || p.state === 'due' || p.state === 'not_due') return;
+  o.steps[s.key] = { doneAt: now(), by: 'client' };
+  if (!o.shipBy) o.shipBy = new Date(clock() + o.weeks * 7 * DAY).toISOString();
+  if (s.release) release(db, c, p);
+  advance(db, c);
+}
+
+/** Money the ledger has moved that the payment provider has not been told about yet. The server works through these. */
+export function moneyOps(db) {
+  const ops = [];
+  for (const c of db.commissions) {
+    const o = c.order;
+    if (!o) continue;
+    const maker = db.users.find((u) => u.id === o.makerId);
+    for (const p of o.payments) {
+      const base = { orderId: c.id, paymentId: p.id, key: p.key, currency: o.currency, chargeRef: p.ref ?? '', destination: maker?.payout?.accountId ?? null };
+      if (p.refunded > (p.refundSent ?? 0)) ops.push({ ...base, kind: 'refund', amount: p.refunded - (p.refundSent ?? 0), idempotencyKey: `${p.id}:refund:${p.refundSent ?? 0}` });
+      const net = p.amount - p.refunded - p.fee;
+      if (p.state === 'released' && !p.transferRef && net > 0) ops.push({ ...base, kind: 'release', amount: net, idempotencyKey: `${p.id}:release` });
+      if (p.state === 'released' && p.transferRef) ops.push({ ...base, kind: 'payout', amount: net, transferRef: p.transferRef, releasedAt: p.releasedAt });
+    }
+  }
+  return ops;
+}
+/** The provider did it: remember its reference, so it is never asked twice. */
+export function confirmOp(db, op, ref) {
+  const c = db.commissions.find((x) => x.id === op.orderId), p = c?.order?.payments.find((x) => x.id === op.paymentId);
+  if (!p) return;
+  if (op.kind === 'refund') p.refundSent = Math.min(p.refunded, (p.refundSent ?? 0) + op.amount);
+  if (op.kind === 'release' && p.state === 'released') p.transferRef = String(ref ?? 'sent');
+  if (op.kind === 'payout' && p.state === 'released') {
+    p.state = 'paid_out';
+    p.paidOutAt = now();
+    entry(c.order, 'payout', p, op.amount);
+  }
+  event(db, c, `provider.${op.kind}`, null, { payment: p.id, amount: op.amount, ref: String(ref ?? '') }, op.kind === 'payout' ? ['maker'] : []);
+}
+
+// ---------- change orders ----------
+/**
+ * After the drawing is approved, a change to the watch is a priced change order that both must accept.
+ * The client asks in words; the watchmaker prices it (extra cost, extra weeks); the client accepts or declines.
+ * An accepted change is added to the final payment.
+ */
+export function proposeChange(db, user, id, body) {
+  const c = ownOrder(db, user, id);
+  live(c);
+  const o = c.order;
+  if (o.at <= stepIndex('drawing_ok')) fail(409, 'The drawing is not approved yet. Ask for the change on the drawing instead');
+  const last = payment(o, 'final');
+  if (!last || last.state !== 'not_due') fail(409, 'It is too late to change this order');
+  if (o.changes.length >= RULES.changes) fail(409, 'This order has had many changes already. Please write to Trait');
+  if (o.changes.some((ch) => ch.status === 'asked' || ch.status === 'priced')) fail(409, 'Answer the open change request first');
+  const words = text(body?.text, 600);
+  if (!words) fail(400, 'Describe the change');
+  const change = { id: uid(), by: user.role, text: words, status: 'asked', createdAt: now() };
+  if (user.role === 'maker') Object.assign(change, priced(body), { status: 'priced' });
+  o.changes.push(change);
+  say(c, `${user.role === 'maker' ? 'The watchmaker proposed' : 'The client asked for'} a change: ${words}${change.status === 'priced' ? ` (${money(change.price, o.currency)}, ${change.weeks} extra weeks)` : ''}`);
+  event(db, c, 'change.proposed', user, { change: change.id }, [user.role === 'maker' ? 'client' : 'maker']);
+  return view(db, c, user);
+}
+function priced(body) {
+  const price = minor(whole(body?.price)), weeks = whole(body?.weeks ?? 0);
+  if (!(Number.isInteger(price) && price >= 0 && price < 1e11)) fail(400, 'Enter the extra cost (0 if none)');
+  if (!between(weeks, 0, 52)) fail(400, 'Extra weeks must be 0 to 52');
+  return { price, weeks };
+}
+/** The watchmaker prices or declines what the client asked; the client accepts or declines the price; whoever asked may withdraw. */
+export function answerChange(db, user, id, changeId, body) {
+  const c = ownOrder(db, user, id);
+  live(c);
+  const o = c.order, change = o.changes.find((ch) => ch.id === changeId) ?? fail(404, 'Change request not found');
+  const close = (status, words) => { change.status = status; change.closedAt = now(); say(c, words); };
+  if (change.status !== 'asked' && change.status !== 'priced') fail(409, 'This change request is already closed');
+  if (body?.withdraw === true && change.by === user.role) close('withdrawn', 'The change request was withdrawn.');
+  else if (change.status === 'asked' && user.role === 'maker') {
+    if (body?.decline === true) close('declined', 'The watchmaker cannot make this change.');
+    else { Object.assign(change, priced(body), { status: 'priced' }); say(c, `The watchmaker priced the change: ${money(change.price, o.currency)}, ${change.weeks} extra weeks.`); }
+  } else if (change.status === 'priced' && user.role === 'client') {
+    if (body?.accept === true) {
+      const last = payment(o, 'final');
+      if (!last || last.state !== 'not_due') fail(409, 'It is too late to change this order');
+      last.amount += change.price;
+      o.total += change.price;
+      if (o.shipBy && change.weeks) o.shipBy = new Date(Date.parse(o.shipBy) + change.weeks * 7 * DAY).toISOString();
+      o.weeks += change.weeks;
+      close('accepted', `Change accepted by both: ${money(change.price, o.currency)} added to the final payment${change.weeks ? `, ${change.weeks} more weeks` : ''}.`);
+    } else if (body?.accept === false) close('declined', 'The client declined the change. The order goes on as agreed.');
+    else fail(400, 'Accept or decline the change');
+  } else fail(403, 'It is not your turn on this change request');
+  event(db, c, `change.${change.status}`, user, { change: change.id, price: change.price ?? 0 }, [user.role === 'maker' ? 'client' : 'maker']);
+  return view(db, c, user);
+}
+
+// ---------- cancelling, disputes ----------
+function closeOrder(db, c, by, why, words) {
+  const o = c.order;
+  for (const p of o.payments) if (p.state === 'not_due' || p.state === 'due') p.state = 'void';
+  o.cancelled = { at: now(), by: by.role, reason: why };
+  c.status = 'cancelled';
+  say(c, words);
+  event(db, c, 'order.cancelled', by, { reason: why }, ['client', 'maker', 'owner']);
+}
+function openCase(db, c, user, kind, why) {
+  const o = c.order;
+  for (const p of held(o)) p.frozen = true;
+  o.dispute = { id: uid(), kind, by: user.role, reason: why, at: now(), status: 'open', frozen: held(o).reduce((sum, p) => sum + p.amount - p.refunded, 0) };
+  const who = user.role === 'maker' ? 'The watchmaker' : user.role === 'client' ? 'The client' : 'The payment provider';
+  say(c, `${who} ${kind === 'cancel' ? 'asked to cancel' : 'opened a dispute'}: ${why} Trait will look into it. Held payments are frozen.`);
+  event(db, c, 'dispute.opened', user.id ? user : null, { kind, reason: why, frozen: o.dispute.frozen }, ['owner', ...(user.role === 'maker' ? ['client'] : user.role === 'client' ? ['maker'] : ['client', 'maker'])]);
+}
+
+/**
+ * Cancelling depends on the stage, as both were told before acceptance.
+ * Before the drawing is approved it is settled at once: the deposit goes back to the client, less the drawing fee stated
+ * in the offer if the client cancels after a drawing was sent. After that, Trait decides by the offer's terms.
+ */
+export function cancelOrder(db, user, id, reason) {
+  const c = ownOrder(db, user, id);
+  live(c);
+  const o = c.order, why = text(reason, 600);
+  if (!why) fail(400, 'Say why you are cancelling');
+  if (o.at >= stepIndex('delivered')) fail(409, 'The watch has shipped. Open a dispute instead');
+  if (o.at > stepIndex('drawing_ok')) {
+    openCase(db, c, user, 'cancel', why);
+    return view(db, c, user);
+  }
+  const deposit = payment(o, 'deposit');
+  if (deposit?.state === 'held') {
+    const fee = user.role === 'client' && o.steps.drawing?.updates?.length ? Math.min(o.terms.designFee ?? 0, deposit.amount) : 0;
+    if (deposit.amount - fee > 0) refund(db, c, deposit, deposit.amount - fee, 'Order cancelled before the drawing was approved');
+    if (fee > 0) release(db, c, deposit);
+  }
+  closeOrder(db, c, user, why, `${user.role === 'maker' ? 'The watchmaker' : 'The client'} cancelled the order: ${why}`);
+  return view(db, c, user);
+}
+
+/** Either side can ask Trait to step in. Whatever is held is frozen until Trait decides. */
+export function openDispute(db, user, id, reason) {
+  const c = ownOrder(db, user, id);
+  live(c);
+  const why = text(reason, 600);
+  if (!why) fail(400, 'Say what went wrong');
+  openCase(db, c, user, 'dispute', why);
+  return view(db, c, user);
+}
+
+/** The client's bank is taking a payment back (a chargeback). The order is frozen for Trait, whoever is at fault. */
+export function chargeback(db, ref) {
+  const c = db.commissions.find((x) => x.order?.payments.some((p) => p.ref && p.ref === ref));
+  if (!c || c.order.cancelled || disputed(c.order)) return { ok: Boolean(c) };
+  openCase(db, c, { role: 'system' }, 'chargeback', 'The client’s bank is disputing a payment.');
+  return { ok: true };
+}
+
+// ---------- Trait's own account ----------
+const ownerCase = (db, c) => {
+  const o = c.order, person = (id) => { const u = db.users.find((x) => x.id === id); return u ? { id: u.id, name: u.name, workshop: u.workshop ?? '', email: u.email ?? '', country: countryCode(u.country) } : null; };
+  const quote = c.quotes.find((q) => q.id === c.acceptedQuoteId);
+  return copy({
+    id: c.id, title: c.title, notes: c.notes, design: c.design, status: c.status, createdAt: c.createdAt, client: person(c.clientId), maker: person(o.makerId),
+    quote: quote ? quoteView(quote) : null, order: orderView(db, c), messages: messageList(db, c.threads[o.makerId] ?? []),
+  });
+};
+
+/** Everything Trait must act on: workshops waiting for approval, open disputes, and steps that are late. */
+export function ownerOverview(db, user) {
+  as(user, 'owner');
+  const orders = db.commissions.filter((c) => c.order);
+  const row = (c) => ({ id: c.id, title: c.title, status: c.status, next: nextAction(c.order), dispute: c.order.dispute ?? null, money: { currency: c.order.currency, held: moneyView(c.order).held } });
+  return copy({
+    waiting: db.users.filter((u) => u.role === 'maker' && !u.verified).map((u) => ({ id: u.id, name: u.name, workshop: u.workshop ?? '', email: u.email ?? '', country: countryCode(u.country), about: text(u.bio, 600), createdAt: u.createdAt ?? null })),
+    disputes: orders.filter((c) => disputed(c.order)).map(row),
+    late: orders.filter((c) => !c.order.cancelled && !disputed(c.order) && nextAction(c.order).late).map(row),
+    orders: orders.length, payments: settings(db).provider, mail: settings(db).mail, feePercent: settings(db).feePercent,
+  });
+}
+export function ownerOrder(db, user, id) {
+  as(user, 'owner');
+  const c = db.commissions.find((x) => x.id === id && x.order) ?? fail(404, 'Order not found');
+  return ownerCase(db, c);
+}
+
+/**
+ * Trait's decision on a dispute. `continue`: nothing moves and the order goes on. `release`: what is held goes to the
+ * watchmaker. `refund`: what is held goes back to the client and the order ends. `split`: `refund` (minor units) goes
+ * back to the client, the rest to the watchmaker, and the order ends. Only held money is ever moved here.
+ */
+export function resolveDispute(db, user, id, body) {
+  as(user, 'owner');
+  const c = db.commissions.find((x) => x.id === id && x.order) ?? fail(404, 'Order not found');
+  const o = c.order;
+  if (!disputed(o)) fail(409, 'This order has no open dispute');
+  const decision = body?.decision, note = text(body?.note, 600);
+  if (!['continue', 'release', 'refund', 'split'].includes(decision)) fail(400, 'Choose a decision');
+  if (!note) fail(400, 'Write the reason for your decision: both sides will read it');
+  const frozen = held(o), total = frozen.reduce((sum, p) => sum + p.amount - p.refunded, 0);
+  let back = decision === 'refund' ? total : decision === 'split' ? whole(body.refund) : 0;
+  if (decision === 'split' && !(Number.isInteger(back) && back > 0 && back < total)) fail(400, 'For a split, the refund must be more than nothing and less than what is held');
+  o.dispute = { ...o.dispute, status: 'resolved', decision, note, refunded: back, resolvedAt: now() };
+  say(c, `Trait decided: ${{ continue: 'the order goes on as agreed', release: 'the held payments go to the watchmaker', refund: 'the held payments go back to the client', split: 'the held payments are shared' }[decision]}. ${note}`);
+  event(db, c, 'dispute.resolved', user, { decision, refund: back, note }, ['client', 'maker']);
+  for (const p of frozen) {
+    delete p.frozen;
+    const part = Math.min(back, p.amount - p.refunded);
+    if (part > 0) { refund(db, c, p, part, 'Decided by Trait'); back -= part; }
+    if (decision !== 'continue' && p.state === 'held') release(db, c, p);
+  }
+  const ends = decision === 'refund' || decision === 'split' || (decision === 'release' && (o.dispute.kind === 'cancel' || body?.close === true));
+  if (ends) closeOrder(db, c, user, note, 'The order is closed.');
+  else paidStep(db, c); // a payment that arrived while the order was frozen
+  return ownerCase(db, c);
+}
+
+/**
+ * Time passing: the delivery auto-confirm, and one alert to Trait for each step that is late.
+ * Run by the server on a timer and by the demo when it loads. Returns true when something changed.
+ */
+export function sweep(db) {
+  let changed = false;
+  for (const c of db.commissions) {
+    const o = c.order;
+    if (!o || o.cancelled || disputed(o)) continue;
+    const next = nextAction(o);
+    if (!next.late) continue;
+    if (next.auto) { deliver(db, c, null); changed = true; continue; }
+    const mark = `${next.key}:${o.since}`;
+    if (o.alerted === mark) continue;
+    o.alerted = mark;
+    changed = true;
+    event(db, c, 'step.late', null, { step: next.key, actor: next.actor, due: next.due }, ['owner', next.actor].filter(Boolean));
+  }
+  return changed;
+}
+
+// ---------- a watchmaker's past work, shown to clients ----------
+function portfolioOf(db, maker) {
+  return (Array.isArray(maker?.portfolio) ? maker.portfolio : []).map((item) => {
+    const upload = db.uploads.find((u) => u.id === item.id);
+    return upload ? { id: item.id, url: uploadUrl(upload), caption: item.caption ?? '' } : null;
+  }).filter(Boolean);
+}
+export function listPortfolio(db, user) {
+  as(user, 'maker');
+  return copy(portfolioOf(db, user));
+}
+export function addPortfolio(db, user, body) {
+  as(user, 'maker');
+  if (!Array.isArray(user.portfolio)) user.portfolio = [];
+  if (user.portfolio.length >= RULES.portfolio) fail(409, `You can show up to ${RULES.portfolio} photos. Remove one first`);
+  const upload = db.uploads.find((u) => u.ownerId === user.id && !u.at && !u.pf && (u.id === body?.upload || uploadUrl(u) === body?.upload)) ?? fail(400, 'Photo not found. Please add it again');
+  upload.pf = user.id;
+  user.portfolio.push({ id: upload.id, caption: text(body?.caption, 80) });
+  return copy(portfolioOf(db, user));
+}
+export function removePortfolio(db, user, id) {
+  as(user, 'maker');
+  const list = Array.isArray(user.portfolio) ? user.portfolio : [];
+  if (!list.some((item) => item.id === id)) fail(404, 'Photo not found');
+  user.portfolio = list.filter((item) => item.id !== id);
+  db.uploads = db.uploads.filter((u) => !(u.id === id && u.ownerId === user.id)); // the server sweeps the file
+  return copy(portfolioOf(db, user));
 }
 
 // ---------- private threads: one per commission and watchmaker ----------
+// Words that usually mean "pay me somewhere else". A message that has them is delivered, with a warning for both readers.
+const OFF_PLATFORM = /\b(pay\s?pal|venmo|zelle|cash\s?app|western\s+union|money\s?gram|revolut|wise\s+transfer|wire\s+(?:me|transfer|the)|bank\s+transfer|bank\s+details|iban|swift\s+code|bitcoin|btc|usdt|crypto|pay\s+(?:me\s+)?(?:directly|outside|privately)|off[\s-]?platform)\b|\b[A-Z]{2}\d{2}(?:\s?[A-Z0-9]{4}){3,}/i;
+export const mentionsOutsidePayment = (words) => OFF_PLATFORM.test(String(words ?? ''));
+
+const messageList = (db, list) => copy(list).map((m) => (m.photos ? { ...m, photos: photoList(db, m.photos) } : m));
+const unreadIn = (c, key, user) => {
+  const list = Object.hasOwn(c.threads, key) ? c.threads[key] : [];
+  const seen = c.reads?.[`${key}|${user.id}`] ?? 0;
+  return list.slice(seen).filter((m) => m.from !== user.role && m.from !== 'system').length; // what a person wrote; system lines show on the order itself
+};
+
 function thread(db, user, id, makerId) {
   signedIn(user);
   const c = findCommission(db, user, id);
   if (user.role === 'maker') {
     if (makerId && makerId !== user.id) fail(403, 'This conversation is private');
-    return { c, key: user.id, open: Boolean(myQuote(c, user)) };
+    return { c, key: user.id, quoted: Boolean(myQuote(c, user)) };
   }
   if (!makerId) fail(400, 'Choose a watchmaker to write to');
-  if (!c.quotes.some((q) => q.makerId === makerId)) fail(404, 'That watchmaker has not made an offer');
-  return { c, key: makerId, open: true };
+  if (!c.quotes.some((q) => q.makerId === makerId) && !hasThread(c, makerId)) fail(404, 'That watchmaker has not made an offer');
+  return { c, key: makerId, quoted: true };
 }
 
 export function listMessages(db, user, id, makerId) {
   const { c, key } = thread(db, user, id, makerId);
-  return copy(Object.hasOwn(c.threads, key) ? c.threads[key] : []);
+  return messageList(db, Object.hasOwn(c.threads, key) ? c.threads[key] : []);
 }
 
-export function sendMessage(db, user, id, body, makerId) {
-  const { c, key, open } = thread(db, user, id, makerId);
-  if (!open) fail(403, 'Send your offer first, then you can write to the client');
+/** Everything in this conversation so far has been seen by the signed-in user. */
+export function markRead(db, user, id, makerId) {
+  const { c, key } = thread(db, user, id, makerId);
+  if (!c.reads || typeof c.reads !== 'object') c.reads = {};
+  c.reads[`${key}|${user.id}`] = (Object.hasOwn(c.threads, key) ? c.threads[key] : []).length;
+  return { ok: true };
+}
+
+/**
+ * @param {string} body the words. @param {string[]} [photos] ids of the sender's own uploads, up to RULES.maxPhotos.
+ * Before making an offer a watchmaker may ask a few questions; after the award only the chosen one may write.
+ */
+export function sendMessage(db, user, id, body, makerId, photos) {
+  const { c, key, quoted } = thread(db, user, id, makerId);
+  const messages = Object.hasOwn(c.threads, key) ? c.threads[key] : [];
+  if (!quoted) {
+    if (c.status !== 'open') fail(403, 'This commission is closed');
+    if (messages.filter((m) => m.from === 'maker').length >= RULES.questions) fail(403, 'Send your offer first, then you can write more to the client');
+  }
   // Earlier messages stay readable; new ones pass only between the client and the chosen maker.
   if (c.status !== 'open' && c.quotes.find((q) => q.id === c.acceptedQuoteId)?.makerId !== key) {
     fail(403, 'This commission went to another watchmaker, so the conversation is closed');
   }
   const words = text(body, 2000);
-  if (!words) fail(400, 'Write a message first');
-  const messages = Object.hasOwn(c.threads, key) ? c.threads[key] : (c.threads[key] = []);
+  if (!words && !(Array.isArray(photos) && photos.length)) fail(400, 'Write a message first');
   if (messages.length >= LIMITS.messages) fail(409, 'This conversation is full');
   if (messages.filter((m) => m.from === user.role).length >= LIMITS.messagesPerSender) fail(409, 'You have reached the message limit for this conversation');
-  const message = { id: uid(), from: user.role, text: words, createdAt: now() };
+  const attached = attach(db, user, c, key, photos);
+  const flag = mentionsOutsidePayment(words);
+  const message = { id: uid(), from: user.role, text: words, createdAt: now(), ...(attached.length && { photos: attached }), ...(flag && { flag: 'outside-payment' }) };
+  if (!Object.hasOwn(c.threads, key)) c.threads[key] = messages;
   messages.push(message);
-  return copy(message);
+  if (!c.reads || typeof c.reads !== 'object') c.reads = {};
+  c.reads[`${key}|${user.id}`] = messages.length;
+  event(db, c, flag ? 'message.flagged' : 'message.sent', user, { thread: key, message: message.id }, [user.role === 'maker' ? 'client' : 'maker', ...(flag ? ['owner'] : [])]);
+  return messageList(db, [message])[0];
 }

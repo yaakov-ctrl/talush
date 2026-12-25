@@ -2770,7 +2770,7 @@ function buildWatch(design, { texSize = 2048, motion = true } = {}) {
   part(null);
   mergeStill(root);
   // the client's own words and marks, on the surfaces just built
-  addPersonal({ d, x, root, bag, texture, texSize, zBack, zCrown, zFlank: (zLow + 0.9 + flankTop) / 2, crownDeg, ctx: { ink, printInk: ring ? (ring.light ? '#17171c' : '#efece2') : ink, applied: gilt ? '#e0ad4c' : '#d5d8de', dialBase: dialBaseColor(d), metal: kit.color } });
+  addPersonal({ d, x, root, bag, texture, texSize, zBack, zCrown, zFlank: (zLow + 0.9 + flankTop) / 2, crownDeg, crown: { group: crownGroup, length: crownLen, r: crownR, style: G.style, metal: kit.polished }, ctx: { ink, printInk: ring ? (ring.light ? '#17171c' : '#efece2') : ink, applied: gilt ? '#e0ad4c' : '#d5d8de', dialBase: dialBaseColor(d), metal: kit.color } });
 
   return {
     root: whole, uniforms, tickers,

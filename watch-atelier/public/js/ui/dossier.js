@@ -13,11 +13,11 @@ import { zoomView, zoomState, closeFull } from './zoom.js';
 import { regionPicker } from './makers.js';
 
 const STEPS = [
-  ['Verified watchmakers send sealed offers', 'Each offer states price, lead time, finishing grade, deposit and warranty. Only you see them.'],
-  ['You choose one offer', 'Choosing closes the others. No payment is taken here.'],
-  ['You approve the technical drawing', 'Nothing is cut before you approve it.'],
-  ['Your watch is made', 'You can follow each milestone and write to your watchmaker.'],
-  ['Testing and delivery', 'Rate and water resistance are tested before the watch leaves the bench.'],
+  ['Verified watchmakers send sealed offers', 'Each offer states price, lead time, payments and warranty. Only you see them.'],
+  ['You choose one offer and pay the deposit', 'You pay Trait, not the watchmaker. Trait holds the money.'],
+  ['You approve the technical drawing', 'Nothing is cut, and no money is released, before you approve it.'],
+  ['Your watch is made', 'Photos at every step. You write to your watchmaker here.'],
+  ['Testing and delivery', 'The final payment is held until the watch is in your hands.'],
 ];
 
 /** Why the engraving box is empty, when we emptied it. Kept per design name so a redraw still says it. */
@@ -102,7 +102,7 @@ export function drawDossier(ctx) {
   el('p', { class: 'wide meta region-note' }, 'Verified watchmakers send prices and timelines. You choose who, and from where.'),
   blocked && el('p', { class: 'wide form-status form-status--error' }, 'This design has a contradiction (marked above). Fix it first, then it can be sent to watchmakers.'),
   submit,
-  el('p', { class: 'wide meta no-payment' }, 'No payment is taken here. Inviting offers costs nothing and commits you to nothing. The design is frozen as it stands when you send it.'),
+  el('p', { class: 'wide meta no-payment' }, 'Inviting offers costs nothing and commits you to nothing. The design is frozen as it stands when you send it.'),
   maker && el('p', { class: 'wide sub' }, 'You are signed in as a watchmaker. Commissions are placed from a client account.'),
   status);
 
