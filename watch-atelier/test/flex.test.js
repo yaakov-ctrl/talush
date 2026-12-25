@@ -11,7 +11,7 @@ import { renderBack, renderSides } from '../public/js/personalart.js';
 import { renderStrapFlat } from '../public/js/buckleart.js';
 import { TINT_FIELDS, readDetails, readTexts, textsOf, cleanDetail, detailCosts, detailRows } from '../public/js/details.js';
 import { flexWish, tidyWords } from '../public/js/flex.js';
-import { ideasFor, splash, flairOf } from '../public/js/ideas.js';
+import { ideasFor, splash, flairOf, ideaRound, WOW_MIN } from '../public/js/ideas.js';
 import { cleanPath, FIGURE_IDS } from '../public/js/figures.js';
 import { coloursIn, suggestionsFor } from '../public/js/colours.js';
 
@@ -325,10 +325,11 @@ test('ideas: three different concepts made from the client’s own watch, each f
       const d = autofix({ ...base, ...o.patch }).design;
       assert.ok(isBuildable(d), o.name);
       assert.notEqual(renderTop(d), renderTop(base), `${o.name} is seen on the drawing`);
-      assert.ok(flairOf(d) >= 1 || d.details !== base.details, `${o.name} carries free colour or a detail`);
+      assert.ok(o.wow >= 14 && o.special && o.cost && o.story, `${o.name} is a concept with its reason and its one consequence, not a recolour`);
     }
-    const flair = (list) => list.reduce((n, o) => n + TINT_FIELDS.filter((k) => o.patch[k]).length + readDetails(o.patch.details ?? '').length * 2, 0);
-    assert.ok(flair(ideasFor(base, { words: 'ideas', n: 3, bold: 2 })) > flair(ideas), 'bolder ideas carry more');
+    const loud = ideasFor(base, { words: 'ideas', n: 3, bold: 2 }), quiet = ideaRound(base, { words: 'ideas', mode: 'similar' }).ideas;
+    const least = (list) => Math.min(...list.map((o) => o.wow)), most = (list) => Math.max(...list.map((o) => o.wow));
+    assert.ok(least(loud) >= WOW_MIN.bolder && least(loud) > least(quiet) && most(loud) >= most(quiet), 'bolder ideas carry more than quiet ones');
     const next = ideasFor(base, { words: 'ideas', n: 3, skip: ideas.map((o) => o.id) });
     assert.ok(next.some((o) => !ideas.map((i) => i.id).includes(o.id)), 'asking again brings new ones');
   }

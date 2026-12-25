@@ -15,6 +15,7 @@ import { KNOWHOW } from '../knowhow.js';
 export { movementWords };
 import { el, svg } from './dom.js';
 import { freeEntries } from './free.js';
+import { subdialEntries } from './subdialpanel.js'; // small dials: listed, opened by a click on one, added and removed
 import { colourName } from './spec.js';
 
 export const PART_NAMES = { case: 'Case', bezel: 'Bezel', dial: 'Dial', markers: 'Markers', hands: 'Hands', crystal: 'Crystal', crown: 'Crown', strap: 'Strap', buckle: 'Buckle', movement: 'Movement' };
@@ -808,6 +809,7 @@ export function partPanel(ctx) {
         moreOpen && groups.map((g) => el('div', { class: 'ask-group' }, el('h4', { class: 'ask-group-title' }, g), rest.filter((r) => r.group === g).map(fold))),
         moreOpen && label && el('p', { class: 'panel-fact', 'data-fact': 'origin-label' }, el('b', {}, 'Origin label'), ' ', label.line)),
       facts.length > 0 && el('ul', { class: 'panel-facts' }, facts.map((f) => el('li', { 'data-fact': f.key }, el('b', {}, f.title), ' ', f.text))),
+      subdialEntries(key, d, ctx), // small dials
       freeEntries(key, d, ctx), // free design: any colour on any part, the printed lines, placed details (ui/free.js)
       buckleEntries(key, d, ctx),
       personaliseEntries(key, d, ctx)),

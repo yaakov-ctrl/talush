@@ -138,6 +138,26 @@ function makePhoto(api, design, watch, angle) {
   return jobs.get(fp);
 }
 
+/**
+ * The photo the boldest idea of a round gets by itself. It never throws and never speaks: the picture `{fp, url, id}`, or null and the card stays a drawing.
+ * Only on the real site, for a signed-in client, with the server's ticket for exactly this idea: the server checks all of it again and counts the photo.
+ */
+export async function heroPhoto(api, design, ticket) {
+  if (!api?.canVisualise || api.mode !== 'server' || !session.user || !ticket) return null;
+  const angle = 'three-quarter', fp = photoFingerprint(design, angle), watch = `idea-${fp}`.slice(0, 40);
+  const have = photoOf(design, watch, angle);
+  if (have?.fresh) return have; // already made, on this browser: nothing is asked and nothing is paid
+  try {
+    await new Promise((r) => setTimeout(r, 500)); // the cards are drawn first: making our own pictures of the idea must not hold them back
+    const [reference, model] = await Promise.all([referenceDrawing(design, 'front'), referenceStill(design, angle)]);
+    const made = await api.visualise({ design, reference, ...(model && { model }), angle, auto: ticket });
+    if (!made?.made || !made.url) return null;
+    const shot = { fp, url: made.url, id: made.id };
+    keepShot(watch, angle, shot);
+    return shot;
+  } catch { return null; }
+}
+
 /** What the server already holds of this design (made on another device, or before this browser's memory was cleared). */
 async function recall(api, design, watch) {
   const id = `${who()}|${photoFingerprint(design, 'three-quarter')}|${photoFingerprint(design, 'back')}`;

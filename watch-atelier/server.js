@@ -39,6 +39,7 @@ const DEFAULT_LIMITS = {
   sessions: 5, // SESSIONS_PER_USER
   registrations: 200, registrationsPerIp: 20, // per day: REGISTRATIONS_PER_DAY, REGISTRATIONS_PER_IP
   imagePerUser: 8, imageGlobal: 40, imageConcurrency: 2, // photos made per day: IMAGE_DAILY_PER_USER, MAX_PHOTOS_PER_DAY (or IMAGE_DAILY_GLOBAL), IMAGE_CONCURRENCY
+  heroPhotos: 1, heroKeepUser: 2, heroKeepGlobal: 10, // the photo the boldest idea of a round gets by itself: HERO_PHOTOS=0 switches it off; it never takes a client's last two photos of the day or the site's last ten: HERO_KEEP_PER_USER, HERO_KEEP_GLOBAL
   rendersPerUser: 20, renderBytes: 1024 * 1024 * 1024, // stored pictures: RENDERS_PER_USER, RENDER_GLOBAL_BYTES
   messages: 20, uploads: 20, pay: 10, // per minute: messages sent, photos stored, payments started
 };
@@ -47,6 +48,7 @@ const ENV_LIMITS = {
   DESIGN_CONCURRENCY: 'designConcurrency', UPLOAD_USER_BYTES: 'userBytes', UPLOAD_GLOBAL_BYTES: 'globalBytes',
   SESSIONS_PER_USER: 'sessions', REGISTRATIONS_PER_DAY: 'registrations', REGISTRATIONS_PER_IP: 'registrationsPerIp',
   IMAGE_DAILY_PER_USER: 'imagePerUser', IMAGE_DAILY_GLOBAL: 'imageGlobal', MAX_PHOTOS_PER_DAY: 'imageGlobal', IMAGE_CONCURRENCY: 'imageConcurrency', // MAX_PHOTOS_PER_DAY is the cost guard: each photo is paid for
+  HERO_PHOTOS: 'heroPhotos', HERO_KEEP_PER_USER: 'heroKeepUser', HERO_KEEP_GLOBAL: 'heroKeepGlobal',
   RENDERS_PER_USER: 'rendersPerUser', RENDER_GLOBAL_BYTES: 'renderBytes',
 };
 /** Google's sign-in script is allowed only when a client ID is configured. */
@@ -225,6 +227,7 @@ export async function createApp({
   };
   const imageLimit = limiter(max.design);
   const picturing = new Map(); // owner and design hash -> the request in flight, so a double click pays once
+  const heroes = new Map(); // ticket -> { userId, hash, at }: one photo, of one idea, for the round of ideas the designer just gave
   const orders = createOrders({ db, save, dataDir: dirname(dataFile), payments, limiter, limits: max, ownerEmail, ownerPassword, hashPassword, publicUrl, syncVerified, mailer });
 
   const clientIp = (req) => (trustProxy > 0
@@ -498,7 +501,7 @@ export async function createApp({
       const state = body.state && typeof body.state === 'object' && !Array.isArray(body.state) && JSON.stringify(body.state).length <= 4000 ? body.state : undefined;
       const reply = await designer(prompt, current, turns(body.history), locks, images, ...(state ? [state] : []));
       aiIssue = null;
-      return reply;
+      return heroTicket(reply, user);
     } catch (err) {
       console.error('AI design failed:', err.status ?? '', err.message);
       aiIssue = aiReason(err);
@@ -562,6 +565,38 @@ export async function createApp({
     return stored && await stat(join(renders, stored.id)).catch(() => null) ? stored : null;
   };
 
+  // The boldest idea of a round gets a real photo without being asked. The ticket is what makes that safe to offer:
+  // one per round, for that idea only, used once, inside the same daily budgets as a photo the client asks for
+  // (and never their last ones), and silent when it cannot be made.
+  const HERO_MS = 15 * 60 * 1000;
+  function heroTicket(reply, user) {
+    const idea = Number.isInteger(reply?.hero) ? reply.options?.[reply.hero] : null;
+    if (!idea?.design || !visualiser || !user || max.heroPhotos < 1) return reply;
+    for (const [id, t] of heroes) if (Date.now() - t.at > HERO_MS || t.userId === user.id) heroes.delete(id); // a new round replaces the last one's offer
+    const ticket = market.uid();
+    heroes.set(ticket, { userId: user.id, hash: designKey(idea.design, { model: visualiser.model, angle: 'three-quarter' }), at: Date.now() });
+    return { ...reply, heroPhoto: { ticket } };
+  }
+  /** The automatic photo: never an error for the page to show, only a picture or the reason there is none. */
+  async function heroPhoto(body, user) {
+    const quiet = (why) => ({ made: false, why, left: photosLeft(user) });
+    const ticket = heroes.get(String(body.auto));
+    const hash = designKey(body.design, { model: visualiser.model, angle: 'three-quarter' });
+    if (!ticket || ticket.userId !== user.id || ticket.hash !== hash || Date.now() - ticket.at > HERO_MS) return quiet('ticket');
+    heroes.delete(String(body.auto)); // once
+    const stored = await storedPhoto(user, hash);
+    if (stored) return { made: true, ...photoAnswer(stored, true), left: photosLeft(user) };
+    if (max.imagePerUser - (today()[`image:${user.id}`] ?? 0) <= max.heroKeepUser || max.imageGlobal - (today().image ?? 0) <= max.heroKeepGlobal) return quiet('limit');
+    const key = `${user.id}:${hash}`;
+    let job = picturing.get(key);
+    if (!job) {
+      if (picturing.size >= max.imageConcurrency) return quiet('busy');
+      job = paint(user, body.design, { drawing: body.reference ?? null, model: body.model ?? null }, hash, 'three-quarter').finally(() => picturing.delete(key));
+      picturing.set(key, job);
+    }
+    try { return { made: true, ...photoAnswer(await job, false), left: photosLeft(user) }; } catch (err) { return quiet(err.code === 'photo_budget' ? 'limit' : 'failed'); }
+  }
+
   async function visualise(req, user) {
     if (!visualiser) throw Object.assign(new MarketError(503, 'Photos are not switched on for this site yet: the owner has to add the picture key (GEMINI_API_KEY)'), { code: 'photo_off' });
     if (!user) throw new MarketError(401, 'Please sign in to make a photo');
@@ -573,6 +608,7 @@ export async function createApp({
     const reference = body.reference ?? null, still = body.model ?? null;
     if (reference !== null && market.parseImage(reference).mime !== 'image/png') throw new MarketError(400, 'The reference drawing must be a PNG');
     if (still !== null && !['image/png', 'image/jpeg'].includes(market.parseImage(still).mime)) throw new MarketError(400, 'The 3D still must be a PNG or JPEG');
+    if (body.auto !== undefined) return heroPhoto(body, user);
     // Kept per user: the references are whatever the browser sent, so they must never shape another's picture.
     const hash = designKey(body.design, { model: visualiser.model, angle });
     const stored = await storedPhoto(user, hash);
@@ -763,7 +799,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   let designer = null;
   if (process.env.ANTHROPIC_API_KEY || process.env.ENABLE_AI) {
     const { createDesigner } = await import('./server/ai.js');
-    designer = createDesigner();
+    designer = createDesigner(undefined, { log: (m) => console.log('design reply', JSON.stringify(m)) }); // time and tokens only, never words
   }
   // Behind a proxy, Node's fetch also needs NODE_USE_ENV_PROXY=1.
   const visualiser = process.env.GEMINI_API_KEY ? createVisualiser() : null;

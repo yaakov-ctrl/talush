@@ -47,7 +47,7 @@ async function start(visualiser, limits = {}) {
 }
 
 test('every picture is on a clean light backdrop, in the words that made the home-page photographs', () => {
-  assert.equal(PROMPT_VERSION, 3); // 3: the instructions describe the whole free design (colours, details, texts, marks)
+  assert.equal(PROMPT_VERSION, 4); // 4: every small dial is described (place, size, colour, finish, ring, scale, hand); 3: the whole free design
   assert.deepEqual(PHOTO_ANGLES, Object.keys(ANGLES), 'the browser and the server offer the same pictures');
   for (const angle of PHOTO_ANGLES) {
     const prompt = buildImagePrompt(PRESETS.dive.patch, { angle });

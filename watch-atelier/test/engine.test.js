@@ -74,10 +74,12 @@ test('the offline sketch reader honours explicit wishes and always proposes buil
     assert.equal(o.design.caseShape, 'rectangular');
     assert.equal(o.design.dialColor, '#20452f');
   }
-  // "Rose gold" with no budget is the look: gold-tone on steel first, solid 18K rose gold as the top level.
+  // "Rose gold" with no budget is the look: gold-tone on steel, with solid 18K rose gold as the top level when levels are asked for.
   assert.equal(options[0].design.caseMaterial, 'steel-316l');
   assert.equal(options[0].design.coating, 'pvd-rose'); // the dress watch is rose gold, so its gold look is the rose-tone coating
-  assert.equal(options.find((o) => o.tier.level === 3).design.caseMaterial, 'gold-rose');
+  // a first brief is three ideas, never three prices; the levels come when they are asked for
+  assert.ok(options.every((o) => !o.tier && o.design.coating === 'pvd-rose'));
+  assert.equal(sketch({ brief: 'a rectangular rose gold watch with a green dial at three levels' }).options.find((o) => o.tier.level === 3).design.caseMaterial, 'gold-rose');
 });
 
 test('part alternatives are buildable for every signature', () => {

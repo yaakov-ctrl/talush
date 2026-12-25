@@ -378,3 +378,40 @@ export const TINT_DEFAULTS = { handTint: '', handTipTint: '', handLumeTint: '', 
 // `details` is a list of placed decorative elements and `texts` a map of edited standard lines, both kept as JSON text.
 Object.assign(DEFAULT_DESIGN, { ...TINT_DEFAULTS, caseTintKind: 'cerakote', details: '', texts: '' });
 // ---------- free design (end) ----------
+
+// ---------- small dials (begin): the dials inside the dial, each a part the client designs (rules in subdials.js) ----------
+// What each movement's own small dial shows, by the hour it sits at (before the movement is turned for the crown).
+// 'seconds' running seconds, 'minutes30' / 'minutes60' / 'hours12' the stopwatch counters, 'hours24' a 24-hour hand.
+// `confirm` lists the figures taken from secondary listings that the supplier's drawing must confirm before production;
+// `dateAt` is where the movement's own date window sits when it is not at 3.
+const SWISS_CHRONO = `${SWISS} A chronograph has about twice the parts, so its service costs roughly double.`;
+Object.assign(CALIBERS, {
+  'eta-7750': cal({ name: 'ETA/Valjoux 7750', type: 'automatic', movementD: 30, casingD: 30, height: 7.9, jewels: 25, vph: 28800, reserve: 42, hands: 'per ETA drawing', handStack: 2.6, complications: ['date', 'chrono'], datePos: 3, subdials: [6, 9, 12], confirm: ['power reserve (42 or 48 hours by version)', 'supply: ETA delivers few movements to independent workshops'], note: 'The classic Swiss self-winding chronograph: counters at 12 and 6, running seconds at 9, date at 3' }),
+  'eta-7753': cal({ name: 'ETA/Valjoux 7753', type: 'automatic', movementD: 30, casingD: 30, height: 7.9, jewels: 27, vph: 28800, reserve: 42, hands: 'per ETA drawing', handStack: 2.6, complications: ['date', 'chrono'], datePos: 3, dateAt: 4.5, subdials: [3, 6, 9], confirm: ['power reserve (42 or 48 hours by version)', 'date window position and its corrector button at 10', 'supply: ETA delivers few movements to independent workshops'], note: 'Swiss self-winding chronograph with three counters at 3, 6 and 9' }),
+  'sellita-sw510': cal({ name: 'Sellita SW510', type: 'automatic', movementD: 30, casingD: 30, height: 7.9, jewels: 27, vph: 28800, reserve: 62, hands: 'per Sellita drawing', handStack: 2.6, complications: ['date', 'chrono'], datePos: 3, dateAt: 4.5, subdials: [3, 6, 9], confirm: ['power reserve (48 or 62 hours by version)', 'date window position (between 4 and 5, or at 6, by version)'], note: 'Swiss self-winding chronograph, three counters at 3, 6 and 9' }),
+  'sellita-sw510-bh': cal({ name: 'Sellita SW510 BH', type: 'automatic', movementD: 30, casingD: 30, height: 7.9, jewels: 27, vph: 28800, reserve: 62, hands: 'per Sellita drawing', handStack: 2.6, complications: ['date', 'chrono'], datePos: 3, dateAt: 6, subdials: [3, 9], confirm: ['exact version name for two counters', 'power reserve (48 or 62 hours by version)', 'date window position'], note: 'Swiss self-winding chronograph, two counters at 3 and 9' }),
+  'tmi-vk63': cal({ name: 'Seiko TMI VK63 (meca-quartz)', type: 'quartz', movementD: 30.8, casingD: 30.8, height: 5.1, jewels: 0, vph: null, reserve: null, hands: 'per TMI drawing', handStack: 2.3, complications: ['chrono'], subdials: [3, 6, 9], lowTorque: true, confirm: ['movement diameter and height', 'whether this version carries a date'], note: 'Battery timekeeping with a mechanical stopwatch feel: 60-minute counter at 9, 24-hour hand at 3, running seconds at 6' }),
+  'tmi-vk64': cal({ name: 'Seiko TMI VK64 (meca-quartz)', type: 'quartz', movementD: 30.8, casingD: 30.8, height: 5.1, jewels: 0, vph: null, reserve: null, hands: 'per TMI drawing', handStack: 2.3, complications: ['chrono'], subdials: [3, 9], lowTorque: true, confirm: ['movement diameter and height', 'whether this version carries a date'], note: 'Battery timekeeping with a mechanical stopwatch feel: 60-minute counter at 9, 24-hour hand at 3' }),
+  'eta-6498-1': cal({ skeletonisable: true, name: 'ETA/Unitas 6498-1', type: 'manual', movementD: 36.6, casingD: 36.6, height: 4.5, jewels: 17, vph: 18000, reserve: 46, hands: 'per ETA drawing', handStack: 2.0, complications: ['smallseconds'], subdials: [6], note: 'Large hand-wound calibre with its small seconds at 6' }),
+  'sellita-sw260-1': cal({ skeletonisable: true, name: 'Sellita SW260-1', type: 'automatic', movementD: 25.6, casingD: 25.6, height: 5.6, jewels: 31, vph: 28800, reserve: 38, hands: 'per Sellita drawing', handStack: 1.9, complications: ['date', 'smallseconds'], datePos: 3, subdials: [6], note: 'Swiss automatic with its small seconds at 6' }),
+  'sellita-sw290-1': cal({ skeletonisable: true, name: 'Sellita SW290-1', type: 'automatic', movementD: 25.6, casingD: 25.6, height: 5.6, jewels: 31, vph: 28800, reserve: 38, hands: 'per Sellita drawing', handStack: 1.9, complications: ['date', 'smallseconds'], datePos: 3, subdials: [9], confirm: ['height'], note: 'Swiss automatic with its small seconds at 9' }),
+});
+for (const [id, [origin, cost, upkeep]] of Object.entries({
+  'eta-7750': ['Switzerland', [900, 2000], SWISS_CHRONO], 'eta-7753': ['Switzerland', [1000, 2200], SWISS_CHRONO], 'sellita-sw510': ['Switzerland', [950, 2000], SWISS_CHRONO], 'sellita-sw510-bh': ['Switzerland', [950, 2000], SWISS_CHRONO],
+  'tmi-vk63': ['Japan', [40, 120], `${QUARTZ} The stopwatch part is mechanical, so its hand snaps back to zero; the whole movement is replaced rather than repaired.`],
+  'tmi-vk64': ['Japan', [40, 120], `${QUARTZ} The stopwatch part is mechanical, so its hand snaps back to zero; the whole movement is replaced rather than repaired.`],
+  'eta-6498-1': ['Switzerland', [250, 600], SWISS], 'sellita-sw260-1': ['Switzerland', [350, 750], SWISS], 'sellita-sw290-1': ['Switzerland', [350, 750], SWISS],
+})) Object.assign(CALIBERS[id], { origin, cost, upkeep, rotatable: true, hack: !['eta-6498-1'].includes(id), handWind: CALIBERS[id].type === 'automatic' || CALIBERS[id].type === 'manual' });
+/** What each stock movement's small dials show, by hour. */
+const DIALS = {
+  'eta-6497-1': { 9: 'seconds' }, 'seagull-st3600': { 9: 'seconds' }, 'peseux-7001': { 6: 'seconds' }, 'eta-6498-1': { 6: 'seconds' }, 'sellita-sw260-1': { 6: 'seconds' }, 'sellita-sw290-1': { 9: 'seconds' },
+  'seagull-st1901': { 3: 'minutes30', 9: 'seconds' }, 'sellita-sw510-bh': { 3: 'minutes30', 9: 'seconds' },
+  'sellita-sw500-1': { 12: 'minutes30', 6: 'hours12', 9: 'seconds' }, 'eta-7750': { 12: 'minutes30', 6: 'hours12', 9: 'seconds' },
+  'eta-7753': { 3: 'minutes30', 6: 'hours12', 9: 'seconds' }, 'sellita-sw510': { 3: 'minutes30', 6: 'hours12', 9: 'seconds' },
+  'tmi-vk63': { 3: 'hours24', 6: 'seconds', 9: 'minutes60' }, 'tmi-vk64': { 3: 'hours24', 9: 'minutes60' },
+};
+for (const c of Object.values(CALIBERS)) { c.dials = {}; c.confirm ??= []; }
+for (const [id, map] of Object.entries(DIALS)) CALIBERS[id].dials = map;
+// `subdials` is '' (the movement's own small dials, as the watch always was), 'none', or a list kept as JSON text.
+Object.assign(DEFAULT_DESIGN, { subdials: '' });
+// ---------- small dials (end) ----------

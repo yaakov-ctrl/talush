@@ -134,7 +134,7 @@ test('the hit layer names every part, in order, inside the viewBox, over many ra
       assert.equal(count('subdial'), c.subdials.length, note);
       assert.equal(count('open-heart'), c.complications.includes('openheart') ? 1 : 0, note);
       assert.equal(count('date'), c.datePos && d.dateWindow ? 1 : 0, note);
-      for (const [region, part] of [['gems', 'bezel'], ['chapter-ring', 'dial'], ['subdial', 'movement'], ['open-heart', 'movement'], ['date', 'dial'], ['pushers', 'crown']]) if (count(region)) assert.equal(partOf(region), part);
+      for (const [region, part] of [['gems', 'bezel'], ['chapter-ring', 'dial'], ['subdial', 'dial'], ['open-heart', 'movement'], ['date', 'dial'], ['pushers', 'crown']]) if (count(region)) assert.equal(partOf(region), part);
 
       // an anchor for every part, inside the viewBox and inside its own box
       for (const key of PART_KEYS) {

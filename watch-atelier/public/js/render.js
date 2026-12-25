@@ -1,6 +1,8 @@
 // SVG renderers. 1 unit = 1 mm, so proportions are true. Only normalized catalog values reach the markup.
 // Light comes from the upper left. No filters and no external assets: depth is built from
 // gradients, small patterns and facets, so a page of a dozen watches stays quick.
+import { hourLayout, dialObstacles, numeralPaint } from './hourmarks.js'; // hour numerals: one layout for the drawing and the 3D model
+import { subdialArt } from './subdialart.js'; // small dials
 import { CASE_MATERIALS, GEMS, OPTIONS, CALIBERS, BEZELS, SHAPES } from './catalog.js';
 import { derive, normalize } from './engine.js';
 import { markerMakeOf, dateHour } from './catalog.js';
@@ -564,7 +566,7 @@ for (const [key, fields] of Object.entries({
   strap: ['strapTaper', 'strapKeepers', 'strapHoles', 'strapTail', 'strapTip', 'braceletLinks', 'braceletFix', 'braceletTaper', 'strapBars', 'leatherGrade', 'strapLining', 'strapMake', 'strapOrigin'], movement: ['accuracy', 'movementDecor'],
 })) PART_FIELDS[key].push(...fields);
 /** The design fields a part covers; an unknown key covers none. */
-PART_FIELDS.crown.push('crownTop', 'crownSize'); PART_FIELDS.dial.push('dialTurn'); // knock-on effects
+PART_FIELDS.crown.push('crownTop', 'crownSize'); PART_FIELDS.dial.push('dialTurn'); PART_FIELDS.dial.push('subdials'); // small dials // knock-on effects
 // free design: each free colour in the part it colours; the details list and the edited texts travel with the case, as the client's marks do
 for (const [key, fields] of Object.entries({ case: ['caseTint', 'caseTintKind', 'details', 'texts'], bezel: ['bezelTint'], dial: ['chapterTint', 'bridgeTint'], markers: ['markerTint', 'lumeTint'], hands: ['handTint', 'handTipTint', 'handLumeTint', 'secondsTint'], crown: ['crownTint', 'pusherTint'], strap: ['stitchTint', 'liningTint'], buckle: ['buckleTint'], movement: ['rotorTint'] })) PART_FIELDS[key].push(...fields);
 export const partFields = (key) => (Object.hasOwn(PART_FIELDS, key) ? [...PART_FIELDS[key]] : []);
@@ -602,7 +604,7 @@ function partLabels(d, c) {
     'chapter-ring': `Chapter ring: ${list(say('chapterRing', d.chapterRing, / chapter ring$/), say('chapterColor', d.chapterColor))}`,
     markers: `Markers: ${list(gem && d.gemSetting === 'indices' ? `${gem} as hour markers` : say('markers', d.markers), d.markerColor !== 'auto' && say('markerColor', d.markerColor), d.markerMake !== 'auto' && say('markerMake', d.markerMake), say('lume', d.lume), d.lumeDial === 'full' && d.lume !== 'none' && 'whole dial glows')}`,
     date: `Date window: set by the ${c.name}${d.datePosition !== 'at-3' ? `, ${say('datePosition', d.datePosition)}` : ''}${d.dateDisc !== 'white' ? `, ${say('dateDisc', d.dateDisc)}` : ''}`,
-    subdial: `${c.complications.includes('chrono') ? 'Chronograph counter' : 'Small seconds'}: set by the ${c.name}`,
+    subdial: `Small dial: click to change what it shows, its size, colour and hand`,
     'open-heart': `Open heart: set by the ${c.name}`,
     hands: `Hands: ${list(say('handStyle', d.handStyle), say('handColor', d.handColor), d.handLume === 'plain' && d.lume !== 'none' && 'no glow')}`,
   };
@@ -721,12 +723,11 @@ function hitLayer(g) {
   // what the calibre fixes on the dial
   let heart = null;
   const features = []; // what already stands on the dial, so the dial's own anchor can keep clear of it
-  for (const pos of c.subdials) {
-    const spot = turned(pos);
-    const [px, py] = at(shaped && spot === 6 ? b * 0.52 : skel ? inner * 0.95 : inner, spot * 30);
-    heart ??= [px, py];
-    features.push([px, py]);
-    disc('movement', 'subdial', px, py, Math.min(a * (skel ? 0.2 : 0.27), inner * 0.62) + 0.4);
+  for (const sd of x.subdials.list) { // small dials: each can be clicked on its own
+    heart ??= [sd.x, sd.y];
+    features.push([sd.x, sd.y]);
+    const [cx, cy] = spin ? [-sd.y, sd.x] : [sd.x, sd.y], rr = sd.r + 0.4;
+    put('dial', 'subdial', `circle data-subdial="${sd.index}" cx="${f(cx)}" cy="${f(cy)}" r="${f(rr)}"`, [cx - rr, cy - rr, cx + rr, cy + rr]);
   }
   if (c.complications.includes('openheart')) { const [px, py] = at(inner, turned(9) * 30); heart ??= [px, py]; features.push([px, py]); disc('movement', 'open-heart', px, py, a * 0.26 + 0.5); }
   if (c.datePos && d.dateWindow) { const dx = Math.min(c.movementD / 2 - 3.2, a - 3.2), [px, py] = g.dateAt ?? [dx, 0], k = d.datePosition === 'at-430' ? 0.6 : 0; bar('dial', 'date', 0, px - 2.3 - k, py - 2.05 - k, px + 2.3 + k, py + 2.05 + k); }
@@ -1758,10 +1759,7 @@ function drawTop(design, { crop = false, detail = 'full', parts = false, outer =
   // a crown at 12 means the movement is turned a quarter, and its subdials with it
   // a crown on the left means the movement is turned half a circle: what it drives changes side, and the date keeps its place on a disc printed for it
   const turned = (pos) => (movementTurn(d) ? ((pos + movementTurn(d) - 1) % 12) + 1 : pos); // knock-on effects
-  const occupied = new Set(c.subdials.map(turned));
-  if (c.datePos && d.dateWindow) occupied.add(dateHour(d));
-  for (const spot of [c.moon, c.gauge]) if (spot) occupied.add(turned(spot));
-  if (c.complications.includes('openheart')) occupied.add(turned(9));
+  const occupied = dialObstacles(d, x).hours; // the hours given up to a small dial, the date, the moon, the gauge or the open heart (hourmarks.js)
   const lowerGone = (deg) => arc && deg % 360 > 93 && deg % 360 < 267;
   for (let i = 0; i < 240; i++) {
     if (pave || lowerGone(i * 1.5) || (skel && d.chapterRing === 'none') || (d.dialArt === 'cloisonne' && i % 20)) continue;
@@ -1790,10 +1788,12 @@ function drawTop(design, { crop = false, detail = 'full', parts = false, outer =
   };
   const lumeDot = (r) => (flatMk ? `<circle r="${f(r)}" fill="${cutInk ?? lume ?? flatInk}"${cutInk ? '' : ` stroke="${flatInk}" stroke-width=".12"`}/>${cutInk ? `<path d="M ${f(-r * 0.7)} ${f(r * 0.7)} A ${f(r)} ${f(r)} 0 0 1 ${f(r * 0.7)} ${f(-r * 0.7)}" fill="none" stroke="#000" stroke-width=".24" opacity=".55"/>` : ''}` : lumeDotRaised(r));
   const lumeDotRaised = (r) => `<circle cx=".5" cy=".7" r="${f(r + 0.15)}" fill="#000" opacity=".12"/><circle cx=".22" cy=".3" r="${f(r)}" fill="#000" opacity=".38"/><circle r="${f(r)}" fill="${url('g')}"/><circle r="${f(r * 0.74)}" fill="${lume ?? '#f1efe8'}"/><circle cx="${f(-r * 0.2)}" cy="${f(-r * 0.24)}" r="${f(r * 0.24)}" fill="#fff" opacity=".65"/>`;
-  const jewelled = stone && d.gemSetting === 'indices';
   const flatInk = cutInk ?? TINT[d.markerColor] ?? (skel ? applied : ink);
   const lettered = ['arabic', 'arabic-raised', 'breguet', 'roman', 'hebrew'].includes(d.markers);
   const marks = []; // [clock angle, distance from centre, half size] of every index drawn, for the hit layer
+  const jewelled = stone && d.gemSetting === 'indices';
+  // hour numerals: where each stands and the one height they share come from hourmarks.js, which the 3D model reads too
+  const HL = lettered && !jewelled ? hourLayout(d, x, { ring: onRing ? { width: ringW } : null, pave, clear: skel, skip: [...fx.hours, ...(x.personal.marks.some((p) => p.ok && p.replaces12) ? [12] : []), ...Array.from({ length: 12 }, (_, h) => h || 12).filter((h) => lowerGone((h % 12) * 30))] }) : null;
   for (let h = 0; h < 12; h++) {
     if ((d.markers === 'none' && !jewelled) || (pave && !lettered)) continue;
     // on a skeleton the openworked seconds sit inside the ring, clear of the hours
@@ -1813,20 +1813,22 @@ function drawTop(design, { crop = false, detail = 'full', parts = false, outer =
       for (const t of [45, 135, 225, 315]) { const [p, q] = polar(gx, gy, r * 1.12, t); s += `<circle cx="${p}" cy="${q}" r="${f(r * 0.2)}" fill="${url('t')}" stroke="#000" stroke-opacity=".35" stroke-width=".05"/>`; }
     } else if (lettered) {
       const isRoman = d.markers === 'roman', hebrew = d.markers === 'hebrew', raised = (d.markers === 'arabic-raised' || (d.markers === 'arabic' && d.markerMake === 'applied')) && !flatMk, curly = d.markers === 'breguet';
-      let size = Math.min(reach * (isRoman ? 0.19 : raised ? 0.25 : hebrew ? 0.245 : curly ? 0.21 : 0.22), a * 0.25);
-      if (onRing) size = Math.min(ringW * (raised ? 0.86 : hebrew ? 0.82 : 0.76), isRoman ? a * 0.17 : a * 0.21);
-      const [tx, ty] = at(onRing ? ringAt - 0.1 : corner - (pave ? 1 : 1.55) - size * 0.55, deg);
-      const text = isRoman ? roman[h] : hebrew ? HEBREW[h] : h || 12;
-      marks.push([deg, onRing ? ringAt - 0.1 : corner - (pave ? 1 : 1.55) - size * 0.55, size * 0.62]);
-      const attrs = `font-size="${f(size)}" font-family="${hebrew ? HEBREW_SERIF : SERIF}" font-weight="${raised || hebrew ? 700 : 600}" style="font-variant-numeric:lining-nums" text-anchor="middle" dominant-baseline="central"${hebrew ? ' direction="rtl"' : ''}`;
+      const hm = HL.marks.find((q) => q.h === h);
+      if (!hm) continue; // left out whole: it would stand on a small dial, the date window or another feature
+      const size = HL.size, tx = f(hm.x), ty = f(hm.y), text = hm.text;
+      marks.push([deg, hm.r, size * 0.62]);
+      // figures sit on their baseline, so the height drawn is exactly the height the layout measured; Hebrew letters are centred
+      const PAINT = numeralPaint(d, { dark, skel, paleGround, pave, ink, cutInk });
+      const attrs = `font-size="${f(size)}" font-family="${hebrew ? HEBREW_SERIF : SERIF}" font-weight="${raised || hebrew ? 700 : 600}" style="font-variant-numeric:lining-nums" text-anchor="middle"${hebrew ? ' dominant-baseline="central" direction="rtl"' : ` dy="${f(HL.cap / 2)}"`} data-paint="${PAINT.hex}" data-metal="${PAINT.metal ? 1 : 0}" data-hour="${hm.hour}"`;
       const turn = isRoman ? ` transform="rotate(${deg > 90 && deg < 270 ? deg - 180 : deg} ${tx} ${ty})"` : '';
       // applied metal where the specification or the dial calls for it, printed enamel otherwise
-      const metalNumeral = !flatMk && (raised || d.markerColor === 'gilt' || d.markerColor === 'silver' || (d.markerColor === 'auto' && (skel ? !paleGround && d.chapterColor !== 'gilt' : gilt || dark || pave)));
+      const NP = numeralPaint(d, { dark, skel, paleGround, pave, ink, cutInk }), metalNumeral = NP.metal, numInk = NP.hex; // one colour rule with the 3D model (hourmarks.js)
       if (curly) {
-        if (metalNumeral) s += breguet(text, tx + 0.22, ty + 0.32, size, '#000').replace('<g ', '<g opacity=".5" ');
-        else if (pave) s += breguet(text, tx, ty, size * 1.08, '#fff');
-        s += breguet(text, tx, ty, size, metalNumeral ? applied : flatInk);
-        if (metalNumeral) s += breguet(text, tx - 0.06, ty - 0.08, size, mix(applied, '#ffffff', 0.55)).replace('<g ', '<g opacity=".55" ').replaceAll('stroke-width="2.35"', 'stroke-width=".7"').replaceAll('stroke-width="1.15"', 'stroke-width=".4"');
+        const bsize = HL.cap * 14.5 / 14; // the drawn figure is 14 units tall: exactly the height the layout measured, as in the 3D model
+        if (metalNumeral) s += breguet(text, tx + 0.22, ty + 0.32, bsize, '#000').replace('<g ', '<g opacity=".5" ');
+        else if (pave) s += breguet(text, tx, ty, bsize * 1.08, '#fff');
+        s += breguet(text, tx, ty, bsize, metalNumeral ? applied : numInk).replace('<g ', `<g data-hour="${hm.hour}" data-cap="${f(HL.cap)}" data-at="${tx} ${ty}" data-paint="${NP.hex}" data-metal="${NP.metal ? 1 : 0}" `);
+        if (metalNumeral) s += breguet(text, tx - 0.06, ty - 0.08, bsize, mix(applied, '#ffffff', 0.55)).replace('<g ', '<g opacity=".55" ').replaceAll('stroke-width="2.35"', 'stroke-width=".7"').replaceAll('stroke-width="1.15"', 'stroke-width=".4"');
       } else if (raised) {
         // tall applied numerals: a cast shadow, a dark side wall, a bright face
         s += `<g transform="translate(.55 .75)"><text x="${tx}" y="${ty}" fill="#000" opacity=".28" ${attrs}>${text}</text></g>`;
@@ -1834,7 +1836,7 @@ function drawTop(design, { crop = false, detail = 'full', parts = false, outer =
         s += `<text x="${tx}" y="${ty}" fill="${url('g')}" stroke="${mix(applied, '#ffffff', 0.45)}" stroke-width=".09" ${attrs}>${text}</text>`;
       } else {
         s += `<g transform="translate(.2 .28)"><text x="${tx}" y="${ty}" fill="#000" opacity="${metalNumeral ? 0.5 : 0.18}" ${attrs}${turn}>${text}</text></g>`;
-        s += `<text x="${tx}" y="${ty}" fill="${hebrew && metalNumeral ? mix(applied, '#ffffff', 0.45) : metalNumeral || pave ? url('g') : flatInk}" ${attrs}${turn}>${text}</text>`;
+        s += `<text x="${tx}" y="${ty}" fill="${hebrew && metalNumeral ? mix(applied, '#ffffff', 0.45) : metalNumeral || pave ? url('g') : numInk}" ${attrs}${turn}>${text}</text>`;
       }
       if (lume && d.markers === 'arabic' && !shaped && !skel) { const [p, q] = at(e - 1.9, deg); s += `<circle cx="${p}" cy="${q}" r=".26" fill="${lume}"/>`; }
     } else if (skel) {
@@ -1865,7 +1867,7 @@ function drawTop(design, { crop = false, detail = 'full', parts = false, outer =
   const print = (y, text, size, spacing = 0.18) => `<text x="0" y="${f(y)}" fill="${ink}" font-size="${f(size)}" letter-spacing="${spacing}" font-family="${SANS}" font-weight="400" text-anchor="middle" dominant-baseline="central" opacity=".82">${text}</text>`;
   const movementWord = { automatic: 'AUTOMATIC', manual: 'HAND WOUND', quartz: 'QUARTZ' }[c.type] ?? '';
   const ownAt6 = x.personal.marks.some((p) => p.ok && p.view === 'front' && p.y > 0 && p.place !== 'bezel'); // the client's mark takes the place of the house print
-  if (!skel && !pave && !occupied.has(6) && !ownAt6 && movementWord && d.quality !== 'standard') {
+  if (!skel && !pave && !occupied.has(6) && !ownAt6 && movementWord && d.quality !== 'standard' && !x.subdials.list.some((sd) => sd.y + sd.r > (shaped ? b : a) * 0.4 - 1.2 && sd.y - sd.r < (shaped ? b : a) * 0.4 + a * 0.11 + 1.2 && Math.abs(sd.x) - sd.r < a * 0.34)) {
     const y = (shaped ? b : a) * 0.4;
     // free design: each printed line can be removed or reworded on its own (details.js texts); the client's own wording goes in as a text node
     const own = (t, ...at) => (!t.text ? '' : t.edited ? print(at[0], '', ...at.slice(1)).replace('></text>', `${userAttr(t.text)}></text>`) : print(at[0], t.text, ...at.slice(1)));
@@ -1875,23 +1877,10 @@ function drawTop(design, { crop = false, detail = 'full', parts = false, outer =
 
   // ---------- features fixed by the calibre ----------
   const inner = Math.min(c.movementD / 2, a) * 0.56;
-  for (const pos of c.subdials) {
-    const spot = turned(pos);
-    const [px, py] = at(shaped && spot === 6 ? b * 0.52 : skel ? inner * 0.95 : inner, spot * 30), r = Math.min(a * (skel ? 0.2 : 0.27), inner * 0.62);
-    s += `<g transform="translate(${px} ${py})"><circle r="${f(r + 0.25)}" fill="none" stroke="${url('g')}" stroke-width="${skel ? 0.6 : 0.32}"/><circle r="${f(r)}" fill="${shade(dialBase, dark ? 0.06 : -0.06)}" opacity="${skel ? 0.35 : 1}"/>`;
-    for (let i = 3; i < 16 && !skel; i++) s += `<circle r="${f((r * i) / 17)}" fill="none" stroke="${i % 2 ? '#fff' : '#000'}" stroke-width=".09" opacity=".13"/>`;
-    s += `<circle r="${f(r - 0.25)}" fill="none" stroke="#000" stroke-width=".5" opacity=".22"/>`;
-    for (let i = 0; i < 60; i += r > 3 ? 1 : 5) s += `<path d="M 0 ${f(-r + 0.3)} v ${i % 15 ? (i % 5 ? 0.3 : 0.55) : 0.95}" transform="rotate(${i * 6})" stroke="${skel ? '#eee6d2' : ink}" stroke-width="${i % 5 ? 0.05 : 0.11}" opacity=".85"/>`;
-    // scales: the chronograph's 30-minute counter at 3, running seconds elsewhere
-    if (fine && r > 2.6 && !skel) {
-      const marks = c.complications.includes('chrono') && pos === 3 ? [30, 10, 20] : c.complications.includes('chrono') ? [60, 20, 40] : [60, 15, 30, 45];
-      marks.forEach((v, i) => {
-        const [tx, ty] = at(r * 0.56, (i * 360) / marks.length);
-        s += `<text x="${tx}" y="${ty}" fill="${ink}" font-size="${f(r * 0.23)}" font-family="${SANS}" text-anchor="middle" dominant-baseline="central" opacity=".85">${v}</text>`;
-      });
-    }
-    const turn = pos * 40 + 15, hc = d.handColor === 'black' && (dark || skel) ? '#eeeade' : tone;
-    s += `<g transform="translate(.22 .3) rotate(${turn})"><path d="M -.2 ${f(r * 0.25)} L 0 ${f(-r * 0.82)} L .2 ${f(r * 0.25)} Z" fill="#000" opacity=".35"/></g><g transform="rotate(${turn})"><path d="M -.24 ${f(r * 0.25)} L -.06 ${f(-r * 0.82)} H .06 L .24 ${f(r * 0.25)} Z" fill="${hc}"/></g><circle r=".55" fill="${url('g')}"/><circle r=".18" fill="#222"/></g>`;
+  // small dials: each with its own colour, finish, ring, scale and hand (subdials.js says where and how large, subdialart.js draws one)
+  {
+    const look = { dialBase, ink, tone: d.handColor === 'black' && (dark || skel) ? '#eeeade' : tone, gold: url('g'), skel, fine, shade, uid: u, reserve: c.reserve };
+    for (const sd of x.subdials.list) s += `<g transform="translate(${f(sd.x)} ${f(sd.y)})">${subdialArt(sd, look)}</g>`;
   }
   if (c.complications.includes('openheart')) {
     const [px, py] = at(inner, turned(9) * 30), r = a * 0.26;
@@ -1904,7 +1893,7 @@ function drawTop(design, { crop = false, detail = 'full', parts = false, outer =
     for (let t = 0; t < 360; t += 45) { const [p, q] = at(r * 0.68, t); s += `<circle cx="${p}" cy="${q}" r=".22" fill="#f0d596"/>`; }
     s += `<path d="M ${f(-r * 0.9)} ${f(-r * 0.15)} Q ${f(-r * 0.3)} ${f(-r * 0.4)} 0 ${f(-r * 0.1)} L 0 ${f(r * 0.12)} Q ${f(-r * 0.4)} ${f(-r * 0.1)} ${f(-r * 0.86)} ${f(r * 0.22)} Z" fill="#c7cad1" stroke="#55565c" stroke-width=".08"/><circle r="${f(r * 0.13)}" fill="#b02a4a" stroke="#e8cf8e" stroke-width=".18"/></g>`;
   }
-  if (c.moon) {
+  if (c.moon && !x.subdials.own) {
     // moon phase: a window with two shoulders, a night-blue disc turning behind it, a gold moon and stars
     const [px, py] = at(shaped ? b * 0.5 : inner, turned(c.moon) * 30), r = Math.min(a * 0.3, inner * 0.7), h = f(r / 2);
     const win = `M ${f(-r)} 0 A ${f(r)} ${f(r)} 0 0 1 ${f(r)} 0 A ${h} ${h} 0 0 0 0 0 A ${h} ${h} 0 0 0 ${f(-r)} 0 Z`;
@@ -1913,7 +1902,7 @@ function drawTop(design, { crop = false, detail = 'full', parts = false, outer =
     for (const [sx, sy, sr] of [[0.45, -0.62, 0.05], [0.68, -0.3, 0.04], [0.2, -0.84, 0.035], [-0.72, -0.28, 0.04], [0.5, -0.16, 0.03]]) s += `<circle cx="${f(r * sx)}" cy="${f(r * sy)}" r="${f(r * sr)}" fill="#f6e7b8"/>`;
     s += `</g><path d="${win}" fill="none" stroke="${url('g')}" stroke-width=".36" stroke-linejoin="round"/></g>`;
   }
-  if (c.gauge) {
+  if (c.gauge && !x.subdials.own) {
     // power reserve: an arc from empty to full, with a small hand
     const [px, py] = at(shaped ? b * 0.5 : inner, turned(c.gauge) * 30), r = Math.min(a * 0.26, inner * 0.62), gInk = skel ? '#eee6d2' : ink;
     const P = (rr, deg) => polar(0, 0, rr, deg).join(' ');

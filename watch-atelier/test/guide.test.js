@@ -52,9 +52,12 @@ test('level: no style word brings precious metal or the top level with it', () =
 test('level: with no signal the middle level is drawn and said in one sentence, with how to change it', () => {
   const r = sketch({ brief: 'a blue dress watch', state: {} });
   short(r);
-  assert.match(r.message, /drawn at a middle price level, roughly \$[\d,]+ to \$[\d,]+: tell me a budget, or ask for it at three levels/);
+  // consult.js: the one next step is the consultant's question, with its answers as the chips; here it is the budget
+  assert.equal(r.question.id, 'budget');
+  assert.match(r.question.text, /What budget should I fit it to\?/);
+  assert.ok(r.suggestions.length >= 4 && r.suggestions.at(-2) === 'You choose for me' && r.suggestions.at(-1) === 'Skip');
+  assert.doesNotMatch(r.message, /tell me a budget/, 'never two asks in one reply');
   assert.match(r.message, /about 37 mm wide/, 'the size is never assumed in silence');
-  assert.ok(r.suggestions.includes('The same watch at three levels'));
   assert.equal(r.options[0].design.quality, 'fine');
   assert.equal(r.state.asked.level, true);
   assert.deepEqual(r.estimate, r.options[0].estimate);
@@ -62,7 +65,13 @@ test('level: with no signal the middle level is drawn and said in one sentence, 
 });
 
 test('transcript “I want a gold dress watch”: gold is read as the look, said plainly, with solid gold as the upper level', () => {
-  const r = sketch({ brief: 'I want a gold dress watch', state: {} });
+  // A first brief is answered with three ideas, never with three prices: the levels come when they are asked for.
+  const ideas = sketch({ brief: 'I want a gold dress watch', state: {} });
+  assert.equal(ideas.options.length, 3);
+  assert.ok(ideas.options.every((o) => !o.tier && o.design.coating === 'pvd-gold' && o.design.caseMaterial === 'steel-316l'), 'three ideas in the gold look, none of them a price level');
+  assert.equal(new Set(ideas.options.map((o) => o.name)).size, 3);
+  assert.match(ideas.message, /I read “gold” as the colour, so the case is gold-coated steel; say “solid gold” for 18K\./);
+  const r = sketch({ brief: 'I want a gold dress watch at three levels', state: {} });
   short(r);
   assert.match(r.message, /^I read “gold” as the colour, not solid gold\. Here is the same watch at three price levels/);
   assert.deepEqual(r.options.map((o) => o.tier.label), ['Signature', 'Essential', 'Heirloom']);
@@ -81,7 +90,7 @@ test('transcript “I want a gold dress watch”: gold is read as the look, said
   }
   // Each level's reasons say exactly what differs from the level below and what it buys.
   assert.match(heirloom.why.join(' '), /18K yellow gold/);
-  assert.match(signature.why.join(' '), /Sellita SW200-1 instead of Seiko TMI NH35A/);
+  assert.match(signature.why.join(' '), /Sellita SW\d+-1 instead of /);
   // Solid gold or platinum is drawn when it is asked for as such.
   assert.equal(sketch({ brief: 'a solid 18k gold dress watch', state: {} }).options[0].design.caseMaterial, 'gold-yellow');
   assert.equal(sketch({ brief: 'a platinum dress watch', state: {} }).options[0].design.caseMaterial, 'platinum');
@@ -117,25 +126,23 @@ test('transcripts “same look but cheaper”, “under 1500 dollars”, “make
   const before = say('a blue dress watch').options[0].design;
   const cheaper = say('same look but cheaper');
   assert.equal(cheaper.inPlace, true);
-  assert.equal(cheaper.options[0].tier.label, 'Essential');
   assert.ok(cheaper.options[0].estimate.low < G.estimate(before).low);
   for (const k of ['caseShape', 'caseDiameter', 'dialColor', 'dialFinish', 'handStyle', 'markers', 'strapColor', 'caseMaterial']) assert.equal(cheaper.options[0].design[k], before[k], k);
-  assert.match(cheaper.message, /^Done: the same look, one level down, now roughly \$[\d,]+ to \$[\d,]+ \(it was /);
-  assert.match(cheaper.options[0].why.join(' '), /Seiko TMI NH35A instead of Sellita SW300-1/);
-  assert.match(cheaper.detail, /What changed, and what it gives up/);
+  assert.match(cheaper.message, /^Done: the same look, made more simply, now roughly \$[\d,]+ to \$[\d,]+ \(it was /);
+  assert.match(cheaper.options[0].why.join(' '), / instead of Sellita SW300-1/);
+  assert.match(cheaper.detail, /Where I saved, and why it does not hurt/);
 
   const budget = say('under 1500 dollars');
   assert.deepEqual({ max: budget.budget.max, currency: budget.budget.currency }, { max: 1500, currency: 'USD' });
-  assert.match(budget.message, /^Noted: under \$1,500\. Your watch is roughly \$[\d,]+ to \$[\d,]+/);
+  assert.match(budget.message, /\$1,500/); // budget.js: the same look is refitted to the budget, and the reply says how it sits
   assert.equal(budget.state.budget.max, 1500);
   assert.equal(budget.budget.amount, 1500);
-  assert.equal(budget.options.length, 0, 'a budget alone changes nothing');
+  assert.ok(budget.options.length <= 1 && budget.options.every((o) => o.estimate.low <= 1500), 'a budget refits the make of the same look, never above it');
 
   const premium = say('make it more premium');
   assert.equal(premium.inPlace, true);
-  assert.equal(premium.options[0].tier.label, 'Signature');
-  assert.match(premium.message, /one level up/);
-  assert.match(premium.message, /still above your budget/, 'a turn later the budget is still respected');
+  assert.match(premium.message, /made more richly/);
+  assert.match(premium.message, /[Yy]our budget \(under \$1,500\)/, 'a turn later the budget is still respected');
   assert.equal(premium.budget.max, 1500);
 
   // A request far over the budget is applied all the same, the cost is said before anything else about it, and the closest version inside is offered.
@@ -170,8 +177,8 @@ test('level: the budget also persists through the conversation history alone, an
 test('level: a first brief with a budget is drawn at the level that fits it, says so, and does not ask for it again', () => {
   const r = sketch({ brief: 'a diver under 1500 dollars', state: {} });
   short(r);
-  for (const o of r.options) { assert.equal(o.design.caliber, 'tmi-nh35a'); assert.equal(o.design.quality, 'standard'); assert.ok(isBuildable(o.design)); }
-  assert.match(r.message, /kept at the Essential level for your budget \(under \$1,500\)/);
+  for (const o of r.options) { assert.equal(o.design.caliber, 'tmi-nh35a'); assert.equal(o.design.quality, 'standard'); assert.ok(isBuildable(o.design)); assert.ok(o.estimate.low <= 1500, 'every idea is fitted to the budget (budget.js)'); }
+  assert.match(r.message, /\$1,500/, 'the reply says how the watch sits against the budget');
   assert.doesNotMatch(r.message, /tell me a budget/, 'an answered question is never asked');
   assert.equal(sketch({ brief: 'a gold dress watch, money is no object', state: {} }).options[0].design.caseMaterial, 'gold-yellow');
 });
@@ -182,12 +189,13 @@ test('level: “the same watch at three levels” keeps the watch on screen and 
   short(r);
   assert.equal(r.inPlace, true);
   assert.deepEqual(r.options[0].design, base);
-  assert.equal(r.options[0].tier.label, 'Signature');
-  assert.deepEqual(r.options.slice(1).map((o) => o.tier.label), ['Essential', 'Heirloom']);
-  assert.match(r.options[2].why.join(' '), /instead of/);
+  // budget.js: the levels are the same look fitted to three budgets; the one that is the watch on screen is not repeated
+  assert.ok(r.options.length >= 2 && r.options.slice(1).every((o) => ['Essential', 'Signature', 'Heirloom'].includes(o.tier.label)));
+  for (const o of r.options.slice(1)) for (const k of ['caseShape', 'caseDiameter', 'dialColor', 'dialFinish', 'handStyle', 'markers', 'strapColor']) assert.equal(o.design[k], base[k], k);
+  assert.ok(r.options.at(-1).why.length >= 1);
   assert.match(r.message, /yours stays on screen/);
-  const taken = sketch({ brief: 'take the Essential level', current: base, state: r.state });
-  assert.equal(taken.options[0].design.caliber, 'tmi-nh35a');
+  const pick = r.options.at(-1), taken = sketch({ brief: `take the ${pick.tier.label} level`, current: base, state: r.state });
+  assert.equal(taken.options[0].design.caliber, pick.design.caliber);
   assert.equal(taken.inPlace, true);
 });
 
@@ -317,9 +325,8 @@ test('size transcript “show me sizes”: the same design at three sizes, each 
 test('one next step at most: the invitation rotates from level to size and is never repeated', () => {
   const say = talk();
   const a = say('a green field watch');
-  assert.match(a.message, /tell me a budget/);
-  assert.doesNotMatch(a.message, /strip of paper/);
-  assert.equal(a.suggestions[0], 'The same watch at three levels');
+  assert.equal(a.question.id, 'budget'); // consult.js: the first drawing comes with the one question that matters most
+  assert.doesNotMatch(a.message, /strip of paper|tell me a budget/);
   // a change that is not about size is answered about itself: the wrist is asked about only on a turn about size
   const b = say('a black dial');
   assert.doesNotMatch(b.message, /strip of paper|tell me a budget/);

@@ -9,6 +9,7 @@ import { claspOf, dateHour, isElectric, METAL_BANDS, LEATHERS } from './catalog.
 import { normalizeKnock, deriveKnock, knockIssues } from './consequences.js'; // knock-on effects: where one part meets another
 import { buckleOf, buckleWidthOf } from './catalog.js';
 import { normalizeDetails, deriveDetails, validateDetails } from './details.js'; // free design: any colour, placed details, editable texts
+import { normalizeSubdials, subdialsOf, validateSubdials, readSubdials, serve, MODULE_MM } from './subdials.js'; // small dials: the dials inside the dial
 
 const round1 = (n) => Math.round(n * 10) / 10;
 const oneOf = (value, map, fallback) => (Object.hasOwn(map, value) ? value : fallback);
@@ -62,6 +63,7 @@ export function normalize(input = {}) {
   normalizePersonal(out, OTHER_HOUSES, source); // the client's own words and marks
   normalizeKnock(out); // knock-on effects: choices that only mean something beside another are dropped quietly
   normalizeDetails(out, OTHER_HOUSES, source); // free design: colours as exact codes, the details list, the edited texts
+  normalizeSubdials(out, source); // small dials: the list in its own form
   return out;
 }
 
@@ -90,6 +92,8 @@ export function derive(design) {
   const stack = [
     { key: 'back', label: 'Back', mm: (d.caseback === 'display' ? 1.8 : 1.2) + (d.waterResistance >= 200 ? 0.4 : 0) },
     { key: 'movement', label: 'Movement', mm: c.height },
+    // small dials: a layout no stock movement gives needs gearing under the dial, and that has a height
+    ...(d.subdials !== '' && serve(readSubdials(d.subdials), c, d).custom ? [{ key: 'module', label: 'Module under the dial', mm: MODULE_MM }] : []),
     { key: 'dial', label: 'Dial', mm: dialT },
     { key: 'hands', label: 'Hands', mm: round1(c.handStack + 0.2) },
     { key: 'bezel', label: 'Bezel', mm: BEZELS[d.bezel].height },
@@ -125,6 +129,7 @@ export function derive(design) {
   // buckle and clasp: what it is really made of, and the width it is made to (the strap's width where the two meet)
   derived.buckle = buckleOf(d); derived.buckleWidth = buckleWidthOf(d);
   Object.assign(derived, deriveKnock(d, derived)); // knock-on effects: the crown, the pushers and the room they take (crown, topExtra, overallLength)
+  derived.subdials = subdialsOf(d, derived); // small dials: each one measured on this watch, and whether the movement drives the layout
   derived.personal = derivePersonal(d, derived); // where the client's words and marks really go, and what fits
   derived.details = deriveDetails(d, derived); // free design: every placed detail, measured on this watch
   return derived;
@@ -325,6 +330,7 @@ export function validate(design) {
   if (x.thickness > 15) warn('thick', `At ${x.thickness} mm thick this will sit very tall on the wrist.`);
   everythingRules(d, x, { error, warn, info });
 
+  validateSubdials(d, x, { error, warn, info }); // small dials: only physics refuses (overlaps, the centre, the edge, the date window, a dial too small to read)
   validatePersonal(d, x, add);
   validateDetails(d, x, add, (issue) => issues.push(issue)); // free design: only physics refuses (walls, sizes, what a material lets a setter do)
   issues.push(...knockIssues(d, x, { slimmest: slimTool })); // knock-on effects: every place two parts meet (consequences.js)
@@ -396,8 +402,8 @@ function everythingRules(d, x, { error, warn, info }) {
     if (d.markers === 'none') warn('sandwich-none', 'With no markers there is nothing to cut through to the lower plate.', { markers: 'batons' }, 'Bar markers');
   }
   const hour = dateHour(d);
-  if (hour === 6 && (c.subdials.includes(6) || c.moon === 6)) error('date-6', `The ${c.name} already has a display at 6, so the date cannot sit there.`, { datePosition: 'at-3' }, 'Date at 3');
-  if (hour && (d.datePosition !== 'at-3' || d.dateDisc === 'matched')) info('date-disc', 'The date disc is printed specially for this position and colour: a custom part your watchmaker orders with the dial.');
+  if (hour === 6 && d.subdials === '' && (c.subdials.includes(6) || c.moon === 6)) error('date-6', `The ${c.name} already has a display at 6, so the date cannot sit there.`, { datePosition: 'at-3' }, 'Date at 3');
+  if (hour && (hour !== (c.dateAt ?? 3) || d.dateDisc === 'matched')) info('date-disc', 'The date disc is printed specially for this position and colour: a custom part your watchmaker orders with the dial.');
   // --- glow ---
   if (d.lumeDial === 'full') {
     if (d.lume === 'none') error('full-lume-none', 'A dial that glows all over needs a glow colour.', { lume: 'bgw9' }, 'Blue glow');

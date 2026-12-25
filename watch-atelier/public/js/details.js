@@ -306,7 +306,7 @@ export function deriveDetails(d, x) {
   const bShape = shaped ? d.caseShape : 'round';
   const bA = Math.min(a + bw, A - 0.4), bB = shaped ? Math.min(b + bw, B - 0.4) : bA;
   const crown = x.crown, skel = d.dialFinish === 'skeleton';
-  const occupied = new Set([...(x.caliber.subdials ?? [])]);
+  const occupied = new Set((x.subdials?.list ?? []).map((q) => Math.round(q.at)).filter(Boolean)); // small dials: the ones on this watch
   { const h = dateHour(d); if (h) occupied.add(Math.round(h)); for (const k of [x.caliber.moon, x.caliber.gauge]) if (k) occupied.add(k); if (x.caliber.complications.includes('openheart')) occupied.add(9); }
   return list.map((m, index) => {
     const p = { ...m, index, ok: true, why: '', items: [], n: 0, sizeMm: 0 };

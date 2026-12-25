@@ -1,4 +1,5 @@
 // Server-side designer on the Claude API. The prompt and the validation are shared with the browser.
+import { SHOWS, SUBDIAL_FINISH, SUBDIAL_HANDS, SUBDIALS_MAX, cleanSubdial } from '../public/js/subdials.js'; // small dials
 import Anthropic from '@anthropic-ai/sdk';
 import { OPTIONS, CALIBERS, CASE_MATERIALS, BEZELS, GEMS, GEM_SIZES, LUG_WIDTHS, WR } from '../public/js/catalog.js';
 import { MARK_OPTIONS } from '../public/js/catalog.js';
@@ -36,6 +37,9 @@ export function replySchema() {
     detailsAction: { type: 'string', enum: [KEEP, 'replace'] },
     details: { type: 'array', items: object({ kind: { type: 'string', enum: Object.keys(DETAIL_KINDS) }, host: { type: 'string', enum: Object.keys(DETAIL_HOSTS) }, shape: string, cut: string, material: string, colour: string, colour2: string, pattern: string, count: { type: 'number' }, size: { type: 'number' },
       figure: string, art: string, subject: string, technique: string, treatment: string, where: string, x: { type: 'number' }, y: { type: 'number' }, angle: { type: 'number' }, from: { type: 'number' }, to: { type: 'number' }, text: string }) },
+    // small dials (subdials.js): subdialsAction "keep" with subdials [] leaves them alone; "replace" gives the complete new list ([] removes them all)
+    subdialsAction: { type: 'string', enum: [KEEP, 'replace'] },
+    subdials: { type: 'array', items: object({ shows: { type: 'string', enum: Object.keys(SHOWS) }, at: { type: 'number' }, x: { type: 'number' }, y: { type: 'number' }, size: { type: 'number' }, colour: string, finish: { type: 'string', enum: Object.keys(SUBDIAL_FINISH) }, ring: string, print: string, hand: string, handStyle: { type: 'string', enum: Object.keys(SUBDIAL_HANDS) } }) },
     caseDiameter: { type: 'number' }, dateWindow: text(['yes', 'no']),
     thicknessTarget: { type: 'number' }, // 0 for no limit, else the thickest the client accepts, in mm
   });
@@ -43,13 +47,45 @@ export function replySchema() {
     message: string,
     applied: string,
     // "level" follows the same rule as the design: always present, with 0 for "not a level of the same look".
-    options: { type: 'array', items: object({ name: string, story: string, concept: string, why: { type: 'array', items: string }, level: { type: 'integer', enum: [0, 1, 2, 3] }, design }) },
+    options: { type: 'array', items: object({ name: string, story: string, special: string, cost: string, surprise: { type: 'boolean' }, concept: string, why: { type: 'array', items: string }, level: { type: 'integer', enum: [0, 1, 2, 3] }, design }) },
     suggestions: { type: 'array', items: string },
+    nextQuestion: string, // consult.js: the decision the model thinks matters most next, or ""; the engine checks it and owns the answers
   });
 }
 
-const REPLY_FORMAT = `Reply format. "message" is at most three short plain sentences, as described above: no opener, no lists, no repeating of what the option cards already show. "applied" says in plain words what you changed in options[0] of the client's own watch, and is "" when you changed nothing on it (a question, a blank page, or ideas only). "options" is [] or one to three entries (on a change, options[0] is their watch with exactly that change; on a first brief, three different directions), each with an evocative 2-3 word name, a one-sentence story, a "concept" (the idea and the motif that carries it), "why" (three or four concrete reasons for its choices), a "level" (0, or 1 Essential, 2 Signature, 3 Heirloom when the options are levels of the same look) and a design. "suggestions" is three short next things the client might say, ideally answers to your question.
-In each design give a value only for what differs from the current design (or, on a blank page, from a plain steel three-hand watch). Everywhere else use "keep" for names and dateWindow, 0 for numbers, "" for colours, and "keep" for engraving, engraving2, engraving3 and customWork ("" removes one). For the client's marks use marksAction "keep" with marks [] to leave them alone, or marksAction "replace" with the complete new list in marks ([] removes them all). The same for placed details: detailsAction "keep" with details [], or "replace" with the complete new list (the current ones you keep, plus yours). A tint is "#rrggbb", "" to keep, "none" to return to the catalogue colour. In texts give "keep" for a line you leave, "" to remove it, or its new wording.`;
+const DESIGN_FORMAT = '\u0000design\u0000';
+const REPLY_HEAD = `Reply format. "message" is at most three short plain sentences, as described above: no opener, no lists, no repeating of what the option cards already show. "applied" says in plain words what you changed in options[0] of the client's own watch, and is "" when you changed nothing on it (a question, a blank page, or ideas only). "options" is [] or one to three entries (on a change, options[0] is their watch with exactly that change; on a first brief, three different directions), each with an evocative 2-3 word name, a one-sentence story, "special" and "cost" (for an idea: what makes it special, and the one consequence of making it, one plain sentence each; "" otherwise), "surprise" (true only on the idea the client did not ask for), a "concept" (the idea and the motif that carries it), "why" (three or four concrete reasons for its choices), a "level" (0, or 1 Essential, 2 Signature, 3 Heirloom when the options are levels of the same look) and a design. "suggestions" is three short next things the client might say, ideally answers to your question.
+${DESIGN_FORMAT}`;
+const FULL_FORMAT = `In each design give a value only for what differs from the current design (or, on a blank page, from a plain steel three-hand watch). Everywhere else use "keep" for names and dateWindow, 0 for numbers, "" for colours, and "keep" for engraving, engraving2, engraving3 and customWork ("" removes one). For the client's marks use marksAction "keep" with marks [] to leave them alone, or marksAction "replace" with the complete new list in marks ([] removes them all). The same for placed details: detailsAction "keep" with details [], or "replace" with the complete new list (the current ones you keep, plus yours). A tint is "#rrggbb", "" to keep, "none" to return to the catalogue colour. In texts give "keep" for a line you leave, "" to remove it, or its new wording.`;
+
+// The short form of a design: only the fields that change, as a list. The full form spells every field of every option ("keep" a hundred times each),
+// and the time a reply takes is mostly the time it takes to write. What the list says is checked here against the full form's own values before it is used.
+const SHORT_FORMAT = `In each design, "set" lists ONLY the fields that differ from the current design (or, on a blank page, from a plain steel three-hand watch): one entry per field, {"field": its name, "value": the new value as text}. A catalogue choice is its exact name from the catalogue; a number is its digits ("40", "11.5"); dateWindow is "yes" or "no"; a colour is "#rrggbb"; a tint is "#rrggbb", or "none" to return to the catalogue colour; engraving, engraving2, engraving3 and customWork take their wording ("" removes one). Never list a field you leave as it is, and never list a field twice. For the client's marks use marksAction "keep" with marks [] to leave them alone, or marksAction "replace" with the complete new list in marks ([] removes them all). The same for placed details: detailsAction "keep" with details [], or "replace" with the complete new list (the current ones you keep, plus yours). In texts give "keep" for a line you leave, "" to remove it, or its new wording.`;
+const replyFormat = (short) => REPLY_HEAD.replace(DESIGN_FORMAT, short ? SHORT_FORMAT : FULL_FORMAT);
+const SCALAR = new Set(['string', 'number', 'integer']);
+/** The same reply with each design in the short form: every plain field moves into "set"; marks, details and the printed lines stay as they are. */
+export function shortSchema(full = replySchema()) {
+  const option = full.properties.options.items, design = option.properties.design;
+  const plain = Object.keys(design.properties).filter((k) => SCALAR.has(design.properties[k].type) && !/Action$/.test(k));
+  const kept = Object.fromEntries(Object.entries(design.properties).filter(([k]) => !plain.includes(k)));
+  return object({ ...full.properties, options: { type: 'array', items: object({ ...option.properties, design: object({ set: { type: 'array', items: object({ field: { type: 'string', enum: plain }, value: string }) }, ...kept }) }) } });
+}
+/** A short design back in the full form's terms. Whatever the full form would not have allowed (an unknown field, a value outside its list) is left out. */
+export function expandDesign(design, full = replySchema()) {
+  if (!design || typeof design !== 'object' || !Array.isArray(design.set)) return design;
+  const props = full.properties.options.items.properties.design.properties;
+  const { set, ...out } = design;
+  for (const entry of set.slice(0, 200)) {
+    const field = String(entry?.field ?? ''), spec = Object.hasOwn(props, field) ? props[field] : null;
+    if (!spec || !SCALAR.has(spec.type) || /Action$/.test(field) || typeof entry.value !== 'string') continue;
+    const raw = entry.value.trim();
+    if (spec.type === 'string') { if (!spec.enum || spec.enum.includes(raw)) out[field] = raw; continue; }
+    const n = Number(raw);
+    if (raw === '' || !Number.isFinite(n) || (spec.type === 'integer' && !Number.isInteger(n)) || (spec.enum && !spec.enum.includes(n))) continue;
+    out[field] = n;
+  }
+  return out;
+}
 
 /** Drop the "leave as it is" values so that only real changes remain. */
 function changes(design = {}) {
@@ -63,6 +99,10 @@ function changes(design = {}) {
     out.details = out.details.slice(0, 24).filter((m) => cleanDetail(m?.figure === 'custom' ? { ...m, art: cleanPath(m.art, 100) } : m));
   } else delete out.details;
   delete out.detailsAction;
+  // small dials: only entries the engine's own cleaning accepts; without "replace" the list is left alone
+  if (out.subdialsAction === 'replace' && Array.isArray(out.subdials)) out.subdials = out.subdials.map(cleanSubdial).filter(Boolean).slice(0, SUBDIALS_MAX);
+  else delete out.subdials;
+  if (out.subdialsAction === 'replace' && out.subdials) out.subdialsAction = 'replace'; else delete out.subdialsAction;
   if (out.texts && typeof out.texts === 'object') { out.texts = Object.fromEntries(Object.entries(out.texts).filter(([k, v]) => TEXT_IDS.includes(k) && typeof v === 'string' && v !== KEEP)); if (!Object.keys(out.texts).length) delete out.texts; } else delete out.texts;
   if (typeof out.dateWindow === 'string') out.dateWindow = out.dateWindow === 'yes';
   return out;
@@ -78,7 +118,8 @@ export function imageBlocks(images) {
   });
 }
 
-export function createDesigner(client = new Anthropic()) {
+export function createDesigner(client = new Anthropic(), { short = process.env.DESIGN_REPLY !== 'full', log = () => {} } = {}) {
+  let brief_ = short; // the short form of a design, until the service refuses its schema once: then the full form, as before
   /** `state` is what the last reply returned in its own `state` field, when the page stores it; without it the conversation itself is read. */
   return async function design(brief, current, history, locks, images, state) {
     const held = Array.isArray(locks) ? locks.map(String).slice(0, 10) : [];
@@ -94,24 +135,32 @@ export function createDesigner(client = new Anthropic()) {
     if (built) return applyLocks(built, base, held);
     const checked = feasibility(brief, base, held);
 
-    const request = {
+    const requestIn = (compact) => ({
       model: 'claude-opus-5-6',
       max_tokens: 16000,
       betas: ['server-side-fallback-2026-07-01'],
       fallbacks: 'default',
-      output_config: { effort: 'medium', format: { type: 'json_schema', schema: replySchema() } },
-      system: [{ type: 'text', text: `${instructions()}\n\n${REPLY_FORMAT}`, cache_control: { type: 'ephemeral' } }],
+      output_config: { effort: 'medium', format: { type: 'json_schema', schema: compact ? shortSchema() : replySchema() } },
+      system: [{ type: 'text', text: `${instructions()}\n\n${replyFormat(compact)}`, cache_control: { type: 'ephemeral' } }],
       messages: [{ role: 'user', content: [...photos, { type: 'text', text: requestText({ brief, current: base, history: turns, locks: held, imageCount: photos.length, state: known }) }] }],
-    };
-    let response = await client.beta.messages.create(request);
+    });
+    const started = Date.now();
+    let compact = brief_, request = requestIn(compact), response;
+    try { response = await client.beta.messages.create(request); } catch (err) {
+      if (!compact || !(err instanceof Anthropic.BadRequestError)) throw err;
+      brief_ = compact = false; request = requestIn(false); // the short schema was refused: the full one from here on
+      response = await client.beta.messages.create(request);
+    }
     if (response.stop_reason === 'schema_enforcement_failed') response = await client.beta.messages.create(request);
+    // what a reply cost in time and words, for whoever measures it: no brief, no design, no name
+    if (response.usage) log({ ms: Date.now() - started, form: compact ? 'short' : 'full', input: response.usage.input_tokens, cached: response.usage.cache_read_input_tokens ?? 0, written: response.usage.cache_creation_input_tokens ?? 0, output: response.usage.output_tokens });
     if (response.stop_reason === 'refusal') {
       return withFeasibility({ message: 'I cannot help with that request. Tell me about the watch you have in mind and I will draw it.', options: [], suggestions: SUGGESTIONS.slice(0, 3) }, checked);
     }
     if (response.stop_reason !== 'end_turn') throw new Error(`model stopped early: ${response.stop_reason}`);
 
     const reply = JSON.parse(response.content.filter((b) => b.type === 'text').at(-1)?.text);
-    if (Array.isArray(reply?.options)) reply.options = reply.options.map((o) => ({ ...o, design: changes(o?.design) }));
+    if (Array.isArray(reply?.options)) reply.options = reply.options.map((o) => ({ ...o, design: changes(compact ? expandDesign(o?.design) : o?.design) }));
     const out = withFeasibility(applyLocks(readReply(reply, base ?? normalize(), '', { words: brief, iterating: Boolean(base), history: turns, state: known }), base, held), checked);
     if (unread > 0) out.message += ' (A photo could not be read, so it was not used: please attach a JPEG, PNG or WebP under 2 MB, two at most.)';
     return out;

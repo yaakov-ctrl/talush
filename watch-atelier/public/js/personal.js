@@ -161,7 +161,7 @@ function frame(d, x) {
   const pave = d.gemSetting === 'pave' && d.gem !== 'none' && !skel;
   const numerals = ['arabic', 'arabic-raised', 'breguet', 'roman', 'hebrew'].includes(d.markers);
   const keep = d.markers === 'none' ? 0.9 : numerals ? 0.66 : 0.78; // the share of the dial inside the hour markers
-  return { A, B, a, b, c, shaped, skel, least, mm, display, plateR, windowR, ringBack: plateR - (windowR + 0.5), rr: least - 3.6, bA, bB, band, flankLength, hasRing, ringW: hasRing ? ringWidth(d, a, b) : 0, pave, keep, scale: clamp(a / 17.5, 0.75, 1.3), crownR: x.crown?.dia ? x.crown.dia / 2 : crownRadius(d), crownStyle: x.crown?.style ?? d.crownStyle };
+  return { subdials: x.subdials?.list ?? null, A, B, a, b, c, shaped, skel, least, mm, display, plateR, windowR, ringBack: plateR - (windowR + 0.5), rr: least - 3.6, bA, bB, band, flankLength, hasRing, ringW: hasRing ? ringWidth(d, a, b) : 0, pave, keep, scale: clamp(a / 17.5, 0.75, 1.3), crownR: x.crown?.dia ? x.crown.dia / 2 : crownRadius(d), crownStyle: x.crown?.style ?? d.crownStyle };
 }
 
 /** What stands on the dial already: sub-dials, an open heart, the date window and the hands' axis. */
@@ -169,7 +169,8 @@ function obstacles(d, f) {
   const { c, a, b, shaped, skel } = f, list = [{ x: 0, y: 0, r: 1.5, name: 'the centre of the hands' }];
   const turned = (pos) => (d.crownPosition === '12' && c.rotatable ? ((pos + 8) % 12) + 1 : pos);
   const inner = Math.min(c.movementD / 2, a) * 0.56;
-  for (const pos of c.subdials) {
+  if (f.subdials) for (const q of f.subdials) list.push({ x: q.x, y: q.y, r: q.r + 0.25, name: q.shows === 'seconds' ? 'the small seconds dial' : 'a small dial' });
+  else for (const pos of c.subdials) {
     const spot = turned(pos), [px, py] = at(shaped && spot === 6 ? b * 0.52 : skel ? inner * 0.95 : inner, spot * 30);
     list.push({ x: px, y: py, r: Math.min(a * (skel ? 0.2 : 0.27), inner * 0.62) + 0.25, name: c.complications.includes('chrono') ? 'a chronograph counter' : 'the small seconds dial' });
   }

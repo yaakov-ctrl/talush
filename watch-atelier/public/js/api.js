@@ -135,7 +135,7 @@ function serverBackend(serverAi, googleClientId, canVisualise) {
     // Photo: -> {id, url, angle, cached, left}. `url` is private to the signed-in user. `reference` is our drawing (PNG),
     // `model` a still of our 3D model from the same angle; `angle` is 'three-quarter', 'front', 'wrist' or 'back'.
     canVisualise,
-    visualise: async ({ design, reference, model, angle } = {}) => http('api/visualise', { design, reference, model, angle }),
+    visualise: async ({ design, reference, model, angle, auto } = {}) => http('api/visualise', { design, reference, model, angle, ...(auto && { auto }) }), // `auto`: the ticket for the one photo a round of ideas gets by itself -> {made, why?, url?}
     /** The photos already made of exactly this design: {photos:[{id, url, angle}], left}. Makes nothing. */
     photos: async (design) => http('api/visualise/find', { design }),
   };

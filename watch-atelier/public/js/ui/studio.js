@@ -7,19 +7,19 @@ import { personalisePanel, personaliseStart, wireMarkDrag, moveMark, personalise
 import { renderTop, PART_KEYS, partAnchor } from '../render.js';
 import { renderStrapFlat } from '../buckleart.js';
 import { estimate as estimateOf } from '../guide.js';
-import { buildPrompt, readReply, sketch, alternatives, applyLocks, undoReply, upgradeLocks } from '../designer.js';
+import { buildPrompt, readReply, sketch, alternatives, applyLocks, undoReply, upgradeLocks, localIdeas } from '../designer.js';
 import { MOODS, INSPIRATION, inspirationDesign, filterInspiration } from '../inspiration.js';
 import { $, el, svg, storage, statusLine, busyWhile, pageHead } from './dom.js';
 import { makerGallery } from './makergallery.js'; // maker gallery hook
 import { session, ready, backend, signIn, selection, designs } from './session.js';
 import { preparePhoto, isPhoto, toBlob, PHOTO_TYPES } from './photos.js';
 import { facts, checks } from './spec.js';
-import { photoPanel, downloadMenu } from './photoview.js'; // photo: the Photo tab and the Download menu
+import { photoPanel, downloadMenu, heroPhoto } from './photoview.js'; // photo: the Photo tab and the Download menu
 import { zoomView, zoomState, resetZoom, refreshFull, closeFull, zoomToBox } from './zoom.js';
 import { ground, flatPhoto } from './tint.js';
 import { mountHero } from './hero.js';
 import { watches } from '../market.js';
-import { properName, followName, versionNote, similarIdeas, bolderIdeas } from './catalogue.js';
+import { properName, followName, versionNote } from './catalogue.js';
 import { confirmDrawings, drawingTurn, useDrawing } from '../drawings.js'; // drawings: candidates first, placed only when chosen
 import { drawingsPanel, myDrawings } from './drawings.js';
 import { partPanel, whichPanel, choiceButtons, priceRange, partName, partNoun, partLabels, lockNames, isKept, lockIcon, OVERALL } from './parts.js';
@@ -263,11 +263,15 @@ function present(reply, { fresh = false, part = false, side = false } = {}) {
     ...(tierOf(o.tier) && { tier: tierOf(o.tier) }), ...(fitOf(o.fit) && { fit: fitOf(o.fit) }),
     ...(i === 0 && applied && { applied }),
     ...(typeof o.price === 'string' && { price: o.price.slice(0, 60) }), ...(typeof o.pick === 'string' && { pick: o.pick.slice(0, 400) }), // knock-on effects: what this way does to the price
+    // an idea as such: what makes it special, the one consequence of making it, and whether it is the one nobody asked for
+    ...(typeof o.special === 'string' && o.special.trim() && { special: o.special.trim().slice(0, 200) }), ...(typeof o.cost === 'string' && o.cost.trim() && { cost: o.cost.trim().slice(0, 240) }),
+    ...(o.surprise === true && { surprise: true, ...(typeof o.reason === 'string' && o.reason.trim() && { reason: o.reason.trim().slice(0, 200) }) }),
+    ...(Number.isInteger(reply.hero) && i === reply.hero && (!reply.inPlace || i > 0) && { hero: true }),
   })).filter((o, i, all) => all.findIndex((x) => same(x.design, o.design)) === i && !(side && same(o.design, current()))); // the same drawing twice is one idea
   // Their own watch keeps its name when only a detail changed.
   if (revised && ideas[0]) ideas[0].name = followName(revised.name, revised.design, ideas[0].design); // a name made from the watch follows the watch
   if ((part || reply.ask?.kind === 'drawing') && currentVersion()) for (const idea of ideas) idea.watch = currentVersion().name; // a drawing placed on the watch does not rename it
-  journey.suggestions = list(reply.suggestions, reply.ask?.kind === 'drawing' ? 4 : 3);
+  journey.suggestions = list(reply.suggestions, reply.question ? 7 : reply.ask?.kind === 'drawing' ? 4 : 3); // the consultant's question: its answers, “You choose for me” and “Skip”
   takeExtras(reply);
   // Asked for new ideas, the client must see one: an idea that repeats the watch already on screen is passed over.
   const differs = ideas.findIndex((o) => !same(o.design, current()));
@@ -277,13 +281,43 @@ function present(reply, { fresh = false, part = false, side = false } = {}) {
   const detail = typeof reply.detail === 'string' && reply.detail.trim() !== String(reply.message ?? '').trim() ? reply.detail.trim().slice(0, 4000) : ''; // the long text, folded under the short one
   // the client's own mark or words changed: the view that shows it comes up, zoomed in, and the reply says so
   const marked = reply.show != null && ideas.length && chosen === 0;
-  const unchanged = side && !reply.local && ideas.length ? ' Your watch on screen is unchanged: tap an idea at the side to try it.' : '';
-  say('house', marked ? (view3d() && !photoTab ? String(reply.message ?? '').replace(/Look at [^.]*\./, 'I turned the watch to show it to you.') : String(reply.message ?? '').replace(/(Look at [^.]*)\./, '$1: I zoomed in for you.')) : `${String(reply.message ?? '')}${unchanged}`, { proposed, applied, feasibility: verdictsOf(reply), note: reply.note, signin: reply.signin, detail });
+  const unchanged = side && !reply.local && ideas.length && !/unchanged|stays exactly as it is/i.test(String(reply.message ?? '')) ? ' Your watch on screen is unchanged: tap an idea at the side to try it.' : ''; // said once
+  say('house', marked ? (view3d() && !photoTab ? String(reply.message ?? '').replace(/Look at [^.]*\./, 'I turned the watch to show it to you.') : String(reply.message ?? '').replace(/(Look at [^.]*)\./, '$1: I zoomed in for you.')) : `${String(reply.message ?? '')}${unchanged}${typeof reply.question?.text === 'string' && reply.question.text ? `\n\n${reply.question.text.slice(0, 400)}` : ''}`, { proposed, applied, feasibility: verdictsOf(reply), note: reply.note, signin: reply.signin, detail });
   if (!ideas.length) { if (PART_KEYS.includes(reply.openPart) && currentVersion() && !journey.walk) sel = { key: reply.openPart }; return; } // buckle and clasp: "change the buckle" opens its panel
   journey.ideas = ideas;
+  heroShot(typeof reply.heroPhoto?.ticket === 'string' ? reply.heroPhoto.ticket : '');
   if (asking && !revised) return; // the cards wait in Ideas; tapping one applies it in place
   show(ideas[chosen]);
   if (marked) showMark(reply.show === 'back' ? 'back' : Number(reply.show));
+}
+
+// ---------- ideas: the three rounds a client can ask for, and the photo the boldest one gets ----------
+const heard = () => journey.log.filter((m) => m.who === 'me' && typeof m.text === 'string').map((m) => m.text).join(' ').slice(-1500);
+/** `brief` is what the designer is asked on the real site; `local` makes the round from the watch itself, in the demo and offline. */
+const ROUNDS = Object.fromEntries([['similar', 'Three subtle variations of this watch, keeping its character.'], ['bolder', 'A bolder, more daring take on this watch.'], ['surprise', 'Surprise me: three ideas for this watch that I did not ask for.']]
+  .map(([mode, brief]) => [mode, { mode, brief, local: (base) => localIdeas(base, mode, { state: journey.state, words: heard() }) }]));
+const ideaRoundOf = (mode) => ask(ROUNDS[mode].brief, [], { side: true, local: ROUNDS[mode].local, mode }); // the watch on screen stays; the ideas wait at the side
+const making = new WeakSet(); // ideas whose photo is being made now (never stored: a reload must not wait for a photo that is not coming)
+/**
+ * The boldest idea of a round gets a real photo by itself, on the real site, for a signed-in client, with the ticket the server gave for it.
+ * The card is a drawing at once; the photo joins it when it is ready, and when it cannot be made the card simply stays a drawing.
+ */
+function heroShot(ticket) {
+  const idea = (journey.ideas ?? []).find((o) => o.hero);
+  if (!idea || !ticket || !session.user || session.api?.mode !== 'server' || !session.api.canVisualise) return;
+  making.add(idea);
+  heroPhoto(session.api, idea.design, ticket).then((shot) => {
+    making.delete(idea);
+    if (shot?.url) idea.photo = { url: String(shot.url), show: true }; else idea.noPhoto = true;
+    if (!(journey.ideas ?? []).includes(idea)) return; // another round has come since
+    save();
+    redrawIdeas();
+  });
+}
+/** Only the Ideas column is drawn again: whatever the client is typing or looking at stays as it is. */
+function redrawIdeas() {
+  const old = document.querySelector('.workbench > .ideas');
+  if (old && currentVersion()) old.replaceWith(ideasColumn());
 }
 
 /** "undo" typed into the chat does what the Undo button does. */
@@ -331,7 +365,7 @@ function resumeAfterSignIn() {
     if (!current()) return;
     if (then.personalise) return openPersonalise(then.personalise === true ? null : then.personalise);
     if (then.part && PART_KEYS.includes(then.part)) return openPart(then.part);
-    if (then.ideas) return ask(then.ideas === 'bolder' ? 'A bolder, more daring take on this watch.' : 'Three subtle variations of this watch, keeping its character.', [], { side: true, local: then.ideas === 'bolder' ? bolderIdeas : similarIdeas });
+    if (then.ideas) return ideaRoundOf(Object.hasOwn(ROUNDS, then.ideas) ? then.ideas : 'similar');
     const idea = Number.isInteger(then.idea) ? (journey.ideas ?? [])[then.idea] : null;
     if (idea) { show(idea); save(); drawStudio(); }
   });
@@ -341,7 +375,7 @@ export const forgetIntent = () => storage.set(THEN, null);
 
 async function ask(brief, photos = [], options = {}) {
   if (busy) return;
-  if (askToSignIn({ brief, ...(options.side && { ideas: options.local === bolderIdeas ? 'bolder' : 'similar', brief: undefined }) })) return;
+  if (askToSignIn({ brief, ...(options.side && { ideas: options.mode ?? 'similar', brief: undefined }) })) return;
   if (!photos.length && typedUndo(brief)) return;
   const mine = (busy = new AbortController());
   if (photos.length) journey.reference = photos[0].full;
@@ -942,6 +976,7 @@ function wireParts(box, picture, d) {
     if (!shape) { if (sel && !journey.walk) closePart({ focus: false }); return; }
     const key = shape.dataset.part, FINE = ['dial', 'markers', 'hands'];
     if (journey.walk) return walkTo(PART_KEYS.indexOf(key));
+    if (shape.dataset.subdial != null) { for (const o of [...panelOpen]) if (String(o).startsWith('sd:')) panelOpen.delete(o); panelOpen.add(`sd:${shape.dataset.subdial}`); return openPart('dial'); } // small dials: a click on one opens it in the Dial panel
     if (at.touch && FINE.includes(key)) return openPart(null, { which: FINE }); // small targets under a finger: ask which
     openPart(key);
   };
@@ -982,6 +1017,7 @@ function wire3d(node) {
       if (!key) { if (sel && !journey.walk) closePart({ focus: false }); return; }
       const FINE = ['dial', 'markers', 'hands'];
       if (journey.walk) return walkTo(PART_KEYS.indexOf(key));
+      if (at?.subdial != null) { for (const o of [...panelOpen]) if (String(o).startsWith('sd:')) panelOpen.delete(o); panelOpen.add(`sd:${at.subdial}`); return openPart('dial'); } // small dials: a click on one in 3D opens it, as in the Front view
       if (at?.touch && FINE.includes(key)) return openPart(null, { which: FINE }); // small targets under a finger: ask which
       openPart(key);
     },
@@ -1183,22 +1219,39 @@ function watchView(d) {
 const ideaFacts = (o) => [o.tier && [o.tier.label, priceRange(o.tier.estimate)].filter(Boolean).join(' · '),
   o.fit && [o.fit.diameter && `${o.fit.diameter} mm`, o.fit.thickness && `${o.fit.thickness} mm thick`, o.fit.wristMin && o.fit.wristMax && `fits ${o.fit.wristMin} to ${o.fit.wristMax} cm wrists`].filter(Boolean).join(', ')].filter(Boolean);
 
-/** Ideas: the watch on screen and other takes on it. Similar and Bolder draw three new ones; tapping a card tries it, Undo returns. */
+/** Ideas: the watch on screen and other takes on it. Similar, Bolder and Surprise me draw three new ones; "Try it" puts one on the client's own watch, Undo returns. */
 function ideasColumn() {
   const version = currentVersion();
   const ideas = journey.ideas ?? [];
   const cards = ideas.some((o) => same(o.design, current())) ? ideas : [{ name: ideas.some((o) => o.name === version.name) ? 'Your watch now' : version.name /* never two cards with one name */, story: '', design: version.design, tier: version.tier, fit: version.fit }, ...ideas];
-  const fresh = (brief, local) => ask(brief, [], { side: true, local }); // the watch on screen stays; the ideas wait here
   return el('aside', { class: 'ideas', 'aria-label': 'Ideas' },
     el('h3', {}, 'Ideas'),
     el('div', { class: 'ideas-actions' },
-      el('button', { type: 'button', class: 'btn small', title: 'Three close variations of this watch, shown here. Your watch stays as it is.', onclick: () => fresh('Three subtle variations of this watch, keeping its character.', similarIdeas) }, 'Similar ideas'),
-      el('button', { type: 'button', class: 'btn small', title: 'Three more daring takes on this watch, shown here. Your watch stays as it is.', onclick: () => fresh('A bolder, more daring take on this watch.', bolderIdeas) }, 'Bolder ideas')),
+      el('button', { type: 'button', class: 'btn small', title: 'Three close variations of this watch, shown here. Your watch stays as it is.', onclick: () => ideaRoundOf('similar') }, 'Similar'),
+      el('button', { type: 'button', class: 'btn small', title: 'Three more daring takes on this watch, shown here. Your watch stays as it is.', onclick: () => ideaRoundOf('bolder') }, 'Bolder'),
+      el('button', { type: 'button', class: 'btn small ideas-surprise', title: 'Three ideas you did not ask for, each from something your watch or your words gave away. Your watch stays as it is.', onclick: () => ideaRoundOf('surprise') }, 'Surprise me')),
     el('div', { class: 'ideas-list' }, cards.map((o) => {
-      const on = same(o.design, current()), facts = o.price ? [o.price] : ideaFacts(o);
-      return el('button', { type: 'button', class: `idea${o.pick ? ' idea--drawing' : ''}`, 'aria-pressed': String(on), title: o.concept || o.story || o.name, onclick: () => { if (!on) { show(o); if (o.pick) { say('house', o.pick); journey.state = { ...journey.state, ask: null, last: { kind: 'drawing' } }; journey.suggestions = ['Make it bigger', 'Move it lower', 'Engraved instead']; } save(); drawStudio(); } } },
-        tile(o.design), el('span', { class: 'idea-text' }, el('strong', {}, o.name), o.story && el('span', { class: 'idea-story' }, o.story),
-          facts.map((t) => el('span', { class: 'idea-facts' }, t)), el('span', { class: 'idea-state' }, on ? 'On screen' : o.pick ? 'Use this one' : 'Try it')));
+      const on = same(o.design, current()), facts = o.price ? [o.price] : o.special ? ideaFacts({ tier: o.tier }) : ideaFacts(o); // an idea speaks for itself: its size is the watch's own
+      const tryIt = () => { if (on) return; show(o); if (o.pick) { say('house', o.pick); journey.state = { ...journey.state, ask: null, last: { kind: 'drawing' } }; journey.suggestions = ['Make it bigger', 'Move it lower', 'Engraved instead']; } save(); drawStudio(); };
+      const photo = o.photo?.url && o.photo.show !== false;
+      // what would change on the client's own watch, in plain words: the part and what it becomes
+      const moves = on ? [] : (o.changes ?? []).filter((c) => c.label && c.to).slice(0, 7).map((c) => `${String(c.label).charAt(0).toUpperCase()}${String(c.label).slice(1)}: ${c.to}`);
+      const flip = o.photo?.url && el('button', { type: 'button', class: 'idea-flip', 'aria-pressed': String(photo), onclick: () => { o.photo.show = !photo; save(); redrawIdeas(); } }, photo ? 'Show the drawing' : 'Show the photo');
+      return el('div', { class: `idea${o.pick ? ' idea--drawing' : ''}${on ? ' idea--on' : ''}${on && cards.length > 1 && cards.some((x) => x.special) ? ' idea--own' : ''}${o.special ? ' idea--concept' : ''}${o.surprise ? ' idea--surprise' : ''}` },
+        el('button', { type: 'button', class: 'idea-main', 'aria-pressed': String(on), title: on ? `${o.name} is on screen` : `Try ${o.name} on your watch`, onclick: tryIt },
+          photo ? el('span', { class: 'tile tile--photo' }, el('img', { src: o.photo.url, alt: `A photo of ${o.name}`, loading: 'lazy', decoding: 'async', onerror: () => { delete o.photo; save(); redrawIdeas(); } })) : tile(o.design),
+          el('span', { class: 'idea-text' },
+            o.surprise && el('span', { class: 'idea-tag' }, 'A surprise'),
+            el('strong', {}, o.name), o.story && el('span', { class: 'idea-story' }, o.story),
+            facts.map((t) => el('span', { class: 'idea-facts' }, t)), el('span', { class: 'idea-state' }, on ? 'On screen' : o.pick ? 'Use this one' : 'Try it'))),
+        (o.special || o.reason || moves.length || o.cost || making.has(o) || flip) && el('div', { class: 'idea-more' },
+          o.reason && el('p', { class: 'idea-reason' }, o.reason),
+          o.special && el('p', { class: 'idea-special' }, o.special),
+          (moves.length || o.cost) && el('details', { class: 'idea-changes' }, el('summary', {}, moves.length ? `What changes (${moves.length})` : 'What it asks of you'),
+            moves.length > 0 && el('ul', {}, moves.map((t) => el('li', {}, t))),
+            o.cost && el('p', { class: 'idea-cost' }, o.cost)),
+          making.has(o) && el('p', { class: 'idea-making', role: 'status' }, 'Making a photo of this idea…'),
+          flip));
     })));
 }
 
@@ -1427,7 +1480,7 @@ export function drawStudio() {
   resumeAfterSignIn();
   upgradeVersionNotes();
   const chips = busy ? [] : journey.suggestions.length ? journey.suggestions : current() ? NEXT : PROMPTS;
-  $('suggestions').replaceChildren(...chips.map((t) => el('button', { class: 'chip', type: 'button', title: 'Send this to the designer', onclick: () => ask(t) }, t)));
+  $('suggestions').replaceChildren(...chips.map((t) => el('button', { class: 'chip', type: 'button', title: 'Send this to the designer', onclick: () => ask(t) }, ...(t.includes(' · ') ? [el('strong', {}, t.split(' · ')[0]), el('small', {}, t.split(' · ').slice(1).join(' · '))] : [t]))));
   $('suggestions').hidden = !chips.length;
   if (journey.scope && !PART_KEYS.includes(journey.scope)) journey.scope = null;
   const about = current() ? journey.scope : null;

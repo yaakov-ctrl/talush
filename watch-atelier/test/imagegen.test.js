@@ -117,6 +117,7 @@ const UNSEEN = {
 const OTHER = {
   wrist: [19], caseDiameter: [42], waterResistance: [30, 200], gemSize: [2], dialColor: ['#6e1f28'], strapColor: ['#1f3150'], lugWidth: [22], dateWindow: [false],
   engraving: ['For Dana'], engraving2: ['2026'], engraving3: ['Always'],
+  subdials: [JSON.stringify([{ shows: 'minutes30', at: 3, colour: '#101114' }, { shows: 'seconds', at: 9, colour: '#101114' }])], // small dials
   marks: [marksOf({ kind: 'text', text: 'DK', place: 'dial6' })], markImage: [DOT_PNG],
   details: [detailsOf({ kind: 'figure', host: 'dial', figure: 'lion' })], texts: [JSON.stringify({ dialMovement: '' })],
   ...Object.fromEntries(TINT_FIELDS.map((k) => [k, [PURPLE]])),
@@ -300,7 +301,7 @@ test('marks, the note to the watchmaker, and the shape of the prompt', () => {
     assert.match(prompt, /No substitutions: never replace a listed choice with what a conventional watch would usually have/);
   }
   assert.ok(promptOf({}).length < 4000, 'a plain watch stays a short prompt');
-  assert.ok(PROMPT_VERSION >= 3, 'pictures made from the older wording are made again');
+  assert.ok(PROMPT_VERSION >= 4, 'pictures made from the older wording are made again');
   assert.notEqual(designKey({ handTint: PURPLE }), designKey({}));
   assert.notEqual(designKey({ details: detailsOf({ kind: 'figure', host: 'dial', figure: 'lion' }) }), designKey({}));
   assert.notEqual(designKey({ texts: JSON.stringify({ dialMovement: '' }) }), designKey({}));
@@ -463,4 +464,18 @@ test('without a key the route says so, and the demo offers nothing', async (t) =
   const demo = await createBackend();
   assert.equal(demo.canVisualise, false);
   await assert.rejects(demo.visualise({ design: {} }), /demo/);
+});
+
+test('small dials: the photograph is told each one, with its place, colour, finish, scale and hand, and how many there are', () => {
+  const tri = buildImagePrompt({ ...DEFAULT_DESIGN, caliber: 'sellita-sw510', subdials: JSON.stringify([{ shows: 'minutes30', at: 3, colour: '#101114', hand: '#d2232a' }, { shows: 'hours12', at: 6, colour: '#101114' }, { shows: 'seconds', at: 9, colour: '#101114', finish: 'flat', ring: 'none' }]) });
+  assert.match(tri, /Sub-dial at 3 o'clock \(.*minute.*\): a small round register about \d+% of the dial's width, solid black \(#101114\), sunk below the dial with fine concentric grooves/i);
+  assert.match(tri, /30-minute scale/);
+  assert.match(tri, /Sub-dial at 6 o'clock[^\n]*12-hour scale/);
+  assert.match(tri, /Sub-dial at 9 o'clock[^\n]*printed flat on the dial, no ring round it, a 60-second scale/);
+  assert.match(tri, /hand in red \(#d2232a\)/);
+  assert.match(tri, /Exactly 3 sub-dials on the dial, no more and no fewer, and two round push-buttons/);
+  // a layout the movement has by itself is described from the same list; a dial with none says nothing of them
+  assert.match(buildImagePrompt({ ...DEFAULT_DESIGN, caliber: 'sellita-sw510' }), /Exactly 3 sub-dials/);
+  assert.doesNotMatch(buildImagePrompt({ ...DEFAULT_DESIGN }), /Sub-dial/);
+  assert.notEqual(designKey({ ...DEFAULT_DESIGN, caliber: 'sellita-sw510' }, 'm'), designKey({ ...DEFAULT_DESIGN, caliber: 'sellita-sw510', subdials: JSON.stringify([{ shows: 'minutes30', at: 3 }, { shows: 'seconds', at: 9 }]) }, 'm'));
 });

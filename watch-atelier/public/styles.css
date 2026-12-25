@@ -114,6 +114,7 @@ nav a.nav-user { display: inline-block; line-height: 44px; color: var(--ink); ma
 .quiet:disabled { opacity: .4; cursor: not-allowed; }
 .chip { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 44px; min-width: 44px; padding: var(--s1) var(--s4); font: 500 14.5px/1.3 var(--sans); background: var(--surface); color: var(--ink); border: 1px solid var(--hair); border-radius: var(--r-pill); cursor: pointer; transition: border-color var(--fast), background-color var(--fast); }
 .chip:hover:not(:disabled) { border-color: var(--edge); }
+.chip strong { font-weight: 600; } .chip small { font-size: 12.5px; opacity: .75; text-align: start; } .chip:has(small) { flex-direction: column; align-items: flex-start; gap: 0; padding-block: var(--s2); text-align: start; max-width: 100%; }
 .chip[disabled] { opacity: .4; cursor: not-allowed; }
 .chip[aria-pressed=true], .chip[aria-checked=true] { background: var(--main); border-color: var(--main); color: var(--on-main); }
 .chips { display: flex; flex-wrap: wrap; gap: var(--s2); }
@@ -384,20 +385,43 @@ body.resizing { user-select: none; cursor: col-resize; }
 .ideas { display: flex; flex-direction: column; gap: var(--s3); }
 .ideas h3 { min-height: 28px; display: flex; align-items: center; }
 .ideas-actions { display: grid; grid-template-columns: 1fr 1fr; gap: var(--s2); }
+.ideas-actions .ideas-surprise { grid-column: 1 / -1; border-color: var(--pop-ink); color: var(--pop-ink); }
 .ideas-actions .btn { padding-inline: var(--s2); min-width: 0; font-size: 14px; }
 .ideas-list { display: grid; gap: var(--s2); }
-.idea { display: grid; grid-template-columns: 104px minmax(0, 1fr); gap: var(--s3); align-items: center; padding: var(--s2); text-align: left; background: var(--surface); border: 1px solid var(--hair); border-radius: 22px; color: var(--soft); font: 400 13.5px/1.35 var(--sans); cursor: pointer; transition: border-color var(--mid), transform var(--slide) var(--ease), box-shadow var(--slide); }
+.idea { display: flex; flex-direction: column; min-width: 0; background: var(--surface); border: 1px solid var(--hair); border-radius: 22px; color: var(--soft); font: 400 13.5px/1.35 var(--sans); transition: border-color var(--mid), transform var(--slide) var(--ease), box-shadow var(--slide); }
 .idea:hover { border-color: var(--edge); }
-.idea:not([aria-pressed=true]):hover { transform: translateY(-2px); box-shadow: var(--lift); }
-.idea[aria-pressed=true] { border-color: var(--main); box-shadow: inset 0 0 0 1px var(--main); cursor: default; }
+.idea:not(.idea--on):hover { transform: translateY(-2px); box-shadow: var(--lift); }
+.idea--on { border-color: var(--main); box-shadow: inset 0 0 0 1px var(--main); }
+.idea-main { display: grid; grid-template-columns: 104px minmax(0, 1fr); gap: var(--s3); align-items: center; width: 100%; padding: var(--s2); text-align: left; background: none; border: 0; border-radius: inherit; color: inherit; font: inherit; cursor: pointer; }
+.idea-main[aria-pressed=true] { cursor: default; }
 .idea .tile { display: block; width: 104px; height: 128px; border-radius: var(--r3); overflow: hidden; }
 .idea svg { display: block; width: 100%; height: 100%; filter: var(--shade-1); }
+.idea .tile--photo img { display: block; width: 100%; height: 100%; object-fit: cover; }
+/* beside a round of ideas, the watch on screen is a small reminder, not a fourth card */
+.idea.idea--own .idea-main { grid-template-columns: 52px minmax(0, 1fr); padding-block: 6px; }
+.idea.idea--own .tile { width: 52px; height: 64px; border-radius: 12px; }
+.idea--own .idea-story, .idea--own .idea-facts, .idea--own .idea-more { display: none; }
+.idea--concept .tile svg { transform: scale(1.32); transform-origin: 50% 50%; } /* an idea is seen in the watch head: closer in, the strap still in view */
 .idea-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .idea strong { font: 650 15px/1.2 var(--sans); color: var(--ink); overflow-wrap: anywhere; }
-.idea-story { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.idea-story { overflow-wrap: anywhere; }
 .idea-facts { color: var(--ink); font-size: 13px; }
 .idea-state { font-size: 13px; font-weight: 600; color: var(--main); }
-.idea:not([aria-pressed=true]) .idea-state { color: var(--pop-ink); }
+.idea:not(.idea--on) .idea-state { color: var(--pop-ink); }
+.idea-tag { align-self: flex-start; font-size: 11px; font-weight: 650; letter-spacing: .06em; text-transform: uppercase; color: var(--pop-ink); }
+.idea-more { display: flex; flex-direction: column; gap: 6px; padding: 0 var(--s3) var(--s3); min-width: 0; }
+.idea-more p { margin: 0; overflow-wrap: anywhere; }
+.idea-special { color: var(--ink); }
+.idea-reason { font-style: italic; }
+.idea-changes summary { cursor: pointer; font-weight: 600; color: var(--ink); min-height: 24px; }
+.idea-changes ul { margin: 6px 0 0; padding-left: 18px; display: grid; gap: 2px; }
+.idea-changes li { overflow-wrap: anywhere; }
+.idea-cost { margin-top: 6px !important; padding-top: 6px; border-top: 1px solid var(--hair); }
+.idea-making { color: var(--soft); font-size: 13px; }
+.idea-making::before { content: ''; display: inline-block; width: 8px; height: 8px; margin-right: 8px; border-radius: 50%; background: var(--pop-ink); animation: idea-pulse 1.4s ease-in-out infinite; }
+@keyframes idea-pulse { 0%, 100% { opacity: .25; } 50% { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .idea-making::before { animation: none; } }
+.idea-flip { align-self: flex-start; padding: 4px 0; background: none; border: 0; color: var(--pop-ink); font: 600 13px/1.3 var(--sans); cursor: pointer; text-decoration: underline; text-underline-offset: 3px; min-height: 28px; }
 .ideas-empty { margin: 0; font-size: 14px; color: var(--soft); }
 
 /* ---------- the part panel: every choice for one part ---------- */
@@ -1196,7 +1220,7 @@ button.build { cursor: pointer; }
 .workbench--panel .ideas-actions { display: flex; justify-content: flex-end; }
 .workbench--panel .ideas-list, .workbench--panel .ideas-empty { grid-column: 1 / -1; }
 .workbench--panel .ideas-list { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(208px, 1fr); overflow-x: auto; padding: 2px 2px var(--s2); scrollbar-width: thin; scrollbar-color: var(--hair) transparent; }
-.workbench--panel .idea { grid-template-columns: 72px minmax(0, 1fr); }
+.workbench--panel .idea-main { grid-template-columns: 72px minmax(0, 1fr); }
 .workbench--panel .idea .tile { width: 72px; height: 92px; }
 .workbench--panel .viewer .build { top: calc(var(--s2) + 52px); }
 
@@ -1214,7 +1238,8 @@ button.build { cursor: pointer; }
   .walk-start { margin-left: 0; }
   /* the ideas: even cards in a row; more than fit scroll, and the scrollbar says so */
   .ideas-list { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(208px, 1fr); scrollbar-width: thin; scrollbar-color: var(--hair) transparent; scroll-snap-type: x proximity; }
-  .idea { width: auto; grid-template-columns: 72px minmax(0, 1fr); scroll-snap-align: start; }
+  .idea { width: auto; scroll-snap-align: start; }
+  .idea-main { grid-template-columns: 72px minmax(0, 1fr); }
   .idea .tile { width: 72px; height: 92px; }
   .part-hint { top: auto; bottom: 58px; } /* clear of the Look and Change switch on a narrow stage */
 }

@@ -163,7 +163,7 @@ export function estimate(design) {
 }
 
 // Rough conversion, only so that a budget in another currency can be compared; the ranges are far wider than any rate moves.
-const USD_PER = { USD: 1, EUR: 1.1, GBP: 1.3, CHF: 1.15, ILS: 0.28 };
+export const USD_PER = { USD: 1, EUR: 1.1, GBP: 1.3, CHF: 1.15, ILS: 0.28 };
 const SYMBOL = { USD: '$', EUR: '€', GBP: '£', CHF: 'CHF ', ILS: '₪' };
 export const money = (n, currency = 'USD') => `${n < 0 ? '−' : ''}${SYMBOL[currency] ?? '$'}${Math.abs(Math.round(n)).toLocaleString('en-US')}`;
 /** The estimate as { low, high, currency } in the client's currency. */
@@ -720,7 +720,7 @@ export function stepText(step, state = {}) {
 }
 
 export const BUILD = {
-  start: /\b(what(’|')?s next|what next|what now|next step|break (it|this|the watch) down|(choose|pick|decide|go through|walk( me)? through) (the |each |every |all the )?(components?|parts|materials)|component by component|part by part|how (is|will|would) it (be )?(made|built)|decide how it is made|start the build|let(’|')?s build|the details now)/,
+  start: /\b(what(’|')?s next|what next|what now|next step|break (it|this|the watch) down|(choose|pick|decide|go through|walk( me)? through) (the |each |every |all the )?(components?|parts|materials)|component by component|part by part|how (is|will|would) it (be )?(made|built)|decide how it is made|start the build|let(’|')?s build|the details now|ask me everything|ask (me )?(about )?every (detail|part)|every question)/,
   happy: /\b(i (really |do )?(like|love) (it|this|that)\b|love it\b|(it(’|')?s|that(’|')?s|this is|looks?) (perfect|great|beautiful|good|lovely|amazing|wonderful|exactly (it|right|what i wanted))|happy with (it|this|that|the (design|look|watch))|that(’|')?s (it|the one)\b|i(’|')?m happy\b)|^(perfect|great|beautiful|lovely)\b/,
   keep: /^\s*(keep|keep (it|this|that)( as (it )?is)?|as (it )?is|leave it( as (it )?is)?|no change|fine as (it )?is|next|continue|go on|move on|carry on|ok(ay)?|yes|good|fine)[\s.!]*$/,
   skip: /^\s*(skip( it| this| that)?|later|pass|not now|come back to (it|this)( later)?|i don(’|')?t know( yet)?|not sure)[\s.!]*$/,
@@ -759,10 +759,12 @@ export function summary(design, state, keys = Object.keys(PART_LABEL)) {
 // ---------- what is known about the client, carried from turn to turn ----------
 const blank = () => ({ budget: null, wrist: null, asked: { level: false, size: false, build: false }, build: { at: null, done: {} } });
 let memo = blank();
-const copy = (s) => ({ budget: s.budget && typeof s.budget === 'object' ? { ...s.budget } : null, wrist: Number(s.wrist) > 0 ? Number(s.wrist) : null, asked: { ...blank().asked, ...s.asked }, build: { at: Object.hasOwn(PART_LABEL, s.build?.at) ? s.build.at : null, done: { ...(s.build?.done ?? {}) }, ...(Object.hasOwn(PART_LABEL, s.build?.detail) && { detail: s.build.detail }) },
+const copy = (s) => ({ budget: s.budget && typeof s.budget === 'object' ? { ...s.budget } : null, ...(s.prefs && typeof s.prefs === 'object' && { prefs: Object.fromEntries(Object.entries(s.prefs).filter(([k, v]) => /^[a-zA-Z]{2,20}$/.test(k) && Number.isFinite(Number(v))).slice(0, 30).map(([k, v]) => [k, Number(v)])) }), ...(s.consult && typeof s.consult === 'object' && { consult: JSON.parse(JSON.stringify(s.consult)) }), ...(s.wish && typeof s.wish === 'object' && { wish: JSON.parse(JSON.stringify(s.wish)) }), wrist: Number(s.wrist) > 0 ? Number(s.wrist) : null, asked: { ...blank().asked, ...s.asked }, build: { at: Object.hasOwn(PART_LABEL, s.build?.at) ? s.build.at : null, done: { ...(s.build?.done ?? {}) }, ...(Object.hasOwn(PART_LABEL, s.build?.detail) && { detail: s.build.detail }) },
   // knock-on effects: an open question about two parts that meet, and the one suggestion of the last turn
   ...(s.knock && typeof s.knock === 'object' && { knock: JSON.parse(JSON.stringify(s.knock)) }), ...(s.hint && typeof s.hint === 'object' && { hint: JSON.parse(JSON.stringify(s.hint)) }),
   ...(s.flex && typeof s.flex === 'object' && { flex: JSON.parse(JSON.stringify(s.flex)) }),
+  // ideas: which round this is and what has been shown, so no idea comes twice
+  ...(s.ideas && typeof s.ideas === 'object' && !Array.isArray(s.ideas) && { ideas: { round: Number.isInteger(s.ideas.round) ? s.ideas.round : 0, ...(Number.isInteger(s.ideas.start) && { start: s.ideas.start }), shown: (Array.isArray(s.ideas.shown) ? s.ideas.shown : []).filter((x) => typeof x === 'string' && x.length < 40).slice(-72) } }),
   // plain words: what the last turn touched (for “more”, “no, silver”, “not that, the hands”), an open question (for “yes”), the next steps already offered
   ...(s.last && typeof s.last === 'object' && { last: JSON.parse(JSON.stringify(s.last)) }), ...(s.ask && typeof s.ask === 'object' && { ask: JSON.parse(JSON.stringify(s.ask)) }), ...(Array.isArray(s.next) && { next: s.next.slice(0, 6).map(String) }), ...(s.waiting && typeof s.waiting === 'object' && { waiting: JSON.parse(JSON.stringify(s.waiting)) }), ...(Number(s.turns) > 0 && { turns: Number(s.turns) }) }); // free design: a pending WHERE, the last colour moved, the ideas already shown
 const clientSaid = (h) => (h && typeof h === 'object' ? (['me', 'client', 'user', 'you'].includes(h.who) || h.from === 'client' || h.role === 'user' ? String(h.text ?? h.content ?? '') : null) : String(h ?? ''));
@@ -808,7 +810,7 @@ export function echo(state) {
   return {
     // `amount` (one figure) or `low` and `high` (a range) are there for a page that only wants to print the budget.
     ...(b && { budget: { min: b.min ?? null, max: b.max ?? null, currency: b.currency ?? 'USD', level: b.level ?? null, unlimited: Boolean(b.unlimited), text: budgetText(b),
-      ...(b.min != null && b.max != null ? { low: b.min, high: b.max } : (b.max ?? b.about ?? b.min) != null ? { amount: b.max ?? b.about ?? b.min } : {}) } }),
+      ...(b.about == null && b.min != null && b.max != null ? { low: b.min, high: b.max } : (b.about ?? b.max ?? b.min) != null ? { amount: b.about ?? b.max ?? b.min } : {}) } }),
     ...(state.wrist && { wrist: state.wrist }), state: copy(state),
   };
 }

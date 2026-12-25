@@ -130,7 +130,12 @@ export function turnNote(d, c) {
   if (!quarter && !halfTurn) return '';
   if (d.dialTurn === 'sideways') return 'The whole dial and movement turn a quarter together, so nothing moves on the dial itself: the 12 simply sits under the crown.';
   const to = (pos) => (quarter ? ((pos + 8) % 12) + 1 : ((pos + 5) % 12) + 1);
-  const moved = c.subdials.map((pos) => `the small dial at ${pos} moves to ${to(pos)}`);
+  // small dials: the movement's own turn with it; ones the client placed stay where the client put them, and that is said
+  const SAYS = { seconds: 'running seconds', minutes30: 'stopwatch minutes', minutes60: 'stopwatch minutes', hours12: 'stopwatch hours', hours24: '24-hour', gmt: 'second time zone', day: 'day', date: 'date', month: 'month', reserve: 'power reserve', moon: 'moon phase' };
+  let own = null;
+  if (d.subdials === 'none') own = []; else if (d.subdials) { try { const l = JSON.parse(d.subdials); if (Array.isArray(l)) own = l; } catch { own = null; } }
+  const moved = own ? (own.length ? [`your ${own.length === 1 ? 'small dial stays' : `${own.length} small dials stay`} where you placed ${own.length === 1 ? 'it' : 'them'} (${own.map((p) => (p.at ? `${SAYS[p.shows] ?? 'small dial'} at ${p.at}` : SAYS[p.shows] ?? 'small dial')).join(', ')})`] : [])
+    : c.subdials.map((pos) => `the ${SAYS[c.dials?.[pos]] ? `${SAYS[c.dials[pos]]} dial` : 'small dial'} at ${pos} moves to ${to(pos)}`);
   if (c.complications.includes('openheart')) moved.push(`the open heart moves from 9 to ${to(9)}`);
   const date = c.datePos && d.dateWindow ? 'the date keeps its place, on a disc printed for it' : '';
   const all = [...moved, date].filter(Boolean);
@@ -340,7 +345,7 @@ export const RULES = [
   },
   {
     id: 'thick-dress', level: 'warn',
-    when: (d, x) => d.purpose === 'dress' && !d.thicknessTarget && x.thickness > 12,
+    when: (d, x) => d.purpose === 'dress' && !d.thicknessTarget && x.thickness > 12 && x.caliber.height < 7.5, // a stopwatch movement of 7.9 mm cannot be slimmed under a cuff: nothing to suggest there
     what: (d, x) => `A dress watch is meant to slip under a shirt cuff, and at ${x.thickness} mm this one will catch on it: the ${x.caliber.name} alone is ${x.caliber.height} mm tall.`,
     ways: (d, x, g, tools) => {
       const ways = [], s = tools?.slimmest?.(d, 11);

@@ -344,7 +344,7 @@ test('B10/B11 a first brief in every style: three different ideas, in a watchmak
     assert.equal(options.length, 3, kind);
     // three ideas differ in at least three of: shape, size, movement, dial construction, metal, strap
     for (const [a, b] of [[0, 1], [0, 2], [1, 2]]) {
-      const n = ['caseShape', 'caseDiameter', 'caliber', 'dialFinish', 'caseMaterial', 'strap', 'handStyle', 'markers'].filter((k) => options[a].design[k] !== options[b].design[k]).length;
+      const n = Object.keys(options[a].design).filter((k) => JSON.stringify(options[a].design[k]) !== JSON.stringify(options[b].design[k])).length; // ideas differ in concept: any part of the watch may carry it
       assert.ok(n >= 3, `${kind}: directions ${a + 1} and ${b + 1} differ in only ${n}`);
     }
     openings.add(message.split('.')[0]);

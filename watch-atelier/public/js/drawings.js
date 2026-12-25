@@ -95,7 +95,7 @@ export function clearZone(design, { want = '', scale = 1 } = {}) {
   const d = normalize(design), x = derive(d), a = Math.min(x.dialD, x.dialD) / 2, c = CALIBERS[d.caliber] ?? {};
   const busy = { upper: 0, lower: 0, left: 0, right: 0 };
   const at = (hour, weight) => { const h = ((Number(hour) % 12) + 12) % 12; if (h >= 10.5 || h < 1.5) busy.upper += weight; else if (h < 4.5) busy.right += weight; else if (h < 7.5) busy.lower += weight; else busy.left += weight; };
-  for (const h of c.subdials ?? []) at(h, 3);
+  for (const q of derive(d).subdials.list) if (q.at) at(Math.round(q.at), 3); // small dials: the ones on this watch
   for (const k of [c.moon, c.gauge]) if (k) at(k, 3);
   if ((c.complications ?? []).includes('openheart')) at(9, 3);
   { const h = dateHour(d); if (h) at(h, 2); }

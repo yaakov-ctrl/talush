@@ -13,6 +13,7 @@ import { buckleOf, buckleWidthOf, dateHour, strapHolesOf } from '../public/js/ca
 import { TINTS, FIGURES, INLAY_SHAPES, describeDetail, stoneOf, textsOf } from '../public/js/details.js';
 import { colourLabel } from '../public/js/colours.js';
 import { derive, normalize } from '../public/js/engine.js';
+import { subdialPrompt } from '../public/js/subdials.js'; // small dials
 import { SYMBOLS, MARK_OPTIONS } from '../public/js/catalog.js';
 import * as market from '../public/js/market.js';
 
@@ -20,7 +21,7 @@ const { MarketError } = market;
 const ENDPOINT = 'https://generativelanguage.googleapis.com/v1beta/models';
 export const DEFAULT_IMAGE_MODEL = 'gemini-3-pro-image';
 /** Bump when the wording changes, so that stored pictures are made again. */
-export const PROMPT_VERSION = 3;
+export const PROMPT_VERSION = 4; // 4: every small dial is described with its own place, size, colour, finish, ring, scale and hand
 /** The pictures a client can ask for. */
 export const PHOTO_ANGLES = ['three-quarter', 'front', 'wrist', 'back'];
 export const angleOf = (v) => (PHOTO_ANGLES.includes(v) ? v : 'three-quarter');
@@ -379,7 +380,7 @@ function detailsSeen(d, x, behind) {
 
 /** The standard lines printed on the dial, as the drawing prints them: { lines: [{ text, edited }], removed: [id] }. */
 function dialLines(d, x, c) {
-  const taken = new Set([...(c.subdials ?? []), c.moon, c.gauge, Math.round(dateHour(d) ?? 0)].filter(Boolean));
+  const taken = new Set([...(x.subdials?.list ?? []).filter((p) => p.at === 6 || (p.y + p.r > x.dialD * 0.17 && Math.abs(p.x) - p.r < x.dialD * 0.17)).map(() => 6), ...(x.subdials?.own ? [] : [c.moon, c.gauge]), Math.round(dateHour(d) ?? 0)].filter(Boolean)); // small dials: the ones on this watch
   const ownAt6 = (x.personal?.marks ?? []).some((p) => p.ok && p.view === 'front' && p.y > 0 && p.place !== 'bezel'); // the client's mark takes the place of the printed lines
   if (d.dialFinish === 'skeleton' || taken.has(6) || ownAt6) return { lines: [], removed: [] };
   const all = textsOf(d, c).filter((t) => t.id.startsWith('dial'));
@@ -453,10 +454,11 @@ export function buildImagePrompt(design, { reference = false, model = false, ang
       d.handTipTint ? ` The last quarter of each of these two hands, toward its tip, is painted ${free(d.handTipTint)}.` : ''}${
       d.handLumeTint ? ` The luminous filling set into these hands is ${free(d.handLumeTint)} in daylight.` : ''}${seconds}${
       has('gmt') ? ' An additional orange arrow-tipped 24-hour GMT hand.' : ''}`,
-    ...(skeleton ? [] : c.subdials).map((pos) => `Sub-dial at ${pos} o'clock: a small recessed register with fine concentric grooves and its own hand (${has('chrono') && pos === 3 ? '30-minute counter' : 'running seconds'}).`),
+    ...(skeleton ? [] : x.subdials.list).map((p) => subdialPrompt(p, x)),
+    !skeleton && x.subdials.list.length > 0 && `Exactly ${x.subdials.list.length} sub-dial${x.subdials.list.length > 1 ? 's' : ''} on the dial, no more and no fewer${x.subdials.centre === 'chrono' || has('chrono') ? ', and two round push-buttons on the case beside the crown' : ''}.`,
     !skeleton && has('openheart') && "Open-heart aperture at 9 o'clock showing the balance wheel.",
-    !skeleton && c.moon && `Moon-phase window at ${c.moon} o'clock: a small aperture with two rounded shoulders showing a gold moon and stars on a deep blue disc.`,
-    !skeleton && c.gauge && `Power-reserve gauge at ${c.gauge} o'clock: a small printed arc scale with its own short hand.`,
+    !skeleton && !x.subdials.own && c.moon && `Moon-phase window at ${c.moon} o'clock: a small aperture with two rounded shoulders showing a gold moon and stars on a deep blue disc.`,
+    !skeleton && !x.subdials.own && c.gauge && `Power-reserve gauge at ${c.gauge} o'clock: a small printed arc scale with its own short hand.`,
     date ? `One small date window ${{ 'at-3': "at 3 o'clock", 'at-430': "between 4 and 5 o'clock, set at an angle", 'at-6': "at 6 o'clock" }[d.datePosition]}${d.dateDisc === 'black' ? ', with white figures on a black disc' : d.dateDisc === 'matched' ? ', its disc in the dial colour' : ''}.` : 'No date window.',
     lume ? `Luminous material, ${d.lumeTint ? `${free(d.lumeTint)} (a pigmented luminous paint in this exact colour)` : lume} in daylight, ${d.lumeDial === 'full' ? 'covering the whole dial surface, which is therefore pale' : d.handLume === 'plain' ? 'on the markers only; the hands are plain metal' : 'on the markers or hands as in a real watch'}.` : 'No luminous material.',
     engraving(d),

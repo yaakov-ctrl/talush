@@ -20,6 +20,7 @@
 import { BEZELS, GEMS, OPTIONS, WR, PRESETS } from './catalog.js';
 import { normalize, derive, validate } from './engine.js';
 import { personalRows } from './personal.js';
+import { subdialRows, subdialNotes } from './subdials.js'; // small dials: one row each for the watchmaker
 import { detailRows } from './details.js'; // free design: exact colours, placed details and text edits, for the watchmaker
 import { buckleOf, buckleWidthOf, strapHolesOf, strapTailOf } from './catalog.js';
 import { CALIBERS as _CAL, claspOf, markerMakeOf, dateHour, isElectric, METAL_BANDS, LEATHERS, PART_ORIGIN } from './catalog.js';
@@ -100,7 +101,8 @@ function geometry(design) {
     // with the crown on the left the date keeps the place the client chose, on a disc printed for the turned movement
     datePos: c.datePos ? (d.crownPosition === '9' ? dateHour(d) ?? c.datePos : at(dateHour(d) ?? c.datePos)) : null,
     moonPos: c.moon && !skeleton ? at(c.moon) : null, gaugePos: c.gauge && !skeleton ? at(c.gauge) : null,
-    subdials: c.subdials.map(at),
+    subdials: skeleton && !x.subdials.own ? c.subdials.map(at) : x.subdials.list.map((p) => p.at).filter(Boolean), // small dials: the ones on this watch, where they really stand
+    subList: x.subdials.list,
     heartPos: at(9),
     chapterW: skeleton ? (RING_WIDTH[d.chapterRing] ?? RING_WIDTH.full) : 0,
     stoneIndices: d.gemSetting === 'indices' && x.dialStones > 0,
@@ -609,9 +611,13 @@ function bom(g) {
   const style = `${OPTIONS.handStyle[d.handStyle]}, ${lower(OPTIONS.handColor[d.handColor])}`;
   add('Hands', 'Hour hand', 1, 'Steel or brass', `${style}; length ${g.hourLen} mm (proposed); ${fit(sizes[0])}.`, 'proposed');
   add('Hands', 'Minute hand', 1, 'Steel or brass', `${style}; length ${g.minuteLen} mm (proposed); ${fit(sizes[1])}.`, 'proposed');
-  if (c.subdials.length) {
-    add('Hands', g.chrono ? 'Chronograph centre seconds hand' : 'Small seconds hand', 1, 'Steel or brass', g.chrono ? `Length ${g.secondLen} mm (proposed), counterweighted; ${fit(sizes[2])}.` : `For the subdial at ${g.subdials[0]} o'clock; length and fitting hole ${FROM_DRAWING}.`, g.chrono ? 'proposed' : 'drawing');
-    if (g.chrono) add('Hands', 'Subdial hands', g.subdials.length, 'Steel or brass', `At ${g.subdials.join(' and ')} o'clock; lengths and fitting holes ${FROM_DRAWING}.`, 'drawing');
+  // small dials: one row for each, with what it shows, where its pivot is, its size, colour, finish and hand, and what drives it
+  for (const r of subdialRows(d, x)) add('Dial', r.label, 1, 'Dial plate, sunk or printed as stated', `Shows ${r.function}. Position: ${r.position}. Diameter ${r.diameter} mm. Colour and finish: ${r.finish}. Hand: ${r.hand}. Driven by ${r.driven}.`, x.subdials.custom ? 'proposed' : 'engine');
+  for (const note of subdialNotes(d, x)) add('Movement', /^Custom/.test(note) ? 'Module under the dial (custom)' : /^Left off/.test(note) ? 'Hands left off' : 'Figures to confirm with the supplier', 1, '-', note, /^To confirm/.test(note) ? 'catalogue' : 'proposed');
+  if (x.subdials.list.length) {
+    const centre = x.subdials.centre === 'chrono' || g.chrono, hands = x.subdials.list.filter((p) => p.shows !== 'moon' && p.shows !== 'decor');
+    if (centre) add('Hands', 'Chronograph centre seconds hand', 1, 'Steel or brass', `Length ${g.secondLen} mm (proposed), counterweighted; ${fit(sizes[2])}.`, 'proposed');
+    if (hands.length) add('Hands', hands.length > 1 ? 'Small dial hands' : hands[0].shows === 'seconds' ? 'Small seconds hand' : 'Small dial hand', hands.length, 'Steel or brass', `Set ${hands.map((p) => (p.at ? `at ${p.at} o'clock (${Math.round(p.r * 8.2) / 10} mm long)` : `at the free position (${Math.round(p.r * 8.2) / 10} mm long)`)).join(', ')}; fitting holes ${FROM_DRAWING}.`, 'drawing');
   } else {
     add('Hands', 'Seconds hand', 1, 'Steel or brass', `Length ${g.secondLen} mm (proposed), counterweighted; ${fit(sizes[2])}.`, 'proposed');
   }
@@ -732,6 +738,7 @@ function riskList(g) {
   const { d, x, c } = g;
   const risks = validate(d).map((i) => ({ level: ({ error: 'blocker', warn: 'warning', info: 'note' })[i.level], message: i.message }));
   const add = (level, message) => risks.push({ level, message });
+  for (const note of subdialNotes(d, x)) add(/^Custom/.test(note) ? 'warning' : 'note', note); // small dials
   if (g.ringWidth < 0) add('blocker', `The movement casing (${c.casingD} mm) is larger than the case bore (${g.bore} mm).`);
   else if (g.ringWidth < 0.5) add('warning', `Only ${g.ringWidth} mm between movement and case wall: seat the movement directly and check clamp room on the drawing.`);
   if (!g.skeleton && g.dialW < g.openW + 0.4) add('warning', `The dial blank (${g.dialW} mm) has no overlap beyond the ${g.openW} mm opening: add a rehaut ring to hide the edge, which will narrow the visible dial.`);
@@ -992,10 +999,9 @@ function markerArt(g, k, size) {
 
 function dialFeatures(g, k, labelled) {
   const { c } = g;
-  for (const pos of g.subdials) {
-    const [px, py] = polar(g.subR, pos * 30);
-    k.circle(px, py, Math.min(g.openW * 0.14, 4.5), ' stroke-dasharray="0.8 0.4"');
-    if (labelled) k.text(px, py + 0.4, `${pos === 6 || pos === 9 ? 'sec' : 'sub'} (D)`, { size: 1 });
+  for (const sd of g.subList) { // small dials: drawn where they stand and as large as they are
+    k.circle(sd.x, sd.y, sd.r, ' stroke-dasharray="0.8 0.4"');
+    if (labelled) k.text(sd.x, sd.y + 0.4, `${sd.shows === 'seconds' ? 'sec' : 'sub'} ⌀${sd.mm}`, { size: 1 });
   }
   if (g.openHeart) {
     const [px, py] = polar(g.subR, g.heartPos * 30);
