@@ -19,6 +19,9 @@ services:
         value: "1"
       - key: OPEN_MAKERS
         value: "1"
+      # A verified watchmaker's own design appears in the gallery at once; the owner can still take one down.
+      - key: GALLERY_AUTO_APPROVE
+        value: "1"
       - key: GEMINI_API_KEY
         sync: false
       - key: ANTHROPIC_API_KEY
