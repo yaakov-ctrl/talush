@@ -4,7 +4,9 @@
 import { CASE_MATERIALS, GEMS, OPTIONS, CALIBERS, BEZELS, SHAPES } from './catalog.js';
 import { derive, normalize } from './engine.js';
 import { markerMakeOf, dateHour } from './catalog.js';
+import { buckleOf, buckleWidthOf } from './catalog.js';
 import { frontMarks } from './personalart.js';
+import { movementTurn } from './consequences.js'; // knock-on effects: how far the movement is turned for the crown
 
 let serial = 0; // gradient ids must be unique across many watches on one page
 const f = (n) => Math.round(n * 100) / 100;
@@ -234,7 +236,7 @@ function skeleton({ d, c, u, a, b, shaped, bShape, fine, ringW, arc, M }) {
   const P = (x, y) => `${f(x * open)} ${f(y * open)}`;
   const xy = (deg, k) => [f(k * open * Math.sin(rad(deg))), f(-k * open * Math.cos(rad(deg)))];
   // the calibre's own layout: subdials keep their place, balance and barrel take what is free
-  const subs = c.subdials.map((pos) => (d.crownPosition === '12' && c.rotatable ? (pos + 9) % 12 : d.crownPosition === '9' ? (pos + 6) % 12 : pos) * 30);
+  const subs = c.subdials.map((pos) => ((pos + movementTurn(d)) % 12) * 30); // knock-on effects: turned with the crown
   const clear = (list) => list.find((deg) => subs.every((s) => Math.abs(((deg - s + 540) % 360) - 180) > 50)) ?? list[0];
   const balDeg = clear([180, 222, 138]), barDeg = clear([292, 68, 248]);
   const [bx, by] = xy(balDeg, 0.54), br = open * 0.34;
@@ -357,7 +359,7 @@ function skeleton({ d, c, u, a, b, shaped, bShape, fine, ringW, arc, M }) {
  */
 // ---------- parts: what a click on the drawing means ----------
 /** The parts of a watch, from the outside in. Every design field belongs to exactly one of them. */
-export const PART_KEYS = ['case', 'bezel', 'dial', 'markers', 'hands', 'crystal', 'crown', 'strap', 'movement'];
+export const PART_KEYS = ['case', 'bezel', 'dial', 'markers', 'hands', 'crystal', 'crown', 'strap', 'buckle', 'movement'];
 const PART_FIELDS = {
   case: ['caseShape', 'caseDiameter', 'caseMaterial', 'caseFinish', 'coating', 'lugStyle', 'lugLength', 'waterResistance', 'caseback', 'engravingMotif', 'engravingOn', 'engraving', 'engraving2', 'engraving3', 'engravingFont', 'engravingLayout', 'marks', 'markImage', 'customWork'],
   bezel: ['bezel', 'bezelColor', 'gem', 'gemSize', 'gemSetting'],
@@ -368,20 +370,31 @@ const PART_FIELDS = {
   crown: ['crown', 'crownStyle', 'crownPosition'],
   strap: ['strap', 'strapColor', 'stitching', 'lugWidth', 'wrist'],
   movement: ['caliber', 'purpose', 'quality'],
+  buckle: ['clasp', 'buckleShape', 'buckleMetal', 'buckleFinish'], // the buckle or clasp: a part of its own, under the wrist
 };
 // everything buyers ask for: the fields added from knowhow.js, each in the part a client would look for it
 for (const [key, fields] of Object.entries({
   case: ['hallmark', 'assembly', 'caseOrigin', 'thicknessTarget'], bezel: ['bezelInsert', 'bezelClicks', 'gemGrade', 'gemCertificate'],
   dial: ['patternMake', 'datePosition', 'dateDisc', 'dialOrigin'], markers: ['markerMake', 'lumeGrade', 'lumeDial'], hands: ['handLume', 'handsOrigin'], crown: ['crownGuards'],
-  strap: ['clasp', 'braceletLinks', 'braceletFix', 'braceletTaper', 'strapBars', 'leatherGrade', 'strapLining', 'strapMake', 'strapOrigin'], movement: ['accuracy', 'movementDecor'],
+  strap: ['strapTaper', 'braceletLinks', 'braceletFix', 'braceletTaper', 'strapBars', 'leatherGrade', 'strapLining', 'strapMake', 'strapOrigin'], movement: ['accuracy', 'movementDecor'],
 })) PART_FIELDS[key].push(...fields);
 /** The design fields a part covers; an unknown key covers none. */
+PART_FIELDS.crown.push('crownTop', 'crownSize'); PART_FIELDS.dial.push('dialTurn'); // knock-on effects
 export const partFields = (key) => (Object.hasOwn(PART_FIELDS, key) ? [...PART_FIELDS[key]] : []);
 
 const esc = (t) => String(t).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
 // catalogue labels are written as titles; inside a sentence only proper names keep their capital
 const plain = (t) => (/^[A-Z][a-z\u00e9-]+(\s|$)/.test(t) && !/^(Breguet|Arabic|Roman|Hebrew|Mercedes|Milanese|Clous)\b/.test(t) ? t[0].toLowerCase() + t.slice(1) : t);
 const say = (field, value, drop) => { const t = plain(OPTIONS[field][value]); return drop ? t.replace(drop, '') : t; };
+
+// ---------- buckle and clasp (begin) ----------
+/** "Buckle: pin buckle, rounded, 18K yellow gold, mirror polished, 18 mm". */
+export function buckleLabel(d) {
+  const b = buckleOf(d), pin = b.type === 'pin';
+  const finish = d.buckleFinish === 'auto' ? null : plain(OPTIONS.buckleFinish[d.buckleFinish]);
+  return `${pin ? 'Buckle' : 'Clasp'}: ${[plain(OPTIONS.clasp[b.type]), d.strap !== 'bracelet' && d.strap !== 'milanese' && plain(OPTIONS.buckleShape[d.buckleShape]), b.name, finish, `${buckleWidthOf(d)} mm`].filter(Boolean).join(', ')}`;
+}
+// ---------- buckle and clasp (end) ----------
 
 /** A short plain description of the current choice, per region of the hit layer. */
 function partLabels(d, c) {
@@ -391,9 +404,10 @@ function partLabels(d, c) {
   const list = (...items) => items.filter(Boolean).join(', ');
   return {
     strap: `Strap: ${list(say('strap', d.strap), !metalStrap && d.strap !== 'rubber' && d.strap !== 'silicone' && say('stitching', d.stitching), `${d.lugWidth} mm`, d.strap === 'bracelet' && d.braceletTaper === 'taper' && 'tapered')}`,
+    buckle: buckleLabel(d),
     lugs: `Lugs: ${list(say('lugStyle', d.lugStyle, / lugs$/), say('lugLength', d.lugLength, / lugs$/))}`,
     case: `Case: ${list(plain(SHAPES[d.caseShape].name), `${d.caseDiameter} mm`, CASE_MATERIALS[d.caseMaterial].name, say('caseFinish', d.caseFinish), d.coating !== 'none' && say('coating', d.coating))}`,
-    crown: `Crown: ${list(say('crownStyle', d.crownStyle, / crown$/), say('crown', d.crown, / crown$/), `at ${d.crownPosition}`, d.crownGuards === 'guards' && 'crown guards')}`,
+    crown: `Crown: ${list(say('crownStyle', d.crownStyle, / crown$/), say('crown', d.crown, / crown$/), OPTIONS.crownPosition[d.crownPosition].replace(/^Crown /, '').replace(/ \(.*/, ''), d.crownGuards === 'guards' && 'crown guards', d.crownSize !== 'regular' && d.crownSize, d.crownTop !== 'open' && plain(OPTIONS.crownTop[d.crownTop]).split(':')[0])}`,
     pushers: `Chronograph pushers: set by the ${c.name}`,
     bezel: `Bezel: ${list(plain(BEZELS[d.bezel].name), scale && say('bezelColor', d.bezelColor), scale && d.bezelColor !== 'metal' && d.bezelInsert !== 'ceramic' && `${say('bezelInsert', d.bezelInsert)} insert`)}`,
     gems: `Stones: ${list(gem, say('gemSetting', d.gemSetting), `${d.gemSize} mm`)}`,
@@ -415,7 +429,7 @@ function partLabels(d, c) {
  * and none reaches beyond the viewBox. Also returns where to anchor a popover for each part.
  */
 function hitLayer(g) {
-  const { d, x, c, u, vb, shape, bShape, shaped, A, B, a, b, bA, bB, lug, lw, top, end, endW, rootY, lugGeo, cw, flank, reachX, crownDeg, slid, skel, onRing, arc, ringW, marks, pave, jewelled, reach, inner, turned, edge } = g;
+  const { d, x, c, u, vb, shape, bShape, shaped, A, B, a, b, bA, bB, lug, lw, top, end, endW, rootY, lugGeo, cw, flank, reachX, crownDeg, slid, G, topExtra, pusherR, skel, onRing, arc, ringW, marks, pave, jewelled, reach, inner, turned, edge } = g;
   const [X0, Y0, X1, Y1] = vb;
   const labels = partLabels(d, c);
   const clampX = (v) => Math.min(X1, Math.max(X0, v)), clampY = (v) => Math.min(Y1, Math.max(Y0, v));
@@ -430,12 +444,16 @@ function hitLayer(g) {
       into[key] = o ? [Math.min(o[0], x0), Math.min(o[1], y0), Math.max(o[2], x1), Math.max(o[3], y1)] : [x0, y0, x1, y1];
     }
   };
+  let spin = false; // knock-on effects: on a sideways dial everything on the dial is a quarter turn round
+  const lugEnd = (sy) => (sy < 0 ? lug + topExtra : lug);
   const poly = (part, region, points) => {
+    if (spin) points = points.map(([px, py]) => [-py, px]);
     const pts = points.map(([px, py]) => [f(clampX(px)), f(clampY(py))]);
     const xs = pts.map((p) => p[0]), ys = pts.map((p) => p[1]);
     put(part, region, `polygon points="${pts.map((p) => p.join(',')).join(' ')}"`, [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)]);
   };
   const disc = (part, region, cx, cy, r) => {
+    if (spin) [cx, cy] = [-cy, cx];
     const rr = Math.min(r, cx - X0, X1 - cx, cy - Y0, Y1 - cy);
     if (rr > 0.15) put(part, region, `circle cx="${f(cx)}" cy="${f(cy)}" r="${f(rr)}"`, [cx - rr, cy - rr, cx + rr, cy + rr]);
   };
@@ -456,14 +474,23 @@ function hitLayer(g) {
 
   // strap: both halves, as drawn
   const tail = Math.min(end, Y1);
-  for (const sy of [1, -1]) poly('strap', 'strap', [[-lw, top], [lw, top], ...curve([lw, lug], [lw, lug + 6], [endW, end - 8], [endW, tail]), ...curve([-endW, tail], [-endW, end - 8], [-lw, lug + 6], [-lw, lug])].map(([px, py]) => [px, sy * py]));
+  for (const sy of [1, -1]) {
+    const lug = lugEnd(sy), top = sy < 0 && G.top ? G.top.strapStart : g.top; // with a crown at 12 the upper strap begins beyond the crown
+    poly('strap', 'strap', [[-lw, top], [lw, top], ...curve([lw, lug], [lw, lug + 6], [endW, end - 8], [endW, tail]), ...curve([-endW, tail], [-endW, end - 8], [-lw, lug + 6], [-lw, lug])].map(([px, py]) => [px, sy * py]));
+  }
 
   // lugs, which belong to the case
   const pad = 0.35;
   if (d.lugStyle === 'integrated') {
-    const w0 = Math.max(lw + 2.6, A * 0.82), w1 = lw + 0.25, y0 = B * 0.5;
-    for (const sy of [-1, 1]) poly('case', 'lugs', [...curve([-w0, y0], [-w0 + 0.4, rootY], [-w1 - 0.6, lug - 3], [-w1, lug + 0.8]), ...curve([w1, lug + 0.8], [w1 + 0.6, lug - 3], [w0 - 0.4, rootY], [w0, y0])].map(([px, py]) => [px, sy * py]));
+    const w0 = G.slender ? lw + 2.6 : Math.max(lw + 2.6, A * 0.82), w1 = lw + 0.25, y0 = B * 0.5;
+    for (const sy of [-1, 1]) {
+      const lug = lugEnd(sy);
+      // a hooded lug has a window for the crown at 12: the crown stands in it, not on it
+      const window = sy < 0 && G.top?.style === 'hooded' ? [[G.half + 0.9, y0], [G.half + 0.9, B + G.top.out + 0.6], [-G.half - 0.9, B + G.top.out + 0.6], [-G.half - 0.9, y0]] : [];
+      poly('case', 'lugs', [...curve([-w0, y0], [-w0 + 0.4, rootY], [-w1 - 0.6, lug - 3], [-w1, lug + 0.8]), ...curve([w1, lug + 0.8], [w1 + 0.6, lug - 3], [w0 - 0.4, rootY], [w0, y0]), ...window].map(([px, py]) => [px, sy * py]));
+    }
   } else for (const sx of [-1, 1]) for (const sy of [-1, 1]) {
+    const lug = lugEnd(sy);
     let pts;
     if (d.lugStyle === 'classic') {
       const { xr, yr, cx, cy, out, inner: i } = lugGeo;
@@ -477,10 +504,9 @@ function hitLayer(g) {
 
   whole('case', 'case', shape, A, B);
   // crown and pushers: small, so they lie over the flank they grow from
-  const crownLen = (d.crown === 'screw-down' ? 0.5 : 0.8) + (d.crownStyle === 'onion' ? cw * 0.78 + 0.5 : d.crownStyle === 'cabochon' ? (d.crown === 'screw-down' ? 2.3 : 2) + 2.6 : d.crownStyle === 'conical' ? cw * 0.72 : d.crown === 'screw-down' ? 2.9 : 2.5);
-  const crownH = cw * (d.crownStyle === 'onion' ? 0.68 : d.crownStyle === 'conical' ? 0.56 : 0.5) + 0.7 + (d.crownGuards === 'guards' && d.crownPosition !== '12' ? 3 : 0);
-  bar('crown', 'crown', slid ? 0 : crownDeg, reachX - 1.2, -crownH, reachX + crownLen + 0.8, crownH, 0, slid ? B * 0.4 : 0);
-  if (c.complications.includes('chrono')) for (const deg of d.crownPosition === '4' ? [55, 90] : d.crownPosition === '9' ? [240, 300] : [60, 120]) bar('crown', 'pushers', deg - 90, flank - 1, -2.3, flank + 3.7, 2.3);
+  const crownH = Math.round((G.half + 0.25) * 10) / 10 + (G.guards ? 3 : 0);
+  bar('crown', 'crown', slid ? (G.side < 0 ? 180 : 0) : crownDeg, reachX - 1.2, -crownH, reachX + G.gap + G.body + (G.top?.bow ?? 0) + 0.3, crownH, 0, slid ? G.slide : 0);
+  for (const deg of G.pushers) bar('crown', 'pushers', deg - 90, pusherR(deg) - 1, -1.95, pusherR(deg) + 3.4, 1.95);
 
   whole('bezel', 'bezel', bShape, bA, bB);
   if (x.gemCount) {
@@ -493,6 +519,7 @@ function hitLayer(g) {
     band('bezel', 'gems', bShape, sa + half + 0.3, sb + half + 0.3, Math.min(2 * half + 0.6, sa + half + 0.3 - a));
   }
   whole('dial', 'dial', bShape, a, b);
+  spin = d.dialTurn === 'sideways';
   if (onRing && arc && !shaped) poly('dial', 'chapter-ring', [...Array.from({ length: 25 }, (_, i) => at(a, -103 + (i * 206) / 24)), ...Array.from({ length: 25 }, (_, i) => at(a - ringW, 103 - (i * 206) / 24))]);
   else if (onRing) band('dial', 'chapter-ring', bShape, a, b, ringW, arc ? ` clip-path="url(#${u}ar)"` : '', arc ? 3 : Y1);
 
@@ -530,6 +557,9 @@ function hitLayer(g) {
     hands: at(reach * 0.45, 60), crystal: [-a * 0.42, -b * 0.55], crown: regions.crown ? mid(regions.crown) : [flank, 0],
     strap: [0, (lug + Math.min(end, Y1)) / 2], movement: heart ?? [0, 0],
   };
+  // the buckle is under the wrist, out of the front drawing: its anchor is the far end of the lower strap
+  if (boxes.strap) { points.buckle = [0, Math.max(boxes.strap[1], Math.min(boxes.strap[3], Math.min(end, Y1) - 1.5))]; boxes.buckle = boxes.strap; } else points.buckle = points.strap;
+  if (spin) for (const k of ['dial', 'markers', 'hands', 'movement']) points[k] = [-points[k][1], points[k][0]];
   const anchors = {};
   for (const key of PART_KEYS) anchors[key] = { x: f(clampX(points[key][0])), y: f(clampY(points[key][1])), box: boxes[key] ?? boxes.dial };
   return { svg: `<g data-parts="" fill="transparent" stroke="none">${svg}</g>`, anchors };
@@ -631,7 +661,9 @@ function drawTop(design, { crop = false, detail = 'full', parts = false } = {}) 
   // ---------- strap ----------
   const bracelet = d.strap === 'bracelet', mesh = d.strap === 'milanese';
   const leather = ['calf', 'alligator', 'cordovan', 'lizard', 'ostrich', 'suede'].includes(d.strap);
-  const end = 49, top = Math.max(B - 5.5, 6), endW = lw * (d.strap === 'nato' ? 1 : strapKind === 'rubber' ? 0.9 : d.strap === 'bracelet' && d.braceletTaper === 'taper' ? 0.68 : 0.84);
+  // knock-on effects: the crown, the pushers and the room they take, as the engine measured them (consequences.js)
+  const G = x.crown, topExtra = x.topExtra, lugEnd = (sy) => (sy < 0 ? lug + topExtra : lug), sideways = d.dialTurn === 'sideways';
+  const end = 49, top = Math.max(B - 5.5, 6), endW = lw * (d.strap === 'nato' ? 1 : strapKind === 'rubber' ? 0.9 : d.strap === 'bracelet' && d.braceletTaper === 'taper' ? 0.68 : d.strap === 'bracelet' || d.strap === 'milanese' ? 0.84 : { straight: 1, strong: 0.72 }[d.strapTaper] ?? 0.84);
   const widthAt = (y) => (y <= lug ? lw : lw - ((lw - endW) * (y - lug)) / Math.max(end - lug, 1));
   const strapPath = (inset = 0) => `M ${f(-lw + inset)} ${f(top)} L ${f(lw - inset)} ${f(top)} L ${f(lw - inset)} ${f(lug)} C ${f(lw - inset)} ${f(lug + 6)} ${f(endW - inset)} ${f(end - 8)} ${f(endW - inset)} ${end} L ${f(-endW + inset)} ${end} C ${f(-endW + inset)} ${f(end - 8)} ${f(-lw + inset)} ${f(lug + 6)} ${f(-lw + inset)} ${f(lug)} Z`;
 
@@ -794,7 +826,10 @@ function drawTop(design, { crop = false, detail = 'full', parts = false } = {}) 
     return s;
   };
 
-  let s = bracelet ? half(true) + half(false) : `<g>${half(true)}</g><g transform="scale(1 -1)">${half(false)}</g>`;
+  // knock-on effects: with a crown at 12 the upper strap begins beyond the crown, on longer lugs
+  const upperHalf = bracelet ? half(false) : `<g transform="scale(1 -1)">${half(false)}</g>`;
+  if (G.top) defs += `<clipPath id="${u}ts"><rect x="-40" y="-140" width="80" height="${f(140 - G.top.strapStart)}"/></clipPath>`;
+  let s = (bracelet ? half(true) : `<g>${half(true)}</g>`) + (G.top ? `<g clip-path="${url('ts')}"><g transform="translate(0 ${f(-topExtra)})">${upperHalf}</g></g><path d="M ${f(-lw + 0.2)} ${f(-G.top.strapStart - 0.25)} H ${f(lw - 0.2)}" stroke="#000" stroke-width=".5" opacity=".45"/>` : upperHalf);
 
   // ---------- soft shadow the head casts on the strap ----------
   for (const [grow, op] of [[2.6, 0.05], [1.8, 0.07], [1.1, 0.11], [0.5, 0.16]]) s += `<g transform="translate(${f(grow * 0.4)} ${f(grow * 0.55)})">${outline(shape, A + grow * 0.5, B + grow * 0.5, `fill="#000" opacity="${op}"`)}</g>`;
@@ -808,10 +843,10 @@ function drawTop(design, { crop = false, detail = 'full', parts = false } = {}) 
   // ---------- lugs ----------
   const tipOut = lw + Math.max(2, Math.min(2.9, A * 0.13));
   let lugGeo;
-  const lugPath = () => {
+  const lugPath = (lug) => {
     let xr, yr, cx, cy;
     if (shape === 'round') {
-      yr = Math.min(A * 0.52, Math.sqrt(Math.max(A * A - (tipOut + 1.4) ** 2, (A * 0.25) ** 2)));
+      yr = Math.min(A * (G.slender ? 0.97 : 0.52), Math.sqrt(Math.max(A * A - (tipOut + 1.4) ** 2, (A * 0.25) ** 2))); // slender where a crown or pusher stands beside it
       xr = Math.sqrt(A * A - yr * yr) - 0.05;
       const k = (lug - yr) * 0.38;
       [cx, cy] = [Math.max(xr - (yr / A) * k, tipOut + 0.9), yr + (xr / A) * k];
@@ -839,7 +874,7 @@ function drawTop(design, { crop = false, detail = 'full', parts = false } = {}) 
       };
     };
   };
-  const lugAt = lugPath();
+  const lugAtTop = lugPath(lugEnd(-1)), lugAt = lugPath(lug);
   // the horns bend down to the wrist, so they lose light toward the tips
   for (const [id, sy] of [['lt', -1], ['lb', 1]]) defs += `<linearGradient id="${u}${id}" gradientUnits="userSpaceOnUse" x1="0" y1="${f(sy * B * 0.75)}" x2="0" y2="${f(sy * lug)}">${stops([[0, '#000', 0.3], [0.32, '#000', 0], [0.66, '#fff', sy < 0 ? 0.28 : 0.1], [1, '#000', 0.36]])}</linearGradient>`;
   const solid = (path, sy, lit) => {
@@ -848,7 +883,7 @@ function drawTop(design, { crop = false, detail = 'full', parts = false } = {}) 
     g += `<path d="${path}" fill="${lit > 0 ? '#fff' : '#000'}" opacity="${f(Math.abs(lit) * 0.26)}"/><path d="${path}" fill="${url(sy < 0 ? 'lt' : 'lb')}"/>`;
     return carveCase ? `${g}<path d="${path}" fill="${url('ep')}"/>` : g;
   };
-  const lugs = [[-1, -1], [1, -1], [-1, 1], [1, 1]].map(([sx, sy]) => ({ sx, sy, ...lugAt(sx, sy), lit: (sx < 0 ? 0.5 : -0.3) + (sy < 0 ? 0.3 : -0.3) }));
+  const lugs = [[-1, -1], [1, -1], [-1, 1], [1, 1]].map(([sx, sy]) => ({ sx, sy, ...(sy < 0 ? lugAtTop : lugAt)(sx, sy), lit: (sx < 0 ? 0.5 : -0.3) + (sy < 0 ? 0.3 : -0.3) }));
   // where a lug leaves the case
   const rootY = shape === 'round' ? Math.sqrt(Math.max(A * A - (lw + 1.2) ** 2, (A * 0.3) ** 2)) : B * 0.86;
   if (d.lugStyle === 'classic') for (const { sy, lit, body, bevel, ridge, side } of lugs) {
@@ -858,6 +893,7 @@ function drawTop(design, { crop = false, detail = 'full', parts = false } = {}) 
     s += `<path d="${side}" stroke="${M.dark(0.85)}" stroke-width=".3"/>`;
   }
   else if (d.lugStyle === 'teardrop') for (const { sx, sy, lit } of lugs) {
+    const lug = lugEnd(sy);
     // a slender neck swelling into a drop beyond the spring bar
     const P = (px, py) => `${f(sx * px)} ${f(sy * py)}`;
     const i = lw + 0.15, w = 3.1, y0 = rootY - 1.4;
@@ -866,6 +902,7 @@ function drawTop(design, { crop = false, detail = 'full', parts = false } = {}) 
   }
   else if (d.lugStyle === 'wire') {
     for (const sy of [-1, 1]) {
+      const lug = lugEnd(sy);
       const yb = sy * (lug - 1.2);
       for (const sx of [-1, 1]) {
         const path = `M ${f(sx * (lw * 0.82))} ${f(sy * (rootY - 0.6))} C ${f(sx * (lw + 2.4))} ${f(sy * (rootY + 0.4))} ${f(sx * (lw + 1.1))} ${f(sy * (lug - 3.4))} ${f(sx * (lw + 1))} ${f(yb)}`;
@@ -881,15 +918,22 @@ function drawTop(design, { crop = false, detail = 'full', parts = false } = {}) 
   } else {
     // integrated: the case flows into one broad shoulder that the strap is cut to meet
     for (const sy of [-1, 1]) {
+      const lug = lugEnd(sy);
       const P = (px, py) => `${f(px)} ${f(sy * py)}`;
-      const w0 = Math.max(lw + 2.6, A * 0.82), w1 = lw + 0.25, y0 = B * 0.5;
+      const w0 = G.slender ? lw + 2.6 : Math.max(lw + 2.6, A * 0.82), w1 = lw + 0.25, y0 = B * 0.5;
       s += solid(`M ${P(-w0, y0)} C ${P(-w0 + 0.4, rootY)} ${P(-w1 - 0.6, lug - 3)} ${P(-w1, lug + 0.8)} L ${P(w1, lug + 0.8)} C ${P(w1 + 0.6, lug - 3)} ${P(w0 - 0.4, rootY)} ${P(w0, y0)} Z`, sy, sy < 0 ? 0.35 : -0.25);
       for (const sx of [-1, 1]) s += `<path d="M ${P(sx * lw * 0.46, y0)} L ${P(sx * lw * 0.42, lug + 0.6)}" stroke="${M.dark(0.9)}" stroke-width=".25"/><path d="M ${P(sx * lw * 0.46 + 0.24, y0)} L ${P(sx * lw * 0.42 + 0.24, lug + 0.6)}" stroke="${M.light(1)}" stroke-width=".16" opacity=".7"/><path d="M ${P(sx * (w0 - 0.6), y0 + 1)} C ${P(sx * (w0 - 0.4), rootY)} ${P(sx * (w1 + 0.2), lug - 3)} ${P(sx * (w1 - 0.35), lug + 0.4)}" fill="none" stroke="${M.light(sx < 0 ? 1 : 0.4)}" stroke-width=".45" opacity=".85"/>`;
     }
   }
 
+  // knock-on effects: the window in a hooded lug, in which a crown at 12 sits
+  if (G.top?.style === 'hooded') {
+    const wh = G.half + 0.9, y1 = -(B + G.top.out + 0.6), y0 = -(B - 0.6);
+    s += `<rect x="${f(-wh)}" y="${f(y1)}" width="${f(wh * 2)}" height="${f(y0 - y1)}" rx=".7" fill="#0b0b0e" stroke="${M.dark(0.95)}" stroke-width=".3"/><path d="M ${f(-wh + 0.5)} ${f(y1 + 0.2)} H ${f(wh - 0.5)}" stroke="#000" stroke-width=".5" opacity=".6"/><path d="M ${f(-wh + 0.2)} ${f(y1 + 0.5)} V ${f(y0)} M ${f(wh - 0.2)} ${f(y1 + 0.5)} V ${f(y0)}" stroke="${M.light(0.9)}" stroke-width=".16" opacity=".6"/>`;
+  }
+
   // ---------- crown and pushers ----------
-  const cw = d.crown === 'screw-down' ? Math.max(5.2, A * 0.3) : Math.max(4.4, A * 0.26);
+  const cw = G.dia;
   const flank = shape === 'tonneau' ? A * 0.99 : A;
   const knurl = (x0, len, w) => {
     let g = `<path d="M ${f(x0)} ${f(-w / 2 + 0.25)} Q ${f(x0 + 0.25)} ${f(-w / 2)} ${f(x0 + 0.6)} ${f(-w / 2)} H ${f(x0 + len - 0.6)} Q ${f(x0 + len)} ${f(-w / 2)} ${f(x0 + len)} ${f(-w / 2 + 0.9)} V ${f(w / 2 - 0.9)} Q ${f(x0 + len)} ${f(w / 2)} ${f(x0 + len - 0.6)} ${f(w / 2)} H ${f(x0 + 0.6)} Q ${f(x0 + 0.25)} ${f(w / 2)} ${f(x0)} ${f(w / 2 - 0.25)} Z" fill="${url('h')}" stroke="${M.dark(0.9)}" stroke-width=".18"/>`;
@@ -903,17 +947,17 @@ function drawTop(design, { crop = false, detail = 'full', parts = false } = {}) 
   const flute = (path) => `<path d="${path}" fill="none" stroke="${M.dark(0.85)}" stroke-width=".26"/><path d="${path}" transform="translate(0 .24)" fill="none" stroke="${M.light(0.9)}" stroke-width=".14"/>`;
   const crownAt = (x0) => {
     const h = cw / 2;
-    if (d.crownStyle === 'onion') {
+    if (G.style === 'onion') {
       const len = cw * 0.78, w = h * 1.12;
       let g = body(`M ${f(x0)} ${f(-h * 0.55)} C ${f(x0 + len * 0.05)} ${f(-w * 1.15)} ${f(x0 + len * 0.62)} ${f(-w * 1.2)} ${f(x0 + len * 0.86)} ${f(-w * 0.45)} Q ${f(x0 + len)} ${f(-w * 0.3)} ${f(x0 + len)} 0 Q ${f(x0 + len)} ${f(w * 0.3)} ${f(x0 + len * 0.86)} ${f(w * 0.45)} C ${f(x0 + len * 0.62)} ${f(w * 1.2)} ${f(x0 + len * 0.05)} ${f(w * 1.15)} ${f(x0)} ${f(h * 0.55)} Z`);
       for (const k of [-0.72, -0.37, 0, 0.37, 0.72]) g += flute(`M ${f(x0 + 0.25)} ${f(k * h * 0.6)} Q ${f(x0 + len * 0.42)} ${f(k * w * 1.55)} ${f(x0 + len * 0.9)} ${f(k * w * 0.42)}`);
       return `${g}<ellipse cx="${f(x0 + len)}" cy="0" rx=".5" ry="${f(w * 0.3)}" fill="${url('e')}" stroke="${M.dark(0.9)}" stroke-width=".14"/>`;
     }
-    if (d.crownStyle === 'cabochon') {
+    if (G.style === 'cabochon') {
       const len = d.crown === 'screw-down' ? 2.3 : 2, stone = d.gem === 'none' ? '#2446a8' : GEMS[d.gem].color;
       return `${knurl(x0, len, cw * 0.92)}${body(`M ${f(x0 + len - 0.1)} ${f(-h * 0.66)} h .55 v ${f(h * 1.32)} h -.55 Z`)}<path d="M ${f(x0 + len + 0.45)} ${f(-h * 0.56)} C ${f(x0 + len + 2.6)} ${f(-h * 0.5)} ${f(x0 + len + 2.6)} ${f(h * 0.5)} ${f(x0 + len + 0.45)} ${f(h * 0.56)} Z" fill="${stone}" stroke="${M.dark(0.8)}" stroke-width=".16"/><path d="M ${f(x0 + len + 0.75)} ${f(-h * 0.38)} q 1 .1 1.2 ${f(h * 0.25)}" fill="none" stroke="#fff" stroke-width=".3" stroke-linecap="round" opacity=".85"/>`;
     }
-    if (d.crownStyle === 'conical') {
+    if (G.style === 'conical') {
       const len = cw * 0.72;
       let g = body(`M ${f(x0)} ${f(-h * 0.58)} L ${f(x0 + len - 0.35)} ${f(-h * 1.12)} Q ${f(x0 + len)} ${f(-h * 1.12)} ${f(x0 + len)} ${f(-h * 0.9)} V ${f(h * 0.9)} Q ${f(x0 + len)} ${f(h * 1.12)} ${f(x0 + len - 0.35)} ${f(h * 1.12)} L ${f(x0)} ${f(h * 0.58)} Z`);
       for (const k of [-0.75, -0.45, -0.15, 0.15, 0.45, 0.75]) g += flute(`M ${f(x0 + 0.2)} ${f(k * h * 0.6)} L ${f(x0 + len - 0.45)} ${f(k * h * 1.1)}`);
@@ -921,20 +965,24 @@ function drawTop(design, { crop = false, detail = 'full', parts = false } = {}) 
     }
     return knurl(x0, d.crown === 'screw-down' ? 2.9 : 2.5, cw);
   };
-  const crownDeg = d.crownPosition === '12' ? -90 : d.crownPosition === '4' ? 30 : d.crownPosition === '9' ? 180 : 0;
-  // on straight-sided cases a crown at 4 simply sits lower on the flank
-  const slid = d.crownPosition === '4' && shape !== 'round' && shape !== 'cushion';
-  const reachX = d.crownPosition === '12' ? B : shape === 'cushion' && crownDeg ? A * 1.02 : flank;
-  if (d.crownGuards === 'guards' && d.crownPosition !== '12') {
+  const crownDeg = G.at - 90;
+  // on straight-sided cases a crown above or below the middle simply slides along the flank
+  const slid = G.slide !== 0;
+  const reachX = (G.at === 0 ? B : slid ? (shape === 'cushion' ? A : flank) : shape === 'cushion' && crownDeg ? A * 1.02 : flank) - G.sink;
+  const crownTurn = slid ? `translate(0 ${f(G.slide)})${G.side < 0 ? ' rotate(180)' : ''}` : `rotate(${crownDeg})`;
+  // pushers near 12 or 6 stand on the top or bottom of a case that is longer than it is wide
+  const pusherR = (deg) => (shape !== 'round' && Math.abs(Math.cos(rad(deg))) > 0.8 ? B / Math.abs(Math.cos(rad(deg))) : flank);
+  if (G.guards) {
     // two shoulders raised from the flank, one each side of the crown
     const gy = cw * 0.5 + 0.3, gl = 2.3, gw = 1.7;
     const guard = (sy) => `M ${f(reachX - 1.4)} ${f(sy * (gy + gw + 1.7))} Q ${f(reachX + gl * 0.45)} ${f(sy * (gy + gw + 0.7))} ${f(reachX + gl)} ${f(sy * (gy + gw * 0.5))} Q ${f(reachX + gl + 0.2)} ${f(sy * (gy + 0.05))} ${f(reachX + gl - 0.4)} ${f(sy * gy)} L ${f(reachX - 1.4)} ${f(sy * gy)} Z`;
-    s += `<g transform="${slid ? `translate(0 ${f(B * 0.4)})` : `rotate(${crownDeg})`}">`;
+    s += `<g transform="${crownTurn}">`;
     for (const sy of [-1, 1]) s += `<path d="${guard(sy)}" transform="translate(.25 .35)" fill="#000" opacity=".3"/><path d="${guard(sy)}" fill="${url('h')}" stroke="${M.dark(0.9)}" stroke-width=".18" stroke-linejoin="round"/><path d="M ${f(reachX - 0.2)} ${f(sy * (gy + gw + 0.9))} Q ${f(reachX + gl * 0.5)} ${f(sy * (gy + gw + 0.3))} ${f(reachX + gl - 0.25)} ${f(sy * (gy + gw * 0.5))}" fill="none" stroke="${M.light(1)}" stroke-width=".22" stroke-linecap="round" opacity="${sy < 0 ? 0.8 : 0.4}"/>`;
     s += '</g>';
   }
-  s += `<g transform="${slid ? `translate(0 ${f(B * 0.4)})` : `rotate(${crownDeg})`}"><rect x="${f(reachX - 0.6)}" y="${f(-cw * 0.3)}" width="1.5" height="${f(cw * 0.6)}" fill="${url('h')}" stroke="${M.dark(0.85)}" stroke-width=".15"/>${crownAt(reachX + (d.crown === 'screw-down' ? 0.5 : 0.8))}</g>`;
-  if (c.complications.includes('chrono')) for (const deg of d.crownPosition === '4' ? [55, 90] : d.crownPosition === '9' ? [240, 300] : [60, 120]) {
+  s += `<g transform="${crownTurn}"><rect x="${f(reachX - 0.6)}" y="${f(-cw * 0.3)}" width="1.5" height="${f(cw * 0.6)}" fill="${url('h')}" stroke="${M.dark(0.85)}" stroke-width=".15"/>${crownAt(reachX + G.gap)}${G.top?.bow ? `<circle cx="${f(reachX + G.gap + G.body + G.top.bow - cw * 0.33)}" cy="0" r="${f(cw * 0.3)}" fill="none" stroke="${M.dark(0.9)}" stroke-width=".95"/><circle cx="${f(reachX + G.gap + G.body + G.top.bow - cw * 0.33)}" cy="0" r="${f(cw * 0.3)}" fill="none" stroke="${M.base}" stroke-width=".65"/><path d="M ${f(reachX + G.gap + G.body + G.top.bow - cw * 0.33)} ${f(-cw * 0.3)} a ${f(cw * 0.3)} ${f(cw * 0.3)} 0 0 0 0 ${f(cw * 0.6)}" fill="none" stroke="${M.light(1)}" stroke-width=".22" opacity=".8"/>` : ''}</g>`;
+  for (const deg of G.pushers) {
+    const flank = pusherR(deg);
     s += `<g transform="rotate(${deg - 90})"><rect x="${f(flank - 0.8)}" y="-.95" width="2.4" height="1.9" fill="${url('h')}" stroke="${M.dark(0.85)}" stroke-width=".15"/><rect x="${f(flank + 1.5)}" y="-1.75" width="1.7" height="3.5" rx=".7" fill="${url('h')}" stroke="${M.dark(0.9)}" stroke-width=".18"/><path d="M ${f(flank + 1.9)} -1.35 v 2.7" stroke="${M.light(1)}" stroke-width=".25" opacity=".7"/></g>`;
   }
 
@@ -1118,6 +1166,7 @@ function drawTop(design, { crop = false, detail = 'full', parts = false } = {}) 
     }
   }
 
+  if (sideways) s += '<g transform="rotate(90)">'; // knock-on effects: a sideways dial is the same dial, a quarter turn round
   // ---------- dial ----------
   s += outline(bShape, a + 0.32, b + 0.32, `fill="#0b0b0d" stroke="${url('e')}" stroke-width=".3"`);
   const far = Math.hypot(a, b) + 1;
@@ -1412,7 +1461,7 @@ function drawTop(design, { crop = false, detail = 'full', parts = false } = {}) 
   // ---------- chapter ring ----------
   // a crown at 12 means the movement is turned a quarter, and its subdials with it
   // a crown on the left means the movement is turned half a circle: what it drives changes side, and the date keeps its place on a disc printed for it
-  const turned = (pos) => (d.crownPosition === '12' && c.rotatable ? ((pos + 8) % 12) + 1 : d.crownPosition === '9' ? ((pos + 5) % 12) + 1 : pos);
+  const turned = (pos) => (movementTurn(d) ? ((pos + movementTurn(d) - 1) % 12) + 1 : pos); // knock-on effects
   const occupied = new Set(c.subdials.map(turned));
   if (c.datePos && d.dateWindow) occupied.add(dateHour(d));
   for (const spot of [c.moon, c.gauge]) if (spot) occupied.add(turned(spot));
@@ -1649,6 +1698,7 @@ function drawTop(design, { crop = false, detail = 'full', parts = false } = {}) 
   }
   s += `<circle cx=".2" cy=".3" r="1.2" fill="#000" opacity=".3"/><circle r="1.15" fill="${url('g')}"/><circle r=".5" fill="${mix(applied, '#000000', 0.55)}"/><circle cx="-.12" cy="-.14" r=".22" fill="#fff" opacity=".85"/>`;
 
+  if (sideways) s += '</g>';
   // ---------- crystal ----------
   const none = d.arCoating === 'none';
   const glare = none ? 0.2 : d.arCoating === 'inside' ? 0.11 : 0.055;
@@ -1685,7 +1735,7 @@ function drawTop(design, { crop = false, detail = 'full', parts = false } = {}) 
   if (parts) {
     const hit = hitLayer({
       d, x, c, u, vb: crop ? [-27, -31, 27, 31] : [-31, -48, 31, 48], shape, bShape, shaped, A, B, a, b, bA, bB, lug, lw, top, end, endW, rootY, lugGeo,
-      cw, flank, reachX, crownDeg, slid, skel, onRing, arc, ringW, marks, pave, jewelled, reach, inner, turned, edge, dateAt,
+      cw, flank, reachX, crownDeg, slid, G, topExtra, pusherR, skel, onRing, arc, ringW, marks, pave, jewelled, reach, inner, turned, edge, dateAt,
     });
     s += hit.svg;
     anchors = hit.anchors;

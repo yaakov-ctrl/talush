@@ -9,7 +9,9 @@
 //   renderStill(design, { width, height, view, background }) -> Promise<dataURL>
 import * as THREE from '../vendor/three.module.js';
 import { derive, normalize } from './engine.js';
+import { movementTurn } from './consequences.js'; // knock-on effects: how far the movement is turned for the crown
 import { markerMakeOf, dateHour, isElectric } from './catalog.js';
+import { claspOf, buckleOf, buckleWidthOf } from './catalog.js';
 import { renderTop } from './render.js';
 import { addPersonal, whenLogo } from './personal3d.js';
 import { inlineUserText } from './personalart.js';
@@ -1011,6 +1013,7 @@ function materialKit(d, bag) {
 
 const mesh = (parent, geometry, material, { cast = true, receive = true, position } = {}) => {
   const m = new THREE.Mesh(geometry, material);
+  if (partNow) m.userData.part = partNow; // picking: every mesh knows the part it was built for
   m.castShadow = cast; m.receiveShadow = receive;
   if (position) m.position.set(...position);
   parent.add(m);
@@ -1018,6 +1021,91 @@ const mesh = (parent, geometry, material, { cast = true, receive = true, positio
 };
 /** A group whose own contents move: merged by itself, never into its parent. */
 const moving = (parent) => { const g = new THREE.Group(); g.userData.moving = true; parent.add(g); return g; };
+
+// ---------- picking (begin): which part of the watch a point of the model belongs to ----------
+/** The parts a click on the model can open: the same keys as the flat drawing (render.js PART_KEYS). */
+export const PICK_PARTS = ['case', 'bezel', 'dial', 'markers', 'hands', 'crystal', 'crown', 'strap', 'buckle', 'movement'];
+/** While a watch is built, whatever is added to `root` belongs to the part named last: call with the next part's key, and with null at the end. */
+export function partMarker(root) {
+  let from = 0, key = null;
+  return (next) => { for (let i = from; i < root.children.length; i++) root.children[i].userData.part ??= key ?? undefined; from = root.children.length; key = next; partNow = next; };
+}
+/** The part being built right now: `mesh()` stamps it on what it makes, wherever that is added. */
+let partNow = null;
+const asPart = (key, build) => { const was = partNow; partNow = key; try { return build(); } finally { partNow = was; } };
+/** The part an object belongs to: its own tag, or the nearest tagged parent's; null when none. */
+export function partOf(object) {
+  for (let o = object; o; o = o.parent) if (o.userData?.part) return o.userData.part;
+  return null;
+}
+/** The part under one hit of a raycaster. A merged mesh holds many parts: it carries the run of vertices of each (`userData.parts`). */
+export function partAtHit(hit) {
+  const runs = hit?.object?.userData?.parts;
+  if (runs && hit.faceIndex != null) {
+    const v = hit.faceIndex * 3;
+    for (const [start, count, key] of runs) if (v >= start && v < start + count) return key;
+    return null;
+  }
+  return hit?.object ? partOf(hit.object) : null;
+}
+const SEEN_THROUGH = ['dial', 'markers', 'hands', 'movement'];
+/**
+ * The part a pointer means, from the raycaster's hits (nearest first). Glass is looked through to what lies under it:
+ * the crystal answers only at its edge, seen from the side, or where nothing of the dial lies behind it.
+ */
+export function pickPart(hits, direction) {
+  for (let i = 0; i < hits.length; i++) {
+    const hit = hits[i], key = partAtHit(hit);
+    if (!key) continue; // an engraving or a mark painted on a surface: the surface under it answers
+    if (!hit.object.material?.transparent || hit.object.userData?.merged) return { key, hit };
+    const grazing = hit.face && direction ? Math.abs(hit.face.normal.clone().transformDirection(hit.object.matrixWorld).dot(direction)) < 0.3 : false;
+    const under = hits.slice(i + 1).find((h) => { const k = partAtHit(h); return k && !(h.object.material?.transparent && !h.object.userData?.merged); });
+    const inner = under && partAtHit(under);
+    if (!grazing && inner && (SEEN_THROUGH.includes(inner) || key !== 'crystal')) return { key: inner, hit: under };
+    return { key, hit };
+  }
+  return null;
+}
+/** A faint light laid over one part of the built watch, for the pointer resting on it. Returns the meshes added. */
+function glowPart(root, key, material) {
+  const added = [];
+  const lay = (like, glow) => { glow.userData.glow = true; glow.raycast = () => {}; glow.renderOrder = 5; glow.castShadow = glow.receiveShadow = false; like.parent.add(glow); added.push(glow); };
+  const all = [];
+  root.traverse((o) => { if (o.isMesh && !o.userData.glow) all.push(o); });
+  for (const o of all) {
+    const runs = o.userData.parts;
+    if (runs) {
+      const mine = runs.filter((r) => r[2] === key), total = mine.reduce((n, r) => n + r[1], 0);
+      if (!total) continue;
+      const src = o.geometry.attributes.position.array, array = new Float32Array(total * 3);
+      let at = 0;
+      for (const [start, count] of mine) { array.set(src.subarray(start * 3, (start + count) * 3), at); at += count * 3; }
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.BufferAttribute(array, 3));
+      lay(o, new THREE.Mesh(g, material));
+    } else if (partOf(o) === key) {
+      const glow = o.isInstancedMesh ? new THREE.InstancedMesh(o.geometry, material, o.count) : new THREE.Mesh(o.geometry, material);
+      if (o.isInstancedMesh) glow.instanceMatrix = o.instanceMatrix;
+      glow.position.copy(o.position); glow.quaternion.copy(o.quaternion); glow.scale.copy(o.scale);
+      glow.userData.borrowed = true; // the geometry belongs to the part itself
+      lay(o, glow);
+    }
+  }
+  return added;
+}
+/** How many triangles of the built watch belong to each part ('' holds those of no part): a check that every part can be picked. */
+export function partCensus(design, options = { texSize: 1024, motion: false }) {
+  const watch = buildWatch(design, options), count = {};
+  const add = (key, n) => { count[key ?? ''] = (count[key ?? ''] ?? 0) + n; };
+  watch.root.traverse((o) => {
+    if (!o.isMesh) return;
+    const runs = o.userData.parts, tris = (o.geometry.index ? o.geometry.index.count : o.geometry.attributes.position.count) / 3 * (o.isInstancedMesh ? o.count : 1);
+    if (runs) for (const [, n, key] of runs) add(key, n / 3); else add(partOf(o), tris);
+  });
+  watch.dispose();
+  return count;
+}
+// ---------- picking (end) ----------
 
 /** Joins still meshes that share a material, so a few hundred parts cost a few dozen draw calls. */
 function mergeStill(group) {
@@ -1036,7 +1124,7 @@ function mergeStill(group) {
           const material = materials[part.materialIndex] ?? materials[0];
           const id = `${material.uuid}-${child.castShadow}-${child.receiveShadow}`;
           if (!buckets.has(id)) buckets.set(id, { material, cast: child.castShadow, receive: child.receiveShadow, parts: [] });
-          buckets.get(id).parts.push([g, part.start, part.count]);
+          buckets.get(id).parts.push([g, part.start, part.count, partOf(child)]);
         }
         if (!child.geometry.userData.shared) child.geometry.dispose();
         child.parent.remove(child);
@@ -1060,6 +1148,10 @@ function mergeStill(group) {
     }
     const m = mesh(group, merged, material, { cast, receive });
     m.userData.merged = true;
+    // picking: which run of vertices is which part
+    const runs = []; let v0 = 0;
+    for (const [, , count, key] of parts) { const last = runs.at(-1); if (last && last[2] === key) last[1] += count; else runs.push([v0, count, key]); v0 += count; }
+    m.userData.parts = runs;
   }
   for (const child of inner) if (!child.isMesh) mergeStill(child);
 }
@@ -1917,6 +2009,7 @@ function gemMaterial(d, kit, geometry = brilliant()) {
 /** Stones as one instanced mesh, each set from { p: [x, y, z], s: scale or [sx, sy, sz], turn, tilt }. */
 function setStones(root, geometry, material, list, seed = 13) {
   const stones = new THREE.InstancedMesh(geometry, material, list.length), o = new THREE.Object3D(), rr = noise(seed);
+  if (partNow) stones.userData.part = partNow; // picking
   list.forEach(({ p, s, turn = rr() * TAU, tilt = 0.1 }, i) => {
     o.position.set(...p); o.scale.set(...[].concat(s, s, s).slice(0, 3)); o.rotation.set((rr() - 0.5) * tilt, (rr() - 0.5) * tilt, turn);
     o.updateMatrix(); stones.setMatrixAt(i, o.matrix);
@@ -2085,6 +2178,10 @@ function buildBezel({ d, x, root, kit, bag, shape, shaped, a, b, bA, bB, zCase, 
 
 /* ───────────────────────── crown ───────────────────────── */
 
+/** How far the modelled crown stands out from where it is mounted (what buildCrown returns), known before it is built. */
+const crownLength = (d, r) => (d.crownStyle === 'onion' ? 1.3 + r * 1.1 * 1.4 + 0.9 : d.crownStyle === 'conical' ? 4.8
+  : (d.crown === 'screw-down' ? 0.85 + 3.6 : 0.7 + 3.1) + (d.crownStyle === 'cabochon' ? r * 0.6 : 0.24));
+
 function buildCrown({ d, g, kit, bag, r, engraved }) {
   const carve = (m) => (engraved ? engrave(bag, m, engraved, 'tile', 4.5) : m);
   const stem = (rr, len) => mesh(g, lathe([[rr, 0], [rr, len]], 48), kit.polished);
@@ -2131,6 +2228,7 @@ function buildWatch(design, { texSize = 2048, motion = true } = {}) {
   if (skeleton) d.dialFinish = 'skeleton';
   if (typeof raw.chapterColor === 'string' && (RING_TONES[raw.chapterColor] || /^#[0-9a-f]{6}$/i.test(raw.chapterColor))) d.chapterColor = raw.chapterColor;
   const bag = [], root = new THREE.Group(), tickers = [], uniforms = { sun: { value: 0.9 } };
+  const part = partMarker(root); // picking: each section below names the part it builds
   const kit = materialKit(d, bag);
   kit.caseKey = d.coating === 'pvd-gold' ? 'gold-yellow' : d.coating === 'pvd-rose' ? 'gold-rose' : d.caseMaterial;
   const shape = d.caseShape, shaped = Boolean(x.shape.shapedDial);
@@ -2152,11 +2250,18 @@ function buildWatch(design, { texSize = 2048, motion = true } = {}) {
   };
   const carved = (m, layout = 'tile', repeat) => (carveOn.case ? engrave(bag, m, engraved, layout, 7, repeat) : m);
   const crownAt = Number(d.crownPosition) || 3;
+  // knock-on effects: the crown, the pushers and the room they take, as the engine measured them (consequences.js)
+  const G = x.crown, sideways = d.dialTurn === 'sideways';
+  // a sideways dial: the dial, movement and crown are built a quarter turn back and the whole head turned forward again, so lugs and strap (in `strapSide`) stay put
+  const strapSide = sideways ? new THREE.Group() : root;
+  if (sideways) { strapSide.rotation.z = Math.PI / 2; root.add(strapSide); }
+  const inRoot = (deg) => (sideways ? (deg + 270) % 360 : deg);
 
   // bezel footprint
   const bA = Math.min(a + x.bezelWidth, A - 0.45), bB = shaped ? Math.min(b + x.bezelWidth, B - 0.45) : bA;
   const rimIn = Math.max(0.35, A - bA);
 
+  part('case');
   /* case middle: polished chamfers, flank and top are separate surfaces so their edges stay crisp */
   const zLow = zMove + 0.15;
   const band = (profile, mat, opts) => mesh(root, loft(shape, A, B, profile, opts), mat);
@@ -2193,11 +2298,15 @@ function buildWatch(design, { texSize = 2048, motion = true } = {}) {
   const zTipTop = zCase - clamp((lug - B * 0.6) * 0.42, 2.6, 4.4);
   const zStrap = zTipTop - 1.15;
   const onionLength = clamp(A * 0.3, 5.4, 6.8) / 2 * 1.1 * 1.4 + 2.1;
-  const topExtra = crownAt === 12 ? Math.max(0, B + (d.crownStyle === 'onion' ? onionLength : 5.2) - lug + 1.2) : 0;
+  // with a crown at 12 the strap bar sits beyond the crown: the upper lugs grow by what the modelled crown needs
+  const crownR = G.dia / 2;
+  const crownStands = G.top ? crownLength({ ...d, crownStyle: G.style }, crownR) - 0.3 - G.sink + (G.top.bow ? crownR * 1.1 : 0) : 0;
+  const strapStartTop = G.top ? B + Math.max(crownStands, G.chrono ? 4.2 : 0) + 1.0 : 0;
+  const topExtra = G.top ? Math.max(0, strapStartTop + 2.4 - lug) : crownAt === 12 ? Math.max(0, B + (d.crownStyle === 'onion' ? onionLength : 5.2) - lug + 1.2) : 0;
   const wire = d.lugStyle === 'wire';
   const bars = [];
   // on a shaped watch the bezel fills the case, so the lugs begin where it ends
-  const yStart = shaped ? bB - 0.6 : shape === 'round' ? A * 0.5 : B * 0.55;
+  const yStart = shaped ? bB - 0.6 : shape === 'round' ? (G.slender ? Math.max(A * 0.5, Math.min(A * 0.97, Math.sqrt(Math.max(A * A - (tipOut + 1.4) ** 2, 0)))) : A * 0.5) : B * 0.55; // slender where a crown or pusher stands beside the lug
   const lugTop = (t) => lerp(zCase - 0.28, zTipTop, Math.max(0, (t - 0.18) / 0.82) ** 1.9);
   const lugH = (t) => lerp(Math.min(4.6, (zCase - zLow) * 0.8), 2.0, smooth(t));
   const lugStations = (side, up, end) => {
@@ -2238,20 +2347,20 @@ function buildWatch(design, { texSize = 2048, motion = true } = {}) {
           new Vector3(side * (xs + 0.2), up * lerp(y0, barY, 0.55), lerp(zLow, zCase, 0.5)),
           new Vector3(side * xs, up * barY, zBar),
         ]);
-        mesh(root, new THREE.TubeGeometry(curve, 48, 1.55, 24), carved(kit.polished, 'tile', [2, 1]));
-        const cap = new THREE.Group(); cap.position.set(side * xs, up * barY, zBar); cap.rotation.y = side * Math.PI / 2; root.add(cap);
+        mesh(strapSide, new THREE.TubeGeometry(curve, 48, 1.55, 24), carved(kit.polished, 'tile', [2, 1]));
+        const cap = new THREE.Group(); cap.position.set(side * xs, up * barY, zBar); cap.rotation.y = side * Math.PI / 2; strapSide.add(cap);
         mesh(cap, lathe([[1.2, -1.4], [1.7, -1.3], [1.85, -0.9], [1.85, 0.9], [1.6, 1.1]], 64), kit.polished);
         mesh(cap, lathe([[1.6, 1.1], [1.75, 1.35], [1.7, 1.7], [1.05, 1.95], [1.0, 2.15], [0.6, 2.4], [0.01, 2.46]], 64), kit.polished);
         mesh(cap, new THREE.TorusGeometry(1.86, 0.13, 10, 48), kit.bevel, { position: [0, 0, -0.55] });
         mesh(cap, new THREE.TorusGeometry(1.86, 0.13, 10, 48), kit.bevel, { position: [0, 0, 0.55] });
       }
-      const rod = mesh(root, new THREE.CylinderGeometry(0.95, 0.95, xs * 2, 32), kit.polished, { position: [0, up * barY, zBar] });
+      const rod = mesh(strapSide, new THREE.CylinderGeometry(0.95, 0.95, xs * 2, 32), kit.polished, { position: [0, up * barY, zBar] });
       rod.rotation.z = Math.PI / 2;
       // a hinged yoke ties the bar back to the case
       const from = up === 1 && crownAt === 12 ? null : B - 1.2;
       if (from && barY - from > 1.4) {
         const w = lw * 0.62, yoke = shapeFrom([[-w, up * from], [w, up * from], [w * 0.92, up * (barY - 0.4)], [-w * 0.92, up * (barY - 0.4)]]);
-        mesh(root, slab(yoke, 2.4, 0.6, 24, 3), carved(kit.polished), { position: [0, 0, zBar - 0.4] });
+        mesh(strapSide, slab(yoke, 2.4, 0.6, 24, 3), carved(kit.polished), { position: [0, 0, zBar - 0.4] });
       }
       bars.push({ y: barY, z: zBar });
       continue;
@@ -2272,21 +2381,27 @@ function buildWatch(design, { texSize = 2048, motion = true } = {}) {
         g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
         g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
         g.setIndex(idx); g.computeVertexNormals();
-        mesh(root, g, faceMats[f]);
+        mesh(strapSide, g, faceMats[f]);
       }
       const last = st.at(-1);
-      mesh(root, facets([1, 2, 3, 4, 5, 6].map((i) => [last[0], last[i], last[i + 1]])), kit.side);
+      mesh(strapSide, facets([1, 2, 3, 4, 5, 6].map((i) => [last[0], last[i], last[i + 1]])), kit.side);
     }
   }
 
+  // knock-on effects: the bridge of a hooded lug, which closes the window the crown at 12 sits in
+  if (G.top?.style === 'hooded') {
+    const y0 = strapStartTop - 0.4, y1 = lug + topExtra + 0.2;
+    mesh(strapSide, slab(shapeFrom([[-lw - 0.3, y0], [lw + 0.3, y0], [lw + 0.3, y1], [-lw - 0.3, y1]]), 1.7, 0.25, 8, 2), [carved(kit.top), kit.bevel], { position: [0, 0, zTipTop - 1.55] });
+  }
   // collar round the neck of a crown at twelve
-  if (crownAt === 12) mesh(root, lathe([[2.5, 0], [2.9, 0.25], [2.9, 0.8], [2.3, 1.15], [1.6, 1.25]], 64), kit.polished, { position: [0, B - 0.55, lerp(zMove, 0, 0.55)] }).rotation.x = -Math.PI / 2;
+  if (crownAt === 12 && G.top?.style !== 'recessed') mesh(root, lathe([[2.5, 0], [2.9, 0.25], [2.9, 0.8], [2.3, 1.15], [1.6, 1.25]], 64), kit.polished, { position: [0, B - 0.55, lerp(zMove, 0, 0.55)] }).rotation.x = -Math.PI / 2;
 
+  part('bezel');
   /* bezel */
   buildBezel({ d, x, root, kit, bag, shape: dialShape, shaped, a, b, bA, bB, zCase, zBezel, texSize, engraved: carveOn.bezel ? engraved : null });
 
+  part('crown');
   /* crown, guards and pushers */
-  const crownR = (d.crown === 'screw-down' ? clamp(A * 0.3, 5.4, 6.8) : clamp(A * 0.26, 4.4, 5.8)) / 2;
   const zCrown = lerp(zMove, 0, 0.55);
   const flankR = (deg) => {
     if (shape === 'round') return A;
@@ -2302,8 +2417,12 @@ function buildWatch(design, { texSize = 2048, motion = true } = {}) {
     root.add(g);
     return g;
   };
-  const crownDeg = crownAt === 12 ? 0 : crownAt === 4 ? 120 : 90;
-  buildCrown({ d, g: along(crownDeg, flankR(crownDeg) - 0.3), kit, bag, r: crownR, engraved: carveOn.case ? engraved : null });
+  const crownDeg = inRoot(G.slide ? (G.side > 0 ? 90 : 270) : G.at);
+  const crownGroup = along(crownDeg, flankR(crownDeg) - 0.3 - G.sink);
+  if (G.slide) crownGroup.position.y = -G.slide; // on a straight flank the crown slides along it
+  const crownLen = buildCrown({ d: { ...d, crownStyle: G.style }, g: crownGroup, kit, bag, r: crownR, engraved: carveOn.case ? engraved : null });
+  // the bow of a pocket-watch crown: a ring through the tip of the crown, lying in the plane of the dial
+  if (G.top?.bow) mesh(crownGroup, new THREE.TorusGeometry(crownR * 0.62, 0.42, 16, 64), kit.polished, { position: [0, 0, crownLen + crownR * 0.42] }).rotation.y = Math.PI / 2;
   if (((d.bezel === 'dive' && shape === 'round') || d.crownGuards === 'guards') && crownAt !== 12) {
     const guards = new THREE.Group(); guards.rotation.z = -rad(crownDeg - 90); root.add(guards);
     for (const s of [1, -1]) {
@@ -2313,13 +2432,15 @@ function buildWatch(design, { texSize = 2048, motion = true } = {}) {
       mesh(guards, slab(sh, h, 0.6), [kit.top, kit.bevel], { position: [0, 0, zCrown - h / 2] });
     }
   }
-  if (c.complications.includes('chrono')) for (const deg of crownAt === 9 ? [240, 300] : [60, 120]) {
+  for (const at of G.pushers) {
+    const deg = inRoot(at);
     const g = along(deg, flankR(deg) - 0.4);
     mesh(g, lathe([[1.25, 0], [1.25, 1.3], [1.05, 1.45], [0.7, 1.5]], 48), kit.side);
     mesh(g, lathe([[0.72, 1.3], [0.72, 2.4]], 32), kit.polished);
     mesh(g, lathe([[1.35, 2.35], [1.75, 2.55], [1.75, 3.9], [1.45, 4.3], [0.01, 4.38]], 64), kit.polished);
   }
 
+  part('case');
   /* caseback */
   const br = Math.min(A, B) - 1.7, zb = zLow - 1.0;
   const window_ = d.caseback === 'display' ? Math.min(br - 2.4, c.movementD / 2 - 0.6) : 0;
@@ -2337,6 +2458,7 @@ function buildWatch(design, { texSize = 2048, motion = true } = {}) {
       back.position.z = zBack + 1.75;
       back.userData.moving = true;
       root.add(back); if (motion) tickers.push(back.userData.tick);
+      back.traverse((o) => { o.userData.part = 'movement'; }); // picking: seen through the glass back
     } else if (!mech) {
       mesh(root, new THREE.CircleGeometry(mR, 64).rotateY(Math.PI), kit.metal('#b9bcc4', 'brushed'), { position: [0, 0, zBack + 1.2] });
     }
@@ -2366,6 +2488,7 @@ function buildWatch(design, { texSize = 2048, motion = true } = {}) {
     }
   }
 
+  part('dial');
   /* dial */
   const handMat = handMaterial(d, kit);
   const ink = lumaOf(dialBaseColor(d)) <= 0.55 ? '#efece2' : '#17171c';
@@ -2373,7 +2496,7 @@ function buildWatch(design, { texSize = 2048, motion = true } = {}) {
   const edge = (deg) => (shaped ? Math.min(a / Math.abs(Math.sin(rad(deg)) || 1e-9), b / Math.abs(Math.cos(rad(deg)) || 1e-9)) : a);
   const inner = Math.min(mR, a) * 0.56;
   // a crown on the left: the movement is turned half a circle, and what it drives changes side
-  const turned = (pos) => (crownAt === 9 ? ((pos + 5) % 12) + 1 : pos);
+  const turned = (pos) => (movementTurn(d) ? ((pos + movementTurn(d) - 1) % 12) + 1 : pos); // knock-on effects: turned with the crown
   const subs = skeleton ? [] : c.subdials.map((at0) => {
     const pos = turned(at0);
     const [px, py] = clock(shaped && pos === 6 ? b * 0.5 : inner, pos * 30);
@@ -2499,6 +2622,7 @@ function buildWatch(design, { texSize = 2048, motion = true } = {}) {
     mesh(root, slab(frame, 0.34, 0.14), handMat.applied);
   }
 
+  part('movement');
   /* open heart */
   if (oh) {
     mesh(root, new THREE.CircleGeometry(oh.r + 0.5, 96), kit.physical({ color: '#8b8f96', metalness: 1, roughness: 0.55, roughnessMap: texture(bag, perlageCanvas(), { repeat: 0.2 }) }), { position: [oh.x, oh.y, -Math.min(3, c.height * 0.6)] });
@@ -2512,6 +2636,7 @@ function buildWatch(design, { texSize = 2048, motion = true } = {}) {
     torus(oh.x, oh.y, 0.06, oh.r + 0.2, 0.26, handMat.applied);
   }
 
+  part('dial');
   /* skeleton: the movement is the dial */
   if (skeleton) {
     const arc = ring?.arc;
@@ -2528,6 +2653,7 @@ function buildWatch(design, { texSize = 2048, motion = true } = {}) {
     }
   }
 
+  part('markers');
   /* indices */
   buildIndices({ d, c, a, b, shaped, edge, root, kit, mats: handMat, subs, date, oh, ring, dark, spots, z: ring ? ring.z : 0.02, skip12: x.personal.marks.some((p) => p.ok && p.replaces12) });
   if (d.gemSetting === 'pave' && d.gem !== 'none' && !skeleton) {
@@ -2545,6 +2671,7 @@ function buildWatch(design, { texSize = 2048, motion = true } = {}) {
     setStones(root, cached('bead', () => kept(new THREE.SphereGeometry(1, 12, 8))), kit.metal(GOLD.test(kit.caseKey) ? kit.color : '#eceef2', 'polished'), grains);
   }
 
+  part('hands');
   /* hands */
   const reach = Math.min(a, b);
   const hub = (z, r, mat) => mesh(root, lathe([[r, z - 0.35], [r, z - 0.05], [r * 0.82, z + 0.05], [0.01, z + 0.08]], 48), mat);
@@ -2584,6 +2711,7 @@ function buildWatch(design, { texSize = 2048, motion = true } = {}) {
     });
   }
 
+  part('crystal');
   /* crystal */
   {
     const ar = d.arCoating;
@@ -2619,8 +2747,9 @@ function buildWatch(design, { texSize = 2048, motion = true } = {}) {
     mesh(root, loft(dialShape, ca, cb, [[0.0, z0], [0.0, z0 + 0.22], [0.16, z0 + 0.3]], { planar: false, corner: shaped ? a * 0.2 : undefined }), rimMat, { cast: false });
   }
 
+  part('strap');
   /* strap or bracelet */
-  const strapPoints = buildStrap({ d, root, kit, bag, lw, B, lug, zStrap, bars, extra: [topExtra, 0], fine: texSize > 2048 });
+  const strapPoints = buildStrap({ d, root: strapSide, kit, bag, lw, B, lug, zStrap, bars, extra: [topExtra, 0], startTop: G.top ? strapStartTop : null, fine: texSize > 2048 });
 
   // what the camera has to hold: the head's extremes, crown and pushers included
   const head = [];
@@ -2630,13 +2759,21 @@ function buildWatch(design, { texSize = 2048, motion = true } = {}) {
   }
   for (const s of [1, -1]) for (const t of [1, -1]) head.push(new Vector3(s * (lw + 3), t * (lug + (t > 0 ? topExtra : 0)), zTipTop));
   if (crownAt !== 12) head.push(new Vector3(...clock(flankR(crownDeg) + 5.5, crownDeg), zCrown));
+  // a sideways dial: turn the head forward again; the lugs and strap in `strapSide` end where they always are
+  let whole = root;
+  if (sideways) {
+    root.rotation.z = -Math.PI / 2;
+    whole = new THREE.Group(); whole.add(root);
+    for (const p of head) if (Math.abs(p.z - zTipTop) > 1e-6) p.set(p.y, -p.x, p.z);
+  }
 
+  part(null);
   mergeStill(root);
   // the client's own words and marks, on the surfaces just built
   addPersonal({ d, x, root, bag, texture, texSize, zBack, zCrown, zFlank: (zLow + 0.9 + flankTop) / 2, crownDeg, ctx: { ink, printInk: ring ? (ring.light ? '#17171c' : '#efece2') : ink, applied: gilt ? '#e0ad4c' : '#d5d8de', dialBase: dialBaseColor(d), metal: kit.color } });
 
   return {
-    root, uniforms, tickers,
+    root: whole, uniforms, tickers,
     meta: { A, B, lug, zBack, head, strap: strapPoints },
     dispose() {
       root.traverse((o) => { if (o.geometry && !o.geometry.userData.shared) o.geometry.dispose(); if (o.isInstancedMesh) o.dispose(); });
@@ -2714,7 +2851,107 @@ function onStrap(path, s, x, n) {
 }
 const basis = (obj, f, p) => { obj.position.copy(p); obj.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(f.X, f.T, f.N)); return obj; };
 
-function buildStrap({ d, root, kit, bag, lw, B, lug, zStrap, bars, extra: reach = [0, 0], fine = false }) {
+// ---------- buckle and clasp (begin): every type, shape, metal and finish the catalogue offers, drawn as it is made ----------
+/** The buckle's metal as the model shows it: the case's own surfaces when it is matched, else the chosen metal in the chosen finish. */
+function buckleMetal3d(d, kit, usual) {
+  const b = buckleOf(d);
+  if (!b.own && b.finish === 'auto') return usual;
+  const hex = b.own ? caseColor({ caseMaterial: b.metal, coating: b.coating }) : kit.color;
+  if (!b.own && (kit.ceramic || kit.carbon)) return usual;
+  return kit.metal(hex, b.finish === 'brushed' ? 'brushed' : b.finish === 'polished' ? 'polished' : d.caseFinish === 'beadblast' ? 'bead' : d.caseFinish === 'brushed' ? 'satin' : 'polished');
+}
+/** A path that runs `off` millimetres inside the strap (toward the wrist), for the blades of a folding clasp. */
+const insidePath = (path, off) => ({ at: (s) => { const f = path.at(s); f.p.addScaledVector(f.N, -off); return f; } });
+/**
+ * The buckle or clasp of a strap, at the end of the short (12 o'clock) piece.
+ * A pin buckle is a frame and a tongue. A folding clasp keeps a smaller frame on top and adds the hinged blades under the strap;
+ * a butterfly clasp has two short blades that meet in the middle; the adjusting and diving clasps carry a longer cover.
+ */
+function buildBuckle({ d, root, kit, twelve, six, section, usual }) {
+  const type = claspOf(d), shape = d.buckleShape, metal = buckleMetal3d(d, kit, usual);
+  const g = new THREE.Group(); g.userData.part = 'buckle'; root.add(g);
+  const s = twelve.length + 0.5, w = section(twelve.length).w / 2 + 1.7;
+  const end = twelve.path.at(twelve.length);
+  const at = (x2, ds, n = 0) => onStrap(twelve.path, Math.min(twelve.length - 0.01, s), x2, n).p.addScaledVector(end.T, ds);
+  const pin = type === 'pin', reach = pin ? 7.8 : 5.6; // a clasp's frame only holds the strap end: it is shorter
+  if (shape === 'square') {
+    // flat bars with crisp corners, cut from plate
+    const bar = 1.9, hw = w + 0.35, frame = new THREE.Shape();
+    const r = 0.45, y0 = -1.9, y1 = reach + 0.6;
+    frame.moveTo(-hw + r, y0); frame.lineTo(hw - r, y0); frame.quadraticCurveTo(hw, y0, hw, y0 + r); frame.lineTo(hw, y1 - r); frame.quadraticCurveTo(hw, y1, hw - r, y1);
+    frame.lineTo(-hw + r, y1); frame.quadraticCurveTo(-hw, y1, -hw, y1 - r); frame.lineTo(-hw, y0 + r); frame.quadraticCurveTo(-hw, y0, -hw + r, y0);
+    const hole = new THREE.Path();
+    hole.moveTo(-hw + bar, y0 + bar); hole.lineTo(-hw + bar, y1 - bar); hole.lineTo(hw - bar, y1 - bar); hole.lineTo(hw - bar, y0 + bar); hole.closePath();
+    frame.holes.push(hole);
+    const geo = new THREE.ExtrudeGeometry(frame, { depth: 1.3, bevelEnabled: true, bevelThickness: 0.22, bevelSize: 0.22, bevelSegments: 2, curveSegments: 8 });
+    geo.translate(0, 0, -0.65);
+    basis(mesh(g, geo, metal), end, at(0, 0, 0.15));
+  } else {
+    // a round bar bent into a frame: the classic is full and rounded, the tapered one narrows toward its tip
+    const k = shape === 'tang' ? 0.62 : 1, soft = shape === 'tang' ? 0.5 : 0.8;
+    const pts = [at(-w, -1), at(-lerp(w, w * k, 0.5), reach * 0.5), at(-w * k * soft, reach * 0.93), at(0, reach), at(w * k * soft, reach * 0.93), at(lerp(w, w * k, 0.5), reach * 0.5), at(w, -1), at(0, -1.4)];
+    mesh(g, new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts, true, 'catmullrom', shape === 'tang' ? 0.12 : 0.25), 160, shape === 'tang' ? 0.95 : 1.05, 16, true), metal);
+  }
+  if (pin) {
+    mesh(g, new THREE.TubeGeometry(new THREE.CatmullRomCurve3([at(0, -1.2, 0.3), at(0, 3, 2.1), at(0, reach + 0.4, shape === 'square' ? 1.0 : 0.9)]), 32, 0.55, 10), metal);
+    return;
+  }
+  // a short fixed stud takes the place of the loose tongue
+  mesh(g, new THREE.TubeGeometry(new THREE.CatmullRomCurve3([at(0, -1.2, 0.3), at(0, 1.2, 1.5), at(0, 2.6, 1.1)]), 16, 0.5, 10), metal);
+  // the blades lie under the strap, against the wrist, and unfold to let the hand through
+  const bladeW = Math.max(7, w * 2 - 6.5), blade = (path, from, to, off, wide = bladeW) => mesh(g, sweepStrap(insidePath(path, off), from, to, () => ({ w: wide, t: 0.9, pad: 0 }), { steps: 40 }), metal);
+  const hinge = (path, at_, off) => { const f = insidePath(path, off).at(at_); const m = mesh(g, new THREE.CylinderGeometry(0.85, 0.85, bladeW + 1.6, 16), metal); m.position.copy(f.p); m.quaternion.setFromUnitVectors(new Vector3(0, 1, 0), f.X); };
+  const L = twelve.length, gap = 2.6;
+  if (type === 'butterfly') {
+    // two equal blades, one from each strap piece, meeting at a centre bridge
+    blade(twelve.path, L - 17, L - 0.5, gap);
+    hinge(twelve.path, L - 17, gap);
+    const m = Math.min(six.length - 4, six.path.meets ?? six.length - 14);
+    blade(six.path, m - 17, m - 0.5, gap + 3.2);
+    hinge(six.path, m - 17, gap + 3.2);
+    hinge(twelve.path, L - 0.5, gap);
+  } else {
+    // one long blade folded on itself: two layers, hinged at the far end
+    const long = type === 'folding' ? 26 : 30;
+    blade(twelve.path, L - long, L - 0.5, gap);
+    blade(twelve.path, L - long + 1.5, L - 3, gap + 1.25, bladeW - 2.4);
+    hinge(twelve.path, L - long, gap + 0.6);
+    hinge(twelve.path, L - 0.5, gap + 0.3);
+    if (type === 'micro' || type === 'dive') {
+      // the cover that carries the adjusting slide (or the fold-out extension): a wider plate over the blades
+      const cover = type === 'dive' ? 16 : 12;
+      mesh(g, sweepStrap(insidePath(twelve.path, gap - 0.9), L - cover - 1, L - 1, () => ({ w: w * 2 - 1.2, t: type === 'dive' ? 1.9 : 1.4, pad: 0 }), { steps: 24 }), metal);
+      for (const k of type === 'dive' ? [0.25, 0.5, 0.75] : [0.5]) hinge(twelve.path, L - 1 - cover * k, gap - 1.9);
+    }
+  }
+}
+/** The clasp of a metal bracelet, where the two halves meet behind the wrist. `link` makes a rounded bar of width, length and thickness. */
+function buildClasp({ d, root, kit, last, width, link }) {
+  const type = claspOf(d), metal = buckleMetal3d(d, kit, kit.top);
+  const g = new THREE.Group(); g.userData.part = 'buckle'; root.add(g);
+  const w = width + 0.8, lay = (geo, sAt, lift, x = 0) => { const { f, p } = onStrap(last.path, sAt, x, lift); return basis(mesh(g, geo, metal), f, p); };
+  const len = { folding: 19, butterfly: 8.5, micro: 24, dive: 28 }[type] ?? 19, thick = type === 'dive' ? 4.3 : type === 'butterfly' ? 3.0 : 3.6;
+  const at = last.length - 1.5;
+  lay(link(w, len, thick).clone(), at, 0.6);
+  if (type === 'butterfly') {
+    // nothing shows but a seam and the two release buttons at the sides
+    for (const sx of [-1, 1]) lay(new THREE.CylinderGeometry(1.1, 1.1, 1.4, 20).rotateZ(Math.PI / 2), at, 0.5, sx * (w / 2 + 0.35));
+    lay(new THREE.BoxGeometry(w * 0.96, 0.35, 0.5), at, 0.6 + thick / 2);
+  } else if (type === 'micro') {
+    // the slide that lets the bracelet out a few millimetres, and its release
+    lay(link(w * 0.6, 5.5, 1.2).clone(), at - 5, 0.6 + thick / 2 + 0.15);
+    for (const k of [-1, 0, 1]) lay(new THREE.BoxGeometry(w * 0.5, 0.3, 0.35), at - 5 + k * 1.3, 0.6 + thick / 2 + 0.85);
+    for (const sx of [-1, 1]) lay(new THREE.CylinderGeometry(1.0, 1.0, 1.2, 20).rotateZ(Math.PI / 2), at + 5, 0.5, sx * (w / 2 + 0.3));
+  } else if (type === 'dive') {
+    // the safety flap that folds over the cover, and the stepped extension under it
+    lay(link(w, 9, 1.3).clone(), at + 8, 0.6 + thick / 2 + 0.35);
+    lay(link(w * 0.5, 2.6, 1.6).clone(), at + 13.2, 0.6 + thick / 2 + 0.2);
+    for (const k of [-2, -1, 0, 1]) lay(new THREE.BoxGeometry(w * 0.82, 0.4, 0.4), at - 4 + k * 2.4, 0.6 + thick / 2 + 0.05);
+  }
+}
+// ---------- buckle and clasp (end) ----------
+
+function buildStrap({ d, root, kit, bag, lw, B, lug, zStrap, bars, extra: reach = [0, 0], startTop = null, fine = false }) {
   const metalBand = d.strap === 'bracelet' || d.strap === 'milanese';
   const wire = bars.length === 2;
   const y0 = d.strap === 'bracelet' ? B - 1.6 : Math.min(B - 1.2, lug - 2.6);
@@ -2724,7 +2961,7 @@ function buildStrap({ d, root, kit, bag, lw, B, lug, zStrap, bars, extra: reach 
     { sign: -1, length: metalBand ? circumference / 2 : clamp(d.wrist * 4.9, 76, 94) },
   ];
   sides.forEach((side, i) => {
-    side.start = wire ? bars[i].y : y0 + reach[i];
+    side.start = wire ? bars[i].y : i === 0 && startTop != null ? startTop + (metalBand ? 0.2 : 1.9) : y0 + reach[i]; // with a crown at 12 the strap end sits beyond the crown
     side.lug = lug + reach[i];
     side.path = wristPath(side.start, wire ? bars[i].z : zStrap, circumference * 0.75, side.sign, d.wrist);
     // a metal band closes exactly; a leather tail may run a little past the buckle side
@@ -2734,7 +2971,8 @@ function buildStrap({ d, root, kit, bag, lw, B, lug, zStrap, bars, extra: reach 
   // sample points the framing should keep in the picture: most of each half
   const sample = (shares) => sides.flatMap((side) => shares.flatMap((share) => [-lw, lw].map((x) => { const f = side.path.at(side.length * share); return new Vector3(x, f.p.y, f.p.z); })));
   const extent = { near: sample([0.2, 0.3]), loop: sample([0.36, 0.55, 0.75, 1]) };
-  const width = (s, len) => (d.strap === 'nato' ? lw * 2 - 0.15 : lerp(lw * 2 - 0.15, lw * 2 * (d.strap === 'rubber' || d.strap === 'silicone' ? 0.88 : d.strap === 'bracelet' && d.braceletTaper === 'taper' ? 0.68 : 0.82), smooth(clamp(s / (len * 0.8), 0, 1))));
+  const taperTo = d.strap === 'bracelet' ? (d.braceletTaper === 'taper' ? 0.68 : 0.82) : buckleWidthOf(d) / d.lugWidth; // buckle and clasp: a strap ends at the width the buckle is made to
+  const width = (s, len) => (d.strap === 'nato' ? lw * 2 - 0.15 : lerp(lw * 2 - 0.15, lw * 2 * taperTo, smooth(clamp(s / (len * 0.8), 0, 1))));
 
   if (d.strap === 'bracelet') {
     const polishedLink = d.caseFinish === 'beadblast' ? kit.top : d.caseFinish === 'brushed' ? kit.bevel : kit.polished;
@@ -2779,8 +3017,7 @@ function buildStrap({ d, root, kit, bag, lw, B, lug, zStrap, bars, extra: reach 
     }
     for (const g of shared.values()) g.dispose();
     // clasp where the two halves meet behind the wrist
-    const { f, p } = onStrap(sides[1].path, sides[1].length - 1.5, 0, 0.6);
-    basis(mesh(root, linkGeo(width(sides[1].length, sides[1].length) + 0.8, 19, 3.6).clone(), kit.top), f, p);
+    asPart('buckle', () => buildClasp({ d, root, kit, last: sides[1], width: width(sides[1].length, sides[1].length), link: linkGeo })); // buckle and clasp
     return extent;
   }
 
@@ -2869,6 +3106,7 @@ function buildStrap({ d, root, kit, bag, lw, B, lug, zStrap, bars, extra: reach 
       for (const sx of [-1, 1]) for (let s = 2.5; s < end; s += pitch) stitches.push([s, sx]);
       if (!tip) for (let k = -3; k <= 3; k++) stitches.push([end + 0.8, k / 3.6, true]);
       const inst = new THREE.InstancedMesh(new THREE.CapsuleGeometry(0.24, 1.15, 6, 10), thread, stitches.length);
+      if (partNow) inst.userData.part = partNow; // picking
       const o = new THREE.Object3D(), slant = new THREE.Quaternion();
       stitches.forEach(([s, sx, cross], i) => {
         const q = sec(s), hw = Math.max(0, q.w / 2 - 1.45);
@@ -2903,11 +3141,7 @@ function buildStrap({ d, root, kit, bag, lw, B, lug, zStrap, bars, extra: reach 
       mesh(root, sweepStrap(twelve.path, s, s + 4.2, section, { grow: 0.9, steps: 12 }), d.strap === 'nato' ? kit.metal(kit.color, 'satin') : mat);
     }
   }
-  const s = twelve.length + 0.5, w = section(twelve.length).w / 2 + 1.7;
-  const at = (x2, ds, n = 0) => onStrap(twelve.path, Math.min(twelve.length - 0.01, s), x2, n).p.addScaledVector(twelve.path.at(twelve.length).T, ds);
-  const curve = new THREE.CatmullRomCurve3([at(-w, -1), at(-w, 4), at(-w * 0.8, 7.2), at(0, 7.8), at(w * 0.8, 7.2), at(w, 4), at(w, -1), at(0, -1.4)], true, 'catmullrom', 0.25);
-  mesh(root, new THREE.TubeGeometry(curve, 160, 1.05, 16, true), hardware);
-  mesh(root, new THREE.TubeGeometry(new THREE.CatmullRomCurve3([at(0, -1.2, 0.3), at(0, 3, 2.1), at(0, 8.2, 0.9)]), 32, 0.55, 10), hardware);
+  asPart('buckle', () => buildBuckle({ d, root, kit, twelve, six, section, usual: hardware })); // buckle and clasp
   return extent;
 }
 
@@ -2918,6 +3152,7 @@ const VIEWS = {
   angle: { yaw: 0.6, pitch: -0.52, roll: 0.16 },
   side: { yaw: -Math.PI / 2, pitch: 0 },
   back: { yaw: Math.PI, pitch: 0 },
+  buckle: { yaw: Math.PI - 0.4, pitch: 0.6, zoom: 1.15 }, // from behind and above 12 o'clock, where the short strap piece ends in the buckle
 };
 
 function backdropShadow(meta) {
@@ -3081,19 +3316,44 @@ function createStage(target, { shadow = true } = {}) {
   let watch = null, backdrop = null;
   const view = { yaw: 0, pitch: 0, roll: 0, zoom: 1, panX: 0, panY: 0 };
   const lens = { tan: Math.tan(rad(16) / 2), dist: 300, fit: 300, maxZoom: 3, reachX: 20, reachY: 25 };
+  // picking: the ray under the pointer, and the faint light on the part it rests on
+  const caster = new THREE.Raycaster();
+  const glowMaterial = new THREE.MeshBasicMaterial({ color: '#fff3d8', transparent: true, opacity: 0.2, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2, toneMapped: false });
+  const lit = { key: null, meshes: [], again: null };
+  const dropGlow = () => { for (const m of lit.meshes) { m.parent?.remove(m); if (!m.userData.borrowed) m.geometry.dispose(); } lit.meshes = []; lit.key = null; };
   const dropBackdrop = () => { if (!backdrop) return; scene.remove(backdrop); backdrop.material.map.dispose(); backdrop.material.dispose(); backdrop.geometry.dispose(); backdrop = null; };
 
   return {
     renderer, view,
     get watch() { return watch; },
+    // picking (begin)
+    /** The part under a point of the picture (-1..1 across and up), or null: `{ key, point }`. */
+    pickAt(nx, ny) {
+      if (!watch) return null;
+      scene.updateMatrixWorld(true);
+      caster.setFromCamera(new Vector2(nx, ny), camera);
+      const found = pickPart(caster.intersectObject(watch.root, true), caster.ray.direction);
+      return found ? { key: found.key, point: found.hit.point } : null;
+    },
+    /** Light one part faintly (null: none). */
+    glow(key) {
+      if (key === lit.key) return false;
+      dropGlow();
+      lit.key = key;
+      if (key && watch) lit.meshes = glowPart(watch.root, key, glowMaterial);
+      return true;
+    },
+    // picking (end)
     set(design, options) {
       const next = buildWatch(design, options);
+      { const key = lit.key; dropGlow(); lit.again = key; } // picking: the light belongs to the model that is leaving
       if (watch) { pivot.remove(watch.root); watch.dispose(); }
       watch = next;
       pivot.add(watch.root);
       watch.root.position.z = 2;
       dropBackdrop();
       if (shadow) { backdrop = backdropShadow(watch.meta); scene.add(backdrop); }
+      if (lit.again) { lit.key = lit.again; lit.meshes = glowPart(watch.root, lit.key, glowMaterial); } lit.again = null; // picking
     },
     resize(w, h, ratio) {
       renderer.setPixelRatio(ratio);
@@ -3161,6 +3421,7 @@ function createStage(target, { shadow = true } = {}) {
     },
     rebuildEnvironment() { env.dispose(); env = studio(renderer); scene.environment = env.texture; },
     dispose(lose = true) {
+      dropGlow(); glowMaterial.dispose();
       watch?.dispose();
       dropBackdrop();
       env.dispose();
@@ -3184,7 +3445,7 @@ const clearGlyphs = () => { for (const k of cache.keys()) if (String(k).startsWi
 const fallbackMarkup = (design) => inlineUserText(renderTop(design));
 const fallbackUrl = (design) => `data:image/svg+xml;charset=utf-8,${encodeURIComponent(fallbackMarkup(design))}`;
 
-export function mountWatch(container, design, { interactive = true, autoRotate = false, view = 'angle', shadow = true } = {}) {
+export function mountWatch(container, design, { interactive = true, autoRotate = false, view = 'angle', shadow = true, pick = null, hover = null } = {}) {
   let current = design, disposed = false, stage = null;
   const host = document.createElement('div');
   host.style.cssText = 'position:relative;width:100%;height:100%;min-height:inherit;overflow:hidden';
@@ -3199,7 +3460,7 @@ export function mountWatch(container, design, { interactive = true, autoRotate =
     ready: Promise.resolve(),
     update(next) { current = next; flat(); },
     setView() {},
-    zoomBy() {}, resetView() {}, getZoom: () => 1, setDrag() {},
+    zoomBy() {}, resetView() {}, getZoom: () => 1, setDrag() {}, onPick() {}, onHover() {}, partAt: () => null,
     snapshot: () => fallbackUrl(current),
     dispose() { host.remove(); },
   });
@@ -3271,18 +3532,49 @@ export function mountWatch(container, design, { interactive = true, autoRotate =
     const t = VIEWS[name];
     if (!t || disposed) return;
     stage.view.yaw = wrap(stage.view.yaw);
-    goal = { yaw: t.yaw, pitch: t.pitch, roll: t.roll ?? 0, zoom: 1, panX: 0, panY: 0 };
+    goal = { yaw: t.yaw, pitch: t.pitch, roll: t.roll ?? 0, zoom: t.zoom ?? 1, panX: 0, panY: 0 };
     reach = null;
     velocity = 0; spinPaused = performance.now() + 6000; dirty = true;
   };
 
   const listeners = [];
+  let onPick_ = typeof pick === 'function' ? pick : null, onHover_ = typeof hover === 'function' ? hover : null, pickUnder = () => null; // picking
   let dragMove = false; // true: dragging slides the watch instead of turning it
   const on = (target, type, fn, opts) => { target.addEventListener(type, fn, opts); listeners.push(() => target.removeEventListener(type, fn, opts)); };
   if (interactive) {
     el.tabIndex = 0;
     const touches = new Map();
     let pinch = 0, middle = null;
+    // picking (begin): a press that neither moved nor lingered is a click on a part; a resting mouse lights the part under it
+    let press = null, hot = null, hoverTimer = 0, lastHover = null;
+    const partUnder = (e) => (lost || disposed ? null : stage.pickAt(...pointAt(e))?.key ?? null); // the picture on screen is the last frame drawn, and the ray is cast into that
+    pickUnder = partUnder;
+    const setHot = (key, e) => {
+      if (key !== hot) { hot = key; if (stage.glow(key)) dirty = true; }
+      if (!touches.size) el.style.cursor = key ? 'pointer' : dragMove ? 'move' : 'grab';
+      onHover_?.(key, e ? { clientX: e.clientX, clientY: e.clientY } : null);
+    };
+    on(el, 'pointerdown', (e) => {
+      clearTimeout(hoverTimer);
+      press = touches.size === 0 && e.button === 0 ? { id: e.pointerId, x: e.clientX, y: e.clientY, t: performance.now(), far: 0 } : null;
+      if (hot) setHot(null);
+    });
+    on(el, 'pointermove', (e) => {
+      if (press && e.pointerId === press.id) press.far = Math.max(press.far, Math.hypot(e.clientX - press.x, e.clientY - press.y));
+      if (touches.size || e.pointerType !== 'mouse' || e.buttons || !(onHover_ || onPick_)) return;
+      // the ray is cast when the pointer rests a moment, so turning and sliding stay smooth
+      lastHover = e; clearTimeout(hoverTimer);
+      hoverTimer = setTimeout(() => { if (!touches.size && lastHover) setHot(partUnder(lastHover), lastHover); }, hot ? 30 : 70);
+    });
+    on(el, 'pointerleave', () => { clearTimeout(hoverTimer); lastHover = null; if (hot) setHot(null); });
+    on(el, 'pointerup', (e) => {
+      const p = press; press = null;
+      if (!p || e.pointerId !== p.id || touches.size > 1 || p.far > 5 || performance.now() - p.t > 400 || !onPick_) return;
+      const key = partUnder(e);
+      onPick_(key, { clientX: e.clientX, clientY: e.clientY, touch: e.pointerType !== 'mouse' });
+    });
+    on(el, 'pointercancel', () => { press = null; });
+    // picking (end)
     on(el, 'pointerdown', (e) => { touches.set(e.pointerId, [e.clientX, e.clientY, e.timeStamp, e.button === 2 || e.button === 1 || e.shiftKey || dragMove]); el.setPointerCapture?.(e.pointerId); el.style.cursor = 'grabbing'; goal = null; reach = null; velocity = 0; });
     on(el, 'pointermove', (e) => {
       const p = touches.get(e.pointerId);
@@ -3379,6 +3671,12 @@ export function mountWatch(container, design, { interactive = true, autoRotate =
     getZoom() { return disposed ? 1 : stage.view.zoom; },
     /** 'move': a drag slides the watch; 'turn' (the default): a drag turns it. */
     setDrag(mode) { dragMove = mode === 'move'; if (interactive) el.style.cursor = dragMove ? 'move' : 'grab'; },
+    /** fn(key | null, { clientX, clientY, touch }): a click or tap on the model that was not a drag; key is a PICK_PARTS key, null off the watch. */
+    onPick(fn) { onPick_ = typeof fn === 'function' ? fn : null; },
+    /** fn(key | null, { clientX, clientY } | null): the part a resting mouse is over. */
+    onHover(fn) { onHover_ = typeof fn === 'function' ? fn : null; },
+    /** The part at a point of the page, or null. */
+    partAt(clientX, clientY) { return disposed ? null : pickUnder({ clientX, clientY }); },
     snapshot() {
       if (disposed) return '';
       if (lost) return fallbackUrl(current);

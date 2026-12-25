@@ -3,6 +3,7 @@
 // offline reader and the Claude prompt say the same things. No model is involved.
 import { CALIBERS, CASE_MATERIALS, OPTIONS, LUG_WIDTHS, RANGES, GEMS, BEZELS } from './catalog.js';
 import { normalize, derive, autofix } from './engine.js';
+import { knockCosts } from './consequences.js';
 import { personalCosts } from './personal.js';
 import { claspOf, isElectric, METAL_BANDS, LEATHERS, dateHour } from './catalog.js';
 
@@ -115,6 +116,19 @@ export function estimate(design) {
   // a clasp other than the one the strap usually has; on a precious case it is made in the same metal
   const clasp = claspOf(d), usual = claspOf({ ...d, clasp: 'auto' });
   if (clasp !== usual && CLASP[clasp]) strap = plus(strap, metalStrap ? [30, 150] : perGram ? [600, 2500] : CLASP[clasp]);
+  // buckle and clasp (begin): a buckle in a metal of its own. Matched to the case it is priced as it always was.
+  const buckle = x.buckle;
+  if (buckle.own && (buckle.metal !== d.caseMaterial || buckle.coating !== d.coating)) {
+    const own = METAL_PER_GRAM[buckle.metal];
+    // a special clasp on a precious case was priced above in the case metal: take that back, and price the metal chosen
+    if (clasp !== usual && CLASP[clasp] && perGram && !metalStrap) strap = plus(strap, [-600, -2500], CLASP[clasp]);
+    if (own) strap = plus(strap, [120, 500], [buckle.grams * own[0], buckle.grams * own[1]]);
+    else if (buckle.coating !== 'none') strap = plus(strap, [15, 70]);
+    else if (buckle.metal !== 'steel-316l') strap = plus(strap, [15, 80]);
+  }
+  if (d.buckleShape !== 'classic' && !metalStrap) strap = plus(strap, [5, 40]);
+  if (d.buckleFinish !== 'auto') strap = plus(strap, [5, 30]);
+  // buckle and clasp (end)
   if (d.strap === 'bracelet') {
     if (d.braceletLinks === 'folded') strap = times(strap, [0.6, 0.75]);
     if (d.braceletFix === 'screws') strap = plus(strap, [20, 90]);
@@ -138,6 +152,7 @@ export function estimate(design) {
   if (d.crownStyle === 'cabochon') add('Crown', [50, 300], 'cabochon-set');
   if (d.engravingMotif !== 'none') add('Engraving', times(ENGRAVING[d.engravingOn], q), `${OPTIONS.engravingMotif[d.engravingMotif]} on the ${OPTIONS.engravingOn[d.engravingOn].toLowerCase()}, ${d.quality === 'standard' ? 'cut by machine' : d.quality === 'haute' ? 'cut by hand' : 'machine-cut and finished by hand'}`);
   for (const [part, range, note] of personalCosts(d, derive(d))) add(part, range, note); // the client's own words and marks
+  for (const [part, range, note] of knockCosts(d)) add(part, range, note); // knock-on effects: a crown at 12, a sideways dial, a larger crown
   add('Finishing and assembly', times(FINISHING[d.quality], PLACE[d.assembly]), `${OPTIONS.quality[d.quality].toLowerCase()} level: assembly, regulation, testing and the hand-finishing hours${d.assembly !== 'any' ? `, in ${OPTIONS.assembly[d.assembly]}` : ''}`);
 
   const excluded = entries(d.customWork).filter((e) => !NOTE_KEYS.test(e));
@@ -685,7 +700,7 @@ const ALSO = {
   bezel: 'Say the word for a different bezel, or for stones on it or at the hours.', dial: 'Colour, a sector or multi-level layout, and the date window are yours to change by saying so.',
   markers: 'Numerals of any kind (Roman, Arabic, Breguet, Hebrew) are a word away.', hands: 'Any hand shape or colour: just name it.',
   crystal: 'A flat, domed or box profile is yours to choose.', crown: 'The crown can also sit at 4 or, on a hand-wound calibre, at 12.',
-  strap: 'Colour, stitching and width are yours to change by saying so.',
+  strap: 'Colour, stitching and width are yours to change by saying so, and so is the buckle: its type, shape and metal.',
   movement: 'Quartz, automatic or hand-wound is also your choice (“make it quartz”, “hand-wound”). For a German movement, say “German” and I explain how that is honestly done.',
 };
 
@@ -741,7 +756,9 @@ export function summary(design, state, keys = Object.keys(PART_LABEL)) {
 // ---------- what is known about the client, carried from turn to turn ----------
 const blank = () => ({ budget: null, wrist: null, asked: { level: false, size: false, build: false }, build: { at: null, done: {} } });
 let memo = blank();
-const copy = (s) => ({ budget: s.budget && typeof s.budget === 'object' ? { ...s.budget } : null, wrist: Number(s.wrist) > 0 ? Number(s.wrist) : null, asked: { ...blank().asked, ...s.asked }, build: { at: Object.hasOwn(PART_LABEL, s.build?.at) ? s.build.at : null, done: { ...(s.build?.done ?? {}) }, ...(Object.hasOwn(PART_LABEL, s.build?.detail) && { detail: s.build.detail }) } });
+const copy = (s) => ({ budget: s.budget && typeof s.budget === 'object' ? { ...s.budget } : null, wrist: Number(s.wrist) > 0 ? Number(s.wrist) : null, asked: { ...blank().asked, ...s.asked }, build: { at: Object.hasOwn(PART_LABEL, s.build?.at) ? s.build.at : null, done: { ...(s.build?.done ?? {}) }, ...(Object.hasOwn(PART_LABEL, s.build?.detail) && { detail: s.build.detail }) },
+  // knock-on effects: an open question about two parts that meet, and the one suggestion of the last turn
+  ...(s.knock && typeof s.knock === 'object' && { knock: JSON.parse(JSON.stringify(s.knock)) }), ...(s.hint && typeof s.hint === 'object' && { hint: JSON.parse(JSON.stringify(s.hint)) }) });
 const clientSaid = (h) => (h && typeof h === 'object' ? (['me', 'client', 'user', 'you'].includes(h.who) || h.from === 'client' || h.role === 'user' ? String(h.text ?? h.content ?? '') : null) : String(h ?? ''));
 // Words that only the atelier's own invitations contain: finding one in the conversation means it was asked.
 export const INVITE = { level: 'at three levels', size: 'strip of paper', build: 'component by component' };
@@ -1010,11 +1027,12 @@ export function weightWords(design) {
  * How a choice shows in the picture: 'drawn', 'fact' (cannot be seen on the front of a real watch either, so it is stated) or 'later' (visible on the real watch, not in the drawing yet).
  */
 const FACTS = ['accuracy', 'hallmark', 'assembly', 'caseOrigin', 'dialOrigin', 'handsOrigin', 'strapOrigin', 'thicknessTarget', 'bezelClicks', 'gemGrade', 'gemCertificate', 'lumeGrade', 'braceletLinks', 'leatherGrade'];
-const LATER = { clasp: 'auto', strapBars: 'standard', braceletFix: 'pins', strapLining: 'leather', strapMake: 'workshop', patternMake: 'auto', movementDecor: 'plain' };
+const LATER = { strapBars: 'standard', braceletFix: 'pins', strapLining: 'leather', strapMake: 'workshop', patternMake: 'auto', movementDecor: 'plain' };
 export const NOT_SHOWN = 'Not shown in the drawing yet';
 /** The newer choices of a design, each with a default that leaves an older design as it was. */
 export const NEWER_FIELDS = ['accuracy', 'movementDecor', 'hallmark', 'assembly', 'caseOrigin', 'dialOrigin', 'handsOrigin', 'strapOrigin', 'thicknessTarget', 'bezelInsert', 'bezelClicks', 'gemGrade', 'gemCertificate', 'patternMake',
-  'datePosition', 'dateDisc', 'markerMake', 'lumeGrade', 'lumeDial', 'handLume', 'crownGuards', 'clasp', 'braceletLinks', 'braceletFix', 'braceletTaper', 'strapBars', 'leatherGrade', 'strapLining', 'strapMake'];
+  'datePosition', 'dateDisc', 'markerMake', 'lumeGrade', 'lumeDial', 'handLume', 'crownGuards', 'clasp', 'braceletLinks', 'braceletFix', 'braceletTaper', 'strapBars', 'leatherGrade', 'strapLining', 'strapMake',
+  'buckleShape', 'buckleMetal', 'buckleFinish', 'strapTaper']; // buckle and clasp
 export const shownAs = (field) => (FACTS.includes(field) ? 'fact' : Object.hasOwn(LATER, field) ? 'later' : 'drawn');
 /** The chosen options of a design that a real watch would show and the drawing does not yet: [{ field, label }]. */
 export function notShown(design) {

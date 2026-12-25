@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { normalize, derive, validate, autofix, isBuildable } from '../public/js/engine.js';
+import { normalize, derive, validate, autofix, isBuildable, settle, openQuestions } from '../public/js/engine.js';
 import { CALIBERS, CASE_MATERIALS, BEZELS, PRESETS, DEFAULT_DESIGN, OPTIONS, WR, GEMS } from '../public/js/catalog.js';
 import { renderTop, renderSide } from '../public/js/render.js';
 import { sketch, alternatives, readReply, PARTS, applyLocks, productionRoute } from '../public/js/designer.js';
@@ -35,7 +35,11 @@ test('autofix always ends buildable, across many random designs', () => {
       bezel: pick(Object.keys(BEZELS)), gem: pick(Object.keys(GEMS)), waterResistance: pick(Object.keys(WR)),
       caseDiameter: 28 + rnd() * 18, dateWindow: rnd() > 0.5,
     };
-    const { design } = autofix(d);
+    // what has one answer is fixed; where two parts meet and there are several ways out, the question stays open until someone chooses
+    const open = autofix(d).design;
+    assert.deepEqual(validate(open).filter((i) => i.level === 'error' && !i.ways).map((i) => i.id), [], JSON.stringify(d));
+    assert.equal(isBuildable(open), openQuestions(open).length === 0);
+    const { design } = settle(d);
     assert.ok(isBuildable(design), `${JSON.stringify(d)} -> ${ids(design)}`);
     const svg = renderTop(design) + renderSide(design);
     assert.ok(!/NaN|undefined/.test(svg), JSON.stringify(design));

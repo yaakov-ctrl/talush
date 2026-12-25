@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { CALIBERS, CASE_MATERIALS, BEZELS, GEMS, OPTIONS, WR, DEFAULT_DESIGN, PRESETS } from '../public/js/catalog.js';
-import { autofix, derive, isBuildable, normalize, validate } from '../public/js/engine.js';
+import { autofix, derive, isBuildable, normalize, validate, settle } from '../public/js/engine.js';
 import { renderTop, renderSide, PART_KEYS, partFields } from '../public/js/render.js';
 import * as G from '../public/js/guide.js';
 import { techPack, choiceRows } from '../public/js/techpack.js';
@@ -82,15 +82,17 @@ test('a new choice changes the price, the drawing or the sheet: none is accepted
     const base = normalize(DEFAULT_DESIGN);
     assert.notEqual(top(autofix({ ...base, [f]: v }).design), top(base), `${f}=${v} is drawn`);
   }
+  // the buckle and clasp are drawn now (in the 3D model), so a clasp no longer carries the tag
   const later = G.notShown(normalize({ ...DEFAULT_DESIGN, clasp: 'micro', strapBars: 'quick', movementDecor: 'decorated', caliber: 'sellita-sw200-1' }));
-  assert.deepEqual(later.map((n) => n.field).sort(), ['clasp', 'movementDecor', 'strapBars']);
-  assert.match(JSON.stringify(choiceRows(normalize({ ...DEFAULT_DESIGN, clasp: 'micro' }))), /not shown in the drawing yet/);
+  assert.deepEqual(later.map((n) => n.field).sort(), ['movementDecor', 'strapBars']);
+  assert.match(JSON.stringify(choiceRows(normalize({ ...DEFAULT_DESIGN, strapBars: 'quick' }))), /not shown in the drawing yet/);
+  assert.doesNotMatch(JSON.stringify(choiceRows(normalize({ ...DEFAULT_DESIGN, clasp: 'micro' }))), /not shown in the drawing yet/);
   assert.equal(G.notShown(normalize(DEFAULT_DESIGN)).length, 0, 'a design on the defaults has nothing undrawn');
 });
 
 test('random designs with the new fields draw, price and document without a bad number', () => {
   for (const raw of designs(160)) {
-    const d = autofix(raw).design;
+    const d = settle(raw).design; // knock-on effects: where two parts meet and there are several ways out, the recommended one is taken
     assert.ok(isBuildable(d), JSON.stringify(validate(d).filter((i) => i.level === 'error').map((i) => i.id)));
     clean(renderTop(d), 'top'); clean(renderSide(d), 'side');
     const est = G.estimate(d);

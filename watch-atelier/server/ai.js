@@ -15,6 +15,7 @@ const number = (values, type = 'integer') => ({ type, enum: [0, ...values] });
 // and expensive to compile in structured outputs.
 export function replySchema() {
   const design = object({
+    // every catalogue choice, the buckle's own among them (clasp, buckleShape, buckleMetal, buckleFinish, strapTaper)
     ...Object.fromEntries(Object.entries(OPTIONS).map(([k, map]) => [k, text(Object.keys(map))])),
     caliber: text(Object.keys(CALIBERS)), caseMaterial: text(Object.keys(CASE_MATERIALS)),
     bezel: text(Object.keys(BEZELS)), gem: text(Object.keys(GEMS)),

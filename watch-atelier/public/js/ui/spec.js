@@ -83,7 +83,9 @@ export function checks(d, onFix) {
   const issues = validate(d).filter((i) => i.level !== 'info');
   return el('ul', { class: 'issues' },
     !issues.some((i) => i.level === 'error') && el('li', { class: 'ok' }, '✓ No physical contradictions. Your maker confirms the final drawing.'),
-    issues.map((i) => el('li', { class: i.level }, el('span', {}, i.message), onFix && i.fix && el('button', { type: 'button', class: 'chip', onclick: () => onFix(autofix({ ...d, ...i.fix }).design) }, i.fixLabel))));
+    issues.map((i) => el('li', { class: i.level }, el('span', {}, i.message), onFix && i.fix && el('button', { type: 'button', class: 'chip', onclick: () => onFix(autofix({ ...d, ...i.fix }).design) }, i.fixLabel),
+      // knock-on effects: an interaction with several ways out offers each of them
+      ...(onFix && !i.fix && i.ways ? i.ways.slice(0, 4).map((w) => el('button', { type: 'button', class: 'chip', title: w.why, onclick: () => onFix(autofix({ ...d, ...w.patch }).design) }, w.name)) : []))));
 }
 
 /** The case cross-section on its own band, wide enough to read; it scrolls sideways on small screens. */

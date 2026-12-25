@@ -1,19 +1,21 @@
 // The parts of a watch as the client meets them: what each part decides, which choices to show first,
 // what the engine says about each choice, and the panel that lists them. No state lives here; the studio owns it.
 import { CASE_MATERIALS, CALIBERS, BEZELS, GEMS, OPTIONS, WR, LUG_WIDTHS, GEM_SIZES, RANGES, DIAL_ART } from '../catalog.js';
-import { normalize, autofix, validate, derive } from '../engine.js';
+import { normalize, autofix, validate, derive, settle } from '../engine.js';
 import { readMarks } from '../personal.js';
 import { renderTop, PART_KEYS, partFields, partAnchor } from '../render.js';
 import { LOCKS, PARTS } from '../designer.js';
 import { estimate, deltaOf, deltaText } from '../guide.js';
 import { RUNS, EXTRAS, runOf, extraOf, movementWords, calibreFacts, buyerNotes, originLabel, shownAs, NOT_SHOWN } from '../guide.js';
 import { markerMakeOf, dateHour, isElectric, LEATHERS } from '../catalog.js';
+import { buckleOf, buckleWidthOf } from '../catalog.js';
+import { buckleLabel } from '../render.js';
 import { KNOWHOW } from '../knowhow.js';
 export { movementWords };
 import { el, svg } from './dom.js';
 import { colourName } from './spec.js';
 
-export const PART_NAMES = { case: 'Case', bezel: 'Bezel', dial: 'Dial', markers: 'Markers', hands: 'Hands', crystal: 'Crystal', crown: 'Crown', strap: 'Strap', movement: 'Movement' };
+export const PART_NAMES = { case: 'Case', bezel: 'Bezel', dial: 'Dial', markers: 'Markers', hands: 'Hands', crystal: 'Crystal', crown: 'Crown', strap: 'Strap', buckle: 'Buckle', movement: 'Movement' };
 export const partName = (key) => PART_NAMES[key] ?? key;
 /** "the hands", for a sentence. */
 export const partNoun = (key) => `the ${partName(key).toLowerCase()}`;
@@ -178,7 +180,7 @@ const DECISIONS = {
   ],
   crown: [
     { field: 'crownStyle', label: 'Style', kind: 'look', view: 'part', main: true, options: hinted(() => Object.entries(OPTIONS.crownStyle).map(([value, name]) => ({ value, name: name.replace(/ crown$/, '') })), HINTS.crownStyle) },
-    { field: 'crownPosition', label: 'Position', kind: 'look', view: 'whole', main: true, options: () => Object.keys(OPTIONS.crownPosition).map((value) => ({ value, name: `At ${value}` })) },
+    { field: 'crownPosition', label: 'Position', kind: 'look', view: 'whole', main: true, options: () => Object.keys(OPTIONS.crownPosition).map((value) => ({ value, name: OPTIONS.crownPosition[value].replace(/^Crown at /, 'At ').replace(/ \(.*/, '') })) },
     { field: 'crown', label: 'Type', kind: 'text', main: true, options: hinted(() => Object.entries(OPTIONS.crown).map(([value, name]) => ({ value, name: name.replace(/ crown$/, '') })), HINTS.crown) },
   ],
   strap: [
@@ -233,7 +235,7 @@ const MORE_ROWS = {
     { field: 'crownGuards', label: 'Guards', kind: 'look', view: 'part', when: (d) => d.crownPosition !== '12', options: opts('crownGuards') },
   ],
   strap: [
-    { field: 'clasp', label: 'Buckle or clasp', kind: 'text', options: opts('clasp') },
+    { field: 'strapTaper', label: 'Taper', kind: 'text', when: (d) => !METAL_BAND.includes(d.strap) && d.strap !== 'nato', options: (d) => Object.entries(OPTIONS.strapTaper).map(([value, name]) => ({ value, name, hint: `${buckleWidthOf({ ...d, strapTaper: value })} mm at the buckle.` })) },
     { field: 'braceletLinks', label: 'Links', kind: 'text', when: (d) => d.strap === 'bracelet', options: opts('braceletLinks') },
     { field: 'braceletFix', label: 'Link fixing', kind: 'text', when: (d) => d.strap === 'bracelet', options: opts('braceletFix') },
     { field: 'braceletTaper', label: 'Taper', kind: 'look', view: 'strap', when: (d) => d.strap === 'bracelet', options: opts('braceletTaper') },
@@ -248,7 +250,32 @@ const MORE_ROWS = {
     { field: 'movementDecor', label: 'Decoration', kind: 'text', when: mech, options: opts('movementDecor') },
   ],
 };
+// ---------- buckle and clasp (begin): the part that closes the strap ----------
+/** The buckles and clasps this strap can physically take; the one it has is always listed. */
+const claspsFor = (d) => Object.entries(OPTIONS.clasp).filter(([value]) => value === d.clasp || value === 'auto' || !candidate(d, { clasp: value }).refused).map(([value, name]) => ({ value, name }));
+DECISIONS.buckle = [
+  { field: 'clasp', label: 'Type', kind: 'text', main: true, options: claspsFor },
+  { field: 'buckleMetal', label: 'Metal', kind: 'tone', main: true, options: (d) => Object.entries(OPTIONS.buckleMetal).map(([value, name]) => ({ value, name, color: buckleOf({ ...d, buckleMetal: value }).color })) },
+  { field: 'buckleShape', label: 'Shape', kind: 'text', main: true, when: (d) => !METAL_BAND.includes(d.strap), options: opts('buckleShape') },
+  { field: 'buckleFinish', label: 'Finish', kind: 'text', options: opts('buckleFinish') },
+];
+/** Where the buckle can be seen, and the one thing about it that follows from the strap: its width. */
+function buckleEntries(key, d, ctx) {
+  if (key !== 'buckle') return null;
+  const b = buckleOf(d);
+  return el('div', { class: 'pick buckle-see', 'data-field': 'buckle-see' },
+    el('p', { class: 'panel-fact', 'data-fact': 'buckle-width' }, el('b', {}, 'Width'), ` ${buckleWidthOf(d)} mm. It follows the strap, which is ${d.lugWidth} mm at the case. About ${b.grams} g of ${b.material.name}.`),
+    ctx.onSeeBuckle && el('p', { class: 'panel-fact' }, 'The buckle sits under the wrist, so the front drawing cannot show it. '),
+    ctx.onSeeBuckle && el('button', { type: 'button', class: 'btn small', 'data-focus': 'see-buckle', onclick: ctx.onSeeBuckle }, 'Show the buckle in 3D'));
+}
+// ---------- buckle and clasp (end) ----------
 for (const [part, rows] of Object.entries(MORE_ROWS)) DECISIONS[part].push(...rows);
+// ---------- knock-on effects (begin): the ways a crown at 12 can be built, the crown's size, a dial turned a quarter ----------
+DECISIONS.crown.splice(2, 0,
+  { field: 'crownTop', label: 'At 12, how', kind: 'look', view: 'whole', main: true, when: (d) => d.crownPosition === '12', options: () => Object.entries(OPTIONS.crownTop).filter(([value]) => value !== 'open').map(([value, name]) => ({ value, name: name.replace(/[:,] .*| with .*/, '') })) },
+  { field: 'crownSize', label: 'Size', kind: 'look', view: 'whole', options: () => Object.entries(OPTIONS.crownSize).map(([value, name]) => ({ value, name: name.replace(/ crown$/, '') })) });
+DECISIONS.dial.push({ field: 'dialTurn', label: 'Dial turned', kind: 'look', view: 'whole', when: (d) => ['3', '9'].includes(d.crownPosition), options: opts('dialTurn') });
+// ---------- knock-on effects (end) ----------
 
 /**
  * The questions of a part, in the order and the words of knowhow.js: `main` are the two or three asked first, the others wait under "More choices", by `group`.
@@ -285,6 +312,7 @@ export function partColour(d, key) {
   if (key === 'hands') return HAND_TONES[d.handColor];
   if (key === 'strap') return leather(d) ? d.strapColor : CASE_MATERIALS[d.caseMaterial].color;
   if (key === 'bezel') return scaled(d) ? BEZEL_INK[d.bezelColor] ?? null : null;
+  if (key === 'buckle') return buckleOf(d).color;
   return null;
 }
 
@@ -292,7 +320,7 @@ export function partColour(d, key) {
 /** The watch with `patch` made, made buildable: whether the choice survived, and what else had to move. */
 export function candidate(d, patch) {
   const want = normalize({ ...d, ...patch });
-  const fixed = autofix(want);
+  const fixed = settle(want); // knock-on effects: where two parts meet and there are several ways, the recommended one is drawn; the others are a row of their own
   const lost = Object.keys(patch).filter((k) => String(want[k]) !== String(patch[k]) || String(fixed.design[k]) !== String(patch[k]));
   const moved = fixed.applied.map((a) => a.message);
   const broken = validate(fixed.design).filter((i) => i.level === 'error').map((i) => i.message);
@@ -329,6 +357,7 @@ export function partLabels(d) {
     if (part === region || !labels[part]) labels[part] = unesc(label);
   }
   labels.crystal = `Crystal: ${[OPTIONS.crystal[d.crystal], OPTIONS.crystalShape[d.crystalShape], OPTIONS.arCoating[d.arCoating]].filter(Boolean).join(', ').toLowerCase()}`;
+  labels.buckle = buckleLabel(d);
   const m = movementWords(d);
   labels.movement = `Movement: ${m.plain} (${m.model})`;
   labelled = { id, labels };
@@ -689,6 +718,7 @@ export function partPanel(ctx) {
         moreOpen && groups.map((g) => el('div', { class: 'ask-group' }, el('h4', { class: 'ask-group-title' }, g), rest.filter((r) => r.group === g).map(fold))),
         moreOpen && label && el('p', { class: 'panel-fact', 'data-fact': 'origin-label' }, el('b', {}, 'Origin label'), ' ', label.line)),
       facts.length > 0 && el('ul', { class: 'panel-facts' }, facts.map((f) => el('li', { 'data-fact': f.key }, el('b', {}, f.title), ' ', f.text))),
+      buckleEntries(key, d, ctx),
       personaliseEntries(key, d, ctx)),
     el('div', { class: 'panel-foot' },
       el('form', { class: 'panel-tell', onsubmit: (e) => { e.preventDefault(); const text = tell.value.trim(); if (text) ctx.onTell(text); else tell.focus(); } }, tell, el('button', { class: 'btn small' }, 'Ask')),

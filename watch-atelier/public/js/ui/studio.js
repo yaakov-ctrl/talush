@@ -1,6 +1,6 @@
 // The design studio: a conversation that changes the watch on screen, with other ideas at the side.
 import { PRESETS, DEFAULT_DESIGN, CASE_MATERIALS, OPTIONS } from '../catalog.js';
-import { normalize, autofix, validate } from '../engine.js';
+import { normalize, autofix, validate, settle } from '../engine.js';
 import { derive } from '../engine.js';
 import { renderBack, renderSides } from '../personalart.js';
 import { personalisePanel, personaliseStart } from './personalise.js';
@@ -233,11 +233,13 @@ function takeExtras(reply) {
 function present(reply, { fresh = false, part = false } = {}) {
   const revised = reply.inPlace === true && currentVersion();
   const applied = revised && typeof reply.applied === 'string' ? reply.applied.trim() : '';
-  const ideas = (Array.isArray(reply.options) ? reply.options : []).filter((o) => o?.design).slice(0, 3).map((o, i) => ({
+  const asking = Boolean(reply.ask) && Boolean(currentVersion()); // knock-on effects: a question with its answers drawn; the watch stays until one is chosen
+  const ideas = (Array.isArray(reply.options) ? reply.options : []).filter((o) => o?.design).slice(0, asking ? 5 : 3).map((o, i) => ({
     name: String(o.name || `Idea ${i + 1}`), story: String(o.story ?? ''), concept: String(o.concept || o.story || ''),
     why: list(o.why, 5), adjusted: list(o.adjusted, 6), changes: changesOf(o), design: normalize(o.design),
     ...(tierOf(o.tier) && { tier: tierOf(o.tier) }), ...(fitOf(o.fit) && { fit: fitOf(o.fit) }),
     ...(i === 0 && applied && { applied }),
+    ...(typeof o.price === 'string' && { price: o.price.slice(0, 60) }), // knock-on effects: what this way does to the price
   })).filter((o, i, all) => all.findIndex((x) => same(x.design, o.design)) === i); // the same drawing twice is one idea
   // Their own watch keeps its name when only a detail changed.
   if (revised && ideas[0]) ideas[0].name = revised.name;
@@ -247,13 +249,15 @@ function present(reply, { fresh = false, part = false } = {}) {
   // Asked for new ideas, the client must see one: an idea that repeats the watch already on screen is passed over.
   const differs = ideas.findIndex((o) => !same(o.design, current()));
   const chosen = (fresh || !revised) && differs > 0 ? differs : 0;
-  const proposed = ideas.length && `Ideas drawn: ${ideas.map((o, i) => `${i + 1}. ${o.name}`).join(', ')}. The watch on screen is now ${chosen + 1}${ideas.length > 1 ? '; the others wait at the side' : ''}.`;
+  const proposed = ideas.length && (asking && !revised ? `Ways drawn in Ideas: ${ideas.map((o, i) => `${i + 1}. ${o.name}`).join(', ')}. The watch on screen is unchanged until one is chosen.`
+    : `Ideas drawn: ${ideas.map((o, i) => `${i + 1}. ${o.name}`).join(', ')}. The watch on screen is now ${chosen + 1}${ideas.length > 1 ? '; the others wait at the side' : ''}.`);
   const detail = typeof reply.detail === 'string' && reply.detail.trim() !== String(reply.message ?? '').trim() ? reply.detail.trim().slice(0, 4000) : ''; // the long text, folded under the short one
   // the client's own mark or words changed: the view that shows it comes up, zoomed in, and the reply says so
   const marked = reply.show != null && ideas.length && chosen === 0;
   say('house', marked ? String(reply.message ?? '').replace(/(Look at [^.]*\.)/, '$1 I zoomed in on it for you.') : String(reply.message ?? ''), { proposed, applied, feasibility: verdictsOf(reply), note: reply.note, signin: reply.signin, detail });
   if (!ideas.length) return;
   journey.ideas = ideas;
+  if (asking && !revised) return; // the cards wait in Ideas; tapping one applies it in place
   show(ideas[chosen]);
   if (marked) showMark(reply.show === 'back' ? 'back' : Number(reply.show));
 }
@@ -321,7 +325,7 @@ async function store(version, user) {
     // Unchanged since the last saved version of this watch: there is nothing new to keep.
     let found = last && fingerprint(last) === at ? last : null;
     // A watch that begins as a drawing already in the catalogue (the same signature opened twice, say) carries on as that watch.
-    if (!found && !last) {
+    if (!found && !last && !version.fresh) {
       found = list.find((item) => fingerprint(item) === at);
       if (found) rehome(version.watch, found.watchId);
     }
@@ -337,6 +341,7 @@ async function store(version, user) {
     rehome(version.watch, out?.watchId); // the catalogue decides which watch a saved version belongs to
   }
   version.owner = user;
+  delete version.fresh;
   version.saved = { id, by: user, at };
   save();
 }
@@ -347,6 +352,19 @@ const noteOf = (v) => String(v.applied || (v.changes ?? []).filter((c) => c.labe
 function rehome(from, to) {
   if (!isWatch(to) || from === to) return;
   for (const v of journey.versions) if (v.watch === from) v.watch = to;
+}
+
+/** The saved versions of the watch on screen: its card in My designs. Every change joins it by itself. */
+const cardOf = (version) => journey.versions.filter((v) => v.watch === version.watch && v.saved?.by === session.user?.id);
+const inCollection = (version) => cardOf(version).length > 0;
+/** A new card in My designs that begins with the watch on screen; later changes become versions inside it. */
+function startCollection(version) {
+  const card = cardOf(version);
+  if (card.length === 1 && card[0] === version && isSaved(version)) return saveDesign(version); // already a card of its own, with nothing else in it
+  if (card.length) { version.watch = newId(); delete version.saved; }
+  version.fresh = true;
+  save();
+  return saveDesign(version);
 }
 
 export function autoSave(version) {
@@ -371,16 +389,14 @@ export function saveButton(version, returnTo) {
   if (session.user?.role === 'maker') return null;
   const status = statusLine();
   const row = el('div', { class: 'save-row' });
-  const done = () => row.replaceChildren(el('a', { class: 'save-done', href: '#designs' }, 'Saved in My designs'));
+  const done = () => row.replaceChildren(el('a', { class: 'save-done', href: '#designs' }, 'Saved. Open My designs'));
   const button = el('button', {
-    type: 'button', class: 'quiet save-design', onclick: () => {
+    type: 'button', class: 'btn small save-design', title: 'Start a new card in My designs with this watch. Later changes are kept inside it.', onclick: () => {
       if (!session.user) return signIn(returnTo);
-      busyWhile(button, status, async () => { await saveDesign(version); done(); });
+      busyWhile(button, status, async () => { await startCollection(version); done(); });
     },
-  }, session.user ? 'Save' : 'Sign in to save');
+  }, session.user ? 'Save to My designs' : 'Sign in to save');
   row.append(button, status);
-  if (session.user && isSaved(version)) done();
-  else if (session.user && queue.has(version)) queue.get(version).then(() => { if (isSaved(version)) done(); }, (e) => { status.textContent = e.message; status.classList.add('form-status--error'); });
   return row;
 }
 
@@ -491,7 +507,7 @@ const togglePart = (key) => (sel?.key === key && !journey.walk ? closePart() : j
 export function applyPart(patch, what, { merge = null, show = null } = {}) {
   const version = currentVersion();
   if (!version || busy) return false;
-  const fixed = autofix({ ...version.design, ...patch });
+  const fixed = settle({ ...version.design, ...patch }); // knock-on effects: a direct choice with several ways out takes the recommended one and says so
   const refused = Object.keys(patch).filter((k) => fixed.design[k] !== normalize({ ...version.design, ...patch })[k]);
   const moved = fixed.applied.map((a) => a.message);
   if (same(fixed.design, version.design)) {
@@ -582,6 +598,7 @@ function drawPanel() {
       walk: journey.walk && { ...journey.walk },
       onApply: (patch, what) => applyPart(patch, what),
       onPersonalise: (job) => openPersonalise(job),
+      onSeeBuckle: journey.walk ? null : () => seeIn3d('buckle'),
       onKeep: () => keepPart(sel.key),
       onIdeas: moreIdeas,
       onTell: (text) => ask(`About ${partNoun(sel.key)}: ${text}`),
@@ -730,6 +747,46 @@ function wireParts(box, picture, d) {
   };
 }
 
+// ---------- 3D: click a part (begin) ----------
+let lookAt3d = null; // a view the model should turn to as soon as it is on screen ('buckle')
+/** Turn the model to a part that the front cannot show; switches to 3D first when the drawing is up. */
+function seeIn3d(view) {
+  if (view3d() && viewer) return viewer.api.setView(view);
+  lookAt3d = view;
+  storage.set('atelier.view3d', true);
+  drawStudio();
+}
+/** The model answers the pointer as the drawing does: a resting mouse names the part, a click or tap opens it. */
+function wire3d(node) {
+  const tip = el('p', { class: 'part-tip part-tip--3d', hidden: true });
+  node.append(tip);
+  const cool = () => { tip.hidden = true; };
+  return {
+    hover(key, at) {
+      const d = current();
+      if (!key || !at || !d) return cool();
+      const held = isKept(key, journey.locks);
+      tip.replaceChildren(...(held ? [lockIcon()] : []), (partLabels(d)[key] ?? partName(key)) + (held ? ' (kept)' : ''));
+      tip.hidden = false;
+      const b = node.getBoundingClientRect();
+      const x = Math.min(Math.max(at.clientX - b.left - tip.offsetWidth / 2, 8), b.width - tip.offsetWidth - 8);
+      const above = at.clientY - b.top - tip.offsetHeight - 14;
+      tip.style.transform = `translate(${Math.round(x)}px, ${Math.round(above >= 8 ? above : Math.min(at.clientY - b.top + 20, b.height - tip.offsetHeight - 8))}px)`;
+    },
+    pick(key, at) {
+      cool();
+      stopHint();
+      if (busy) return;
+      if (!key) { if (sel && !journey.walk) closePart({ focus: false }); return; }
+      const FINE = ['dial', 'markers', 'hands'];
+      if (journey.walk) return walkTo(PART_KEYS.indexOf(key));
+      if (at?.touch && FINE.includes(key)) return openPart(null, { which: FINE }); // small targets under a finger: ask which
+      openPart(key);
+    },
+  };
+}
+// ---------- 3D: click a part (end) ----------
+
 /** The 3D view's own zoom buttons, in the style of the drawing's. */
 function zoomBar3d(api) {
   const level = el('output', { class: 'zoom-level', 'aria-live': 'polite' });
@@ -783,6 +840,7 @@ function watchView(d) {
     closeFull('studio');
     if (!same(viewer.design, d)) { viewer.api.update(d); viewer.design = d; }
     box.append(...with3d(viewer.node, viewer.api));
+    if (lookAt3d) { viewer.api.setView(lookAt3d); lookAt3d = null; }
   } else {
     closeFull('studio');
     box.append(drawing()); // the drawing stays until the model is ready, and if it never is
@@ -795,7 +853,8 @@ function watchView(d) {
       const node = el('div', { class: 'stage3d' });
       for (const child of [...box.children]) if (child.matches('.portrait')) child.remove();
       box.prepend(node);
-      viewer = { api: mountWatch(node, d), node, design: d };
+      viewer = { api: mountWatch(node, d, wire3d(node)), node, design: d };
+      if (lookAt3d) { viewer.api.setView(lookAt3d); lookAt3d = null; }
       box.append(with3d(node, viewer.api)[1]);
       hint.textContent = '';
     }).catch((e) => { console.error('3D view:', e); fallBack(); });
@@ -812,7 +871,7 @@ function watchView(d) {
     el('div', { class: 'part-row' },
       el('div', { class: 'part-bar', role: 'toolbar', 'aria-label': 'Change a part of the watch' }, PART_KEYS.map((key) => el('button', {
         type: 'button', class: 'chip', 'data-part': key, 'aria-expanded': String(sel?.key === key), 'aria-haspopup': 'dialog',
-        'aria-label': `${partName(key)}${kept(key) ? ', kept' : ''}`, title: partLabels(d)[key] ?? partName(key), onclick: () => togglePart(key),
+        'aria-label': `${partName(key)}${kept(key) ? ', kept' : ''}`, title: partLabels(d)[key] ?? partName(key), onclick: () => { togglePart(key); if (key === 'buckle' && sel?.key === 'buckle' && view3d() && viewer) viewer.api.setView('buckle'); },
       }, kept(key) && lockIcon(), partName(key))),
       el('button', { type: 'button', class: 'chip chip--own', 'data-part': 'personalise', 'aria-expanded': String(sel?.key === 'personalise'), 'aria-haspopup': 'dialog', title: 'Engrave your words, add your initials, a symbol or your logo', onclick: () => (sel?.key === 'personalise' ? closePart() : openPersonalise()) }, 'Personalise')),
       el('button', { type: 'button', class: 'quiet walk-start', 'aria-pressed': String(Boolean(journey.walk)), title: 'Go through every part, one at a time', onclick: () => (journey.walk ? closePart() : walkTo(0)) }, journey.walk ? 'Leave walk-through' : 'Walk me through it')));
@@ -833,7 +892,7 @@ function ideasColumn() {
       el('button', { type: 'button', class: 'btn small', title: 'Three close variations of this watch', onclick: () => fresh('Three subtle variations of this watch, keeping its character.') }, 'Similar ideas'),
       el('button', { type: 'button', class: 'btn small', title: 'Three more daring takes on this watch', onclick: () => fresh('A bolder, more daring take on this watch.') }, 'Bolder ideas')),
     el('div', { class: 'ideas-list' }, cards.map((o) => {
-      const on = same(o.design, current()), facts = ideaFacts(o);
+      const on = same(o.design, current()), facts = o.price ? [o.price] : ideaFacts(o);
       return el('button', { type: 'button', class: 'idea', 'aria-pressed': String(on), title: o.concept || o.story || o.name, onclick: () => { if (!on) { show(o); save(); drawStudio(); } } },
         tile(o.design), el('span', { class: 'idea-text' }, el('strong', {}, o.name), o.story && el('span', { class: 'idea-story' }, o.story),
           facts.map((t) => el('span', { class: 'idea-facts' }, t)), el('span', { class: 'idea-state' }, on ? 'On screen' : 'Try it')));
@@ -863,12 +922,13 @@ function piece() {
       el('div', { class: 'head-title' }, el('h2', {}, version.name)),
       el('div', { class: 'head-actions' },
         el('button', { type: 'button', class: 'btn small', id: 'undo', disabled: !canUndo, title: canUndo ? 'Bring back the watch you had before' : 'Nothing to undo yet', onclick: () => { if (undo()) { save(); drawStudio(); } } }, 'Undo'),
+        saveButton(version, 'studio'),
         el('a', { class: 'btn small primary', href: '#dossier', title: 'See the full specification and invite watchmakers to quote' }, 'Finalise'))),
     el('div', { class: 'workbench' }, watchView(d), ideasColumn()),
     el('div', { class: 'below' },
       el('div', { class: 'glance', role: 'group', 'aria-label': 'This watch at a glance' }, facts(d),
         (estimate || budget) && el('p', { class: 'estimate' }, estimate && [el('span', {}, 'Estimate '), estimate, version.tier?.label && el('span', {}, ` · ${version.tier.label}`)], estimate && budget && el('span', {}, ' · '), budget && [el('span', {}, 'Budget '), budget]),
-        saveButton(version, 'studio')),
+        null),
       hasAbout && fold('about', 'What changed', el('div', { class: 'about' },
         version.applied && el('p', { class: 'about-applied' }, version.applied),
         version.concept && el('p', { class: 'about-concept' }, version.concept),

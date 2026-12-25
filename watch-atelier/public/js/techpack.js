@@ -20,6 +20,7 @@
 import { BEZELS, GEMS, OPTIONS, WR, PRESETS } from './catalog.js';
 import { normalize, derive, validate } from './engine.js';
 import { personalRows } from './personal.js';
+import { buckleOf, buckleWidthOf } from './catalog.js';
 import { CALIBERS as _CAL, claspOf, markerMakeOf, dateHour, isElectric, METAL_BANDS, LEATHERS, PART_ORIGIN } from './catalog.js';
 import { movementWords, originLabel, originsOf, accuracyPromise, calibreFacts, buyerNotes, notShown, NOT_SHOWN, weightWords } from './guide.js';
 
@@ -221,7 +222,7 @@ function dimensionList(g) {
 
   const flex = !['bracelet', 'milanese', 'nato'].includes(d.strap);
   add('Strap', 'Width at lugs', d.lugWidth, 'mm', 'client');
-  add('Strap', 'Width at buckle', d.lugWidth - 2, 'mm', 'proposed');
+  add('Strap', 'Width at buckle', buckleWidthOf(d), 'mm', d.strapTaper === 'classic' ? 'proposed' : 'client'); // buckle and clasp: the engine's width, which the buckle is made to
   add('Strap', 'Client wrist circumference', d.wrist, 'cm', 'client');
   if (flex) {
     add('Strap', 'Long piece length (holes)', r2(d.wrist * 10 * 0.68), 'mm', 'proposed');
@@ -445,6 +446,13 @@ const skeletonWork = (g) => {
 
 // ---------- everything buyers ask for (begin): the watchmaker's wording for the newer choices ----------
 const CLASPS = { pin: 'Pin buckle', folding: 'Folding clasp with safety', butterfly: 'Butterfly clasp, two hinges, hidden when closed', micro: 'Folding clasp with tool-free fine adjustment', dive: 'Folding clasp with safety and a fold-out wetsuit extension' };
+// buckle and clasp (begin): shape, metal, finish, width and weight, in the watchmaker's words
+const buckleWords = (d) => {
+  const b = buckleOf(d), band = METAL_STRAP.includes(d.strap);
+  const finish = d.buckleFinish === 'auto' ? 'finish matched to the case' : lower(OPTIONS.buckleFinish[d.buckleFinish]);
+  return `${band ? '' : `${lower(OPTIONS.buckleShape[d.buckleShape])} frame, `}${b.name}${b.own ? '' : ' (matched to the case)'}, ${finish}, ${buckleWidthOf(d)} mm inside width to take the strap, about ${b.grams} g`;
+};
+// buckle and clasp (end)
 /** How the strap or bracelet is built, for the bill of materials. */
 const strapBuild = (d) => (d.strap === 'bracelet' ? `, ${d.braceletLinks === 'folded' ? 'folded links' : 'solid links and solid end links'}, links held by ${d.braceletFix}, ${d.braceletTaper === 'taper' ? `tapering to ${d.lugWidth - 4} mm at the clasp` : 'same width to the clasp'}`
   : LEATHER.includes(d.strap) ? `, ${lower(OPTIONS.leatherGrade[d.leatherGrade])}, ${lower(OPTIONS.strapLining[d.strapLining])}, ${lower(OPTIONS.strapMake[d.strapMake])}` : d.strap === 'canvas' && d.strapMake === 'hand' ? ', cut and sewn by hand' : '');
@@ -475,6 +483,7 @@ function everythingRows(g, row) {
   if (d.lume !== 'none') rows.push(row('Glow', `${OPTIONS.lume[d.lume]}, ${lower(OPTIONS.lumeGrade[d.lumeGrade])}, ${d.lumeDial === 'full' ? 'whole dial coated' : 'on the markers'}, ${d.handLume === 'plain' ? 'hands left plain' : 'hands filled'}`, 'client'));
   if (d.crownGuards === 'guards') rows.push(row('Crown guards', 'Two shoulders machined from the case middle, one each side of the crown', 'client'));
   rows.push(row(claspOf(d) === 'pin' ? 'Buckle' : 'Clasp', tag('clasp', CLASPS[claspOf(d)] ?? OPTIONS.clasp[claspOf(d)]), d.clasp === 'auto' ? 'proposed' : 'client'));
+  rows.push(row(claspOf(d) === 'pin' ? 'Buckle made' : 'Clasp made', buckleWords(d), d.buckleMetal === 'match' && d.buckleFinish === 'auto' && d.buckleShape === 'classic' ? 'proposed' : 'client')); // buckle and clasp
   if (d.strap === 'bracelet') rows.push(row('Bracelet build', tag('braceletFix', `${OPTIONS.braceletLinks[d.braceletLinks]}; ${lower(OPTIONS.braceletFix[d.braceletFix])}; ${lower(OPTIONS.braceletTaper[d.braceletTaper])}`), 'client'));
   if (LEATHER.includes(d.strap)) rows.push(row('Leather', tag(later.has('strapLining') ? 'strapLining' : 'strapMake', `${OPTIONS.leatherGrade[d.leatherGrade]}; ${lower(OPTIONS.strapLining[d.strapLining])}; ${lower(OPTIONS.strapMake[d.strapMake])}`), 'client'));
   rows.push(row('Strap bars', tag('strapBars', OPTIONS.strapBars[d.strapBars]), 'client'));
@@ -607,7 +616,7 @@ function bom(g) {
   const metalStrap = METAL_STRAP.includes(d.strap);
   add('Strap', OPTIONS.strap[d.strap], 1, metalStrap ? caseMat : OPTIONS.strap[d.strap], `${d.lugWidth} mm at lugs for a ${d.wrist} cm wrist${metalStrap ? '' : `, colour ${d.strapColor}`}${LEATHER.includes(d.strap) ? `, ${lower(OPTIONS.stitching[d.stitching])}` : ''}${strapBuild(d)}.`, 'client');
   add('Strap', 'Spring bars', d.strap === 'bracelet' ? 3 : 2, 'Steel', `${d.lugWidth} mm, diameter ${d.waterResistance >= 200 ? '1.8 mm, fat bar' : '1.5 mm'} (proposed)${d.strapBars === 'quick' ? '; quick-release bars with a lever on the underside' : d.strapBars === 'drilled' ? '; lugs drilled through, bars pushed out from outside' : ''}${d.strap === 'bracelet' ? '; third bar for the clasp' : ''}${d.lugStyle === 'integrated' ? '; position follows the integrated end design' : ''}.`, 'proposed');
-  add('Strap', claspOf(d) === 'pin' ? 'Buckle' : 'Clasp', 1, x.material.name, `${CLASPS[claspOf(d)] ?? OPTIONS.clasp[claspOf(d)]}, ${d.strap === 'bracelet' && d.braceletTaper === 'taper' ? d.lugWidth - 4 : d.lugWidth - 2} mm, machined, finish matched to the case.`, d.clasp === 'auto' ? 'proposed' : 'client');
+  add('Strap', claspOf(d) === 'pin' ? 'Buckle' : 'Clasp', 1, buckleOf(d).name, `${CLASPS[claspOf(d)] ?? OPTIONS.clasp[claspOf(d)]}, ${buckleWords(d)}, machined.`, d.clasp === 'auto' && d.buckleMetal === 'match' ? 'proposed' : 'client');
 
   const spares = 'calibrated and colour matched; order about 5 % spares (proposed)';
   if (x.gemCount) {

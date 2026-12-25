@@ -300,10 +300,52 @@ for (const c of Object.values(CALIBERS)) c.rotatable = true;
 Object.assign(OPTIONS.crownPosition, { 2: 'Crown at 2', 10: 'Crown at 10', 1.5: 'Crown at 1:30', 10.5: 'Crown at 10:30' });
 Object.assign(OPTIONS, {
   /** How a crown at 12 lives with the strap. Read only when crownPosition is '12'; 'open' means nobody has decided yet, which cannot be built. */
-  crownTop: { open: 'Not decided yet', bullhead: 'Bullhead: longer upper lugs, strap bar beyond the crown', pocket: 'Pocket-watch style: bow and long wire loop', hooded: 'Hooded lugs with a window for the crown', recessed: 'Recessed crown, notched strap end' },
+  crownTop: { open: 'Not decided yet', bullhead: 'Bullhead: longer upper lugs, strap bar beyond the crown', pocket: 'Pocket-watch style: bow and long wire loop', hooded: 'Hooded lugs with a window for the crown', recessed: 'Recessed crown, strap end set back' },
   crownSize: { small: 'Small crown', regular: 'Regular crown', large: 'Large crown', oversize: 'Oversized crown' },
   /** 'sideways': the dial and movement are turned a quarter, so the crown at the side sits above the 12. */
   dialTurn: { upright: 'Upright dial', sideways: 'Sideways (driver’s) dial' },
 });
 Object.assign(DEFAULT_DESIGN, { crownTop: 'open', crownSize: 'regular', dialTurn: 'upright' });
 // ---------- knock-on effects (end) ----------
+
+// ---------- buckle and clasp (begin): the part that closes the strap, as a part of its own ----------
+// Every default below is the buckle the watch was drawn with before the field existed.
+Object.assign(OPTIONS, {
+  buckleShape: { classic: 'Rounded', square: 'Square', tang: 'Tapered' },
+  /** 'match' follows the case, coating included; a coated tone is always over steel. */
+  buckleMetal: {
+    match: 'Matched to the case', 'steel-316l': 'Steel', 'titanium-5': 'Titanium', 'gold-yellow': '18K yellow gold', 'gold-rose': '18K rose gold', 'gold-white': '18K white gold', platinum: 'Platinum', bronze: 'Bronze',
+    'dlc-black': 'Black-coated steel', 'pvd-gold': 'Gold-tone steel', 'pvd-rose': 'Rose-gold-tone steel',
+  },
+  buckleFinish: { auto: 'Matched to the case', polished: 'Mirror polished', brushed: 'Brushed' },
+  /** How much a strap narrows from the case to the buckle. A pull-through fabric strap never narrows. */
+  strapTaper: { classic: 'Narrows by 2 mm', straight: 'Same width all along', strong: 'Narrows by 4 mm' },
+});
+Object.assign(DEFAULT_DESIGN, { buckleShape: 'classic', buckleMetal: 'match', buckleFinish: 'auto', strapTaper: 'classic' });
+/** Buckle volume in cubic centimetres: a pin buckle is a small frame, a folding clasp carries two blades and a cover. */
+const BUCKLE_CC = { pin: 0.4, folding: 1.1, butterfly: 1.2, micro: 1.4, dive: 1.6 };
+/**
+ * The buckle or clasp as it will be made: its type, the metal it is really in (a CASE_MATERIALS key), any coating over it,
+ * its colour for a swatch, whether that metal was chosen apart from the case, and its weight in grams.
+ */
+export function buckleOf(d) {
+  const type = claspOf(d), own = d.buckleMetal && d.buckleMetal !== 'match';
+  const coating = own ? (Object.hasOwn(OPTIONS.coating, d.buckleMetal) ? d.buckleMetal : 'none') : d.coating;
+  // a ceramic or carbon case cannot be bent into a buckle: its buckle is steel, coated black to match
+  const caseMetal = CASE_MATERIALS[d.caseMaterial]?.metal ? d.caseMaterial : 'steel-316l';
+  const metal = !own ? caseMetal : coating !== 'none' ? 'steel-316l' : d.buckleMetal;
+  const material = CASE_MATERIALS[metal] ?? CASE_MATERIALS['steel-316l'];
+  const tone = !own && !CASE_MATERIALS[d.caseMaterial]?.metal ? 'dlc-black' : coating;
+  const color = { 'dlc-black': '#1b1c1f', 'pvd-gold': '#d9b45b', 'pvd-rose': '#d39c82' }[tone] ?? material.color;
+  const name = tone === 'none' ? material.name : `${OPTIONS.coating[tone].toLowerCase()} over ${material.name}`;
+  const finish = d.buckleFinish && d.buckleFinish !== 'auto' ? d.buckleFinish : 'auto';
+  return { type, metal, material, coating: tone, color, name, own: Boolean(own), finish, grams: Math.max(1, Math.round((BUCKLE_CC[type] ?? 0.4) * material.density)) };
+}
+/** The strap's width where it meets the buckle, in millimetres: the buckle is made to this width. */
+export function buckleWidthOf(d) {
+  if (d.strap === 'nato') return d.lugWidth;
+  if (d.strap === 'bracelet') return d.lugWidth - (d.braceletTaper === 'taper' ? 4 : 2);
+  if (d.strap === 'milanese') return d.lugWidth - 2;
+  return d.lugWidth - ({ straight: 0, strong: 4 }[d.strapTaper] ?? 2);
+}
+// ---------- buckle and clasp (end) ----------

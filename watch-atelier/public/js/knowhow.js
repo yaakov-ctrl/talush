@@ -16,6 +16,51 @@ const M = { missing: true };
 const from = (...origin) => ({ origin });
 
 export const KNOWHOW = {
+  // ---------- buckle and clasp (begin) ----------
+  buckle: {
+    title: 'Buckle or clasp',
+    oneLine: 'What closes the strap under your wrist: you touch it every day.',
+    decisions: [
+    { key: 'clasp', askFirst: true, question: 'Which buckle or clasp?', why: 'The clasp is touched daily and is where cheap watches show.',
+      enthusiastNote: 'A machined clasp, not pressed sheet, is the expected standard.',
+      options: [
+      o('auto', 'The usual one', 'A pin buckle on a strap, a folding clasp on a bracelet.', 'Not having to choose.', 'None.', 1),
+      o('pin', 'Pin buckle', 'A simple belt-style buckle.', 'Leather and rubber straps; the thinnest.', 'Bends the strap at one hole.', 1),
+      o('folding', 'Folding clasp', 'A hinged clasp; the strap never fully opens.', 'Saving leather; no drops.', 'Thicker under the wrist.', 2),
+      o('butterfly', 'Hidden two-sided clasp', 'Two hinges that close invisibly.', 'Dress bracelets.', 'No fine adjustment.', 2),
+      o('micro', 'Clasp with quick adjustment', 'Slides a few millimetres without tools.', 'Hot days and swelling wrists.', 'A longer, thicker clasp.', 2),
+      o('dive', 'Clasp with wetsuit extension', 'Unfolds extra length to fit over a wetsuit.', 'Real diving.', 'The bulkiest clasp.', 2),
+      ] },
+    { key: 'buckleMetal', askFirst: true, question: 'Which metal for it?', why: 'It sits against your skin and shows when you write or drive.',
+      enthusiastNote: 'On a gold watch, buyers expect a gold buckle, hallmarked.',
+      options: [
+      o('match', 'Same as the case', 'The same metal and colour as the watch case.', 'One look, front and back.', 'Dear when the case is gold.', 1),
+      o('steel-316l', 'Steel', 'Plain steel, whatever the case is made of.', 'Hard wear and the lowest cost.', 'A white metal under a gold watch.', 1),
+      o('titanium-5', 'Titanium', 'A light grey metal, kind to the skin.', 'Light watches and sensitive skin.', 'A shade greyer than steel.', 2),
+      o('gold-yellow', 'Yellow gold', 'Solid gold, hallmarked like a case.', 'A gold watch, or a gold touch on steel.', 'Soft: it marks with wear.', 4),
+      o('gold-rose', 'Rose gold', 'Solid gold with a warm pink tone.', 'Rose gold watches.', 'Soft: it marks with wear.', 4),
+      o('gold-white', 'White gold', 'Solid gold that looks like steel.', 'Quiet luxury.', 'The cost of gold without the colour.', 4),
+      o('platinum', 'Platinum', 'The heaviest, rarest white metal.', 'Platinum watches.', 'The dearest choice.', 4),
+      o('bronze', 'Bronze', 'A warm metal that darkens with time.', 'Bronze watches.', 'Can mark pale skin green.', 2),
+      o('dlc-black', 'Black', 'Steel under a hard black coating.', 'Black watches and dark straps.', 'Wears bright at the edges in time.', 2),
+      o('pvd-gold', 'Gold colour on steel', 'Steel under a thin gold-colour coating.', 'The look of gold for little money.', 'The colour can wear through.', 2),
+      o('pvd-rose', 'Rose colour on steel', 'Steel under a thin rose-gold-colour coating.', 'The look of rose gold for little money.', 'The colour can wear through.', 2),
+      ] },
+    { key: 'buckleShape', askFirst: true, question: 'Which shape?', why: 'The shape is the buckle’s whole character.',
+      options: [
+      o('classic', 'Rounded', 'A soft, rounded frame; the classic.', 'Almost any watch.', 'None.', 1),
+      o('square', 'Square', 'A flat frame with crisp corners.', 'Modern and rectangular watches.', 'Corners catch on cuffs a little more.', 1),
+      o('tang', 'Tapered', 'Wide at the strap and narrower at the tip.', 'Dress and vintage watches.', 'Looks small on a sport watch.', 1),
+      ] },
+    { key: 'buckleFinish', askFirst: false, question: 'Shiny or brushed?', why: 'A buckle rubs on desks all day, so the finish matters.',
+      options: [
+      o('auto', 'Like the case', 'The same finish as the watch case.', 'One look, front and back.', 'None.', 1),
+      o('polished', 'Mirror polished', 'Shines like a mirror.', 'Dress watches.', 'Shows desk scratches soonest.', 1),
+      o('brushed', 'Brushed', 'Soft, fine lines.', 'Daily wear; hides scratches.', 'Less sparkle.', 1),
+      ] },
+    ],
+  },
+  // ---------- buckle and clasp (end) ----------
   movement: {
     title: 'Movement',
     oneLine: 'The engine inside: it decides accuracy, upkeep, thickness and much of the price.',
@@ -610,15 +655,11 @@ export const KNOWHOW = {
       o('medium', '16 to 18.5 cm', 'The average wrist.', 'Standard strap lengths.', 'None.', 1),
       o('large', 'Over 18.5 cm', 'A larger wrist needs a long strap or extra links.', 'Cases from about 40 mm.', 'May need extra links.', 1),
       ] },
-    { key: 'clasp', askFirst: true, question: 'Which buckle or clasp?', why: 'The clasp is touched daily and is where cheap watches show.',
-      enthusiastNote: 'A machined clasp, not pressed sheet, is the expected standard.',
+    { key: 'strapTaper', askFirst: false, question: 'Should the strap narrow?', why: 'A strap that narrows looks lighter; the buckle is made to its narrow end.',
       options: [
-      o('auto', 'The usual one', 'A pin buckle on a strap, a folding clasp on a bracelet.', 'Not having to choose.', 'None.', 1),
-      o('pin', 'Pin buckle', 'A simple belt-style buckle.', 'Leather and rubber straps; the thinnest.', 'Bends the strap at one hole.', 1),
-      o('folding', 'Folding clasp', 'A hinged clasp; the strap never fully opens.', 'Saving leather; no drops.', 'Thicker under the wrist.', 2),
-      o('butterfly', 'Hidden two-sided clasp', 'Two hinges that close invisibly.', 'Dress bracelets.', 'No fine adjustment.', 2),
-      o('micro', 'Clasp with quick adjustment', 'Slides a few millimetres without tools.', 'Hot days and swelling wrists.', 'A longer, thicker clasp.', 2),
-      o('dive', 'Clasp with wetsuit extension', 'Unfolds extra length to fit over a wetsuit.', 'Real diving.', 'The bulkiest clasp.', 2),
+      o('classic', 'Narrows a little', 'Two millimetres slimmer at the buckle; the usual cut.', 'Almost any watch.', 'None.', 1),
+      o('straight', 'Same width all along', 'As wide at the buckle as at the case.', 'Sport and tool watches.', 'A wider, heavier buckle.', 1),
+      o('strong', 'Narrows a lot', 'Four millimetres slimmer at the buckle.', 'Dress and vintage looks.', 'A small buckle on a large watch.', 1),
       ] },
     { key: 'braceletLinks', askFirst: false, group: 'Bracelet', question: 'How is the bracelet built?', why: 'Bracelet quality is the first thing enthusiasts judge in the hand.',
       enthusiastNote: 'State link type, end links, fixing and taper for every bracelet.',

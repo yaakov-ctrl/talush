@@ -70,7 +70,7 @@ function extent(tag, kind) {
 }
 
 test('every catalogue field belongs to exactly one part', () => {
-  assert.deepEqual(PART_KEYS, ['case', 'bezel', 'dial', 'markers', 'hands', 'crystal', 'crown', 'strap', 'movement']);
+  assert.deepEqual(PART_KEYS, ['case', 'bezel', 'dial', 'markers', 'hands', 'crystal', 'crown', 'strap', 'buckle', 'movement']);
   const all = PART_KEYS.flatMap(partFields);
   assert.equal(new Set(all).size, all.length, 'no field in two parts');
   assert.deepEqual([...all].sort(), Object.keys(DEFAULT_DESIGN).sort());

@@ -6,6 +6,8 @@ import {
 } from './catalog.js';
 import { normalizePersonal, derivePersonal, validatePersonal, useEngine } from './personal.js';
 import { claspOf, dateHour, isElectric, METAL_BANDS, LEATHERS } from './catalog.js';
+import { normalizeKnock, deriveKnock, knockIssues } from './consequences.js'; // knock-on effects: where one part meets another
+import { buckleOf, buckleWidthOf } from './catalog.js';
 
 const round1 = (n) => Math.round(n * 10) / 10;
 const oneOf = (value, map, fallback) => (Object.hasOwn(map, value) ? value : fallback);
@@ -57,6 +59,7 @@ export function normalize(input = {}) {
   if (OTHER_HOUSES.test(out.customWork)) out.customWork = '';
   out.customWork = out.customWork.slice(0, 600);
   normalizePersonal(out, OTHER_HOUSES, source); // the client's own words and marks
+  normalizeKnock(out); // knock-on effects: choices that only mean something beside another are dropped quietly
   return out;
 }
 
@@ -117,6 +120,9 @@ export function derive(design) {
     : d.gemSetting === 'pave' ? Math.floor((Math.PI * (dialD / 2) ** 2 * shape.ratio) / (d.gemSize + 0.1) ** 2) : 0;
 
   const derived = { caliber: c, material: mat, wall, bezelWidth: bw, dialD, minCaseD, crystalT, stack, thickness, shape, caseLength, lugToLug, wristWidth, weight, caseWeight, gemCount, dialStones };
+  // buckle and clasp: what it is really made of, and the width it is made to (the strap's width where the two meet)
+  derived.buckle = buckleOf(d); derived.buckleWidth = buckleWidthOf(d);
+  Object.assign(derived, deriveKnock(d, derived)); // knock-on effects: the crown, the pushers and the room they take (crown, topExtra, overallLength)
   derived.personal = derivePersonal(d, derived); // where the client's words and marks really go, and what fits
   return derived;
 }
@@ -317,6 +323,7 @@ export function validate(design) {
   everythingRules(d, x, { error, warn, info });
 
   validatePersonal(d, x, add);
+  issues.push(...knockIssues(d, x, { slimmest: slimTool })); // knock-on effects: every place two parts meet (consequences.js)
 
   return issues;
 }
@@ -408,6 +415,11 @@ function everythingRules(d, x, { error, warn, info }) {
   else if (d.strap === 'nato' && clasp !== 'pin') error('clasp-nato', 'A pull-through fabric strap is one piece with its own sewn-in buckle and keepers; a folding clasp has nothing to attach to.', { clasp: 'pin' }, 'Pin buckle');
   else if (clasp === 'dive' && !['bracelet', 'rubber', 'silicone'].includes(d.strap)) error('clasp-dive', 'A wetsuit extension folds out of a bracelet or rubber-strap clasp; this strap cannot carry one.', { clasp: metalBand ? 'folding' : 'pin' }, metalBand ? 'Folding clasp' : 'Pin buckle');
   else if (clasp === 'micro' && LEATHERS.includes(d.strap)) info('clasp-micro', 'A micro-adjusting clasp for a leather strap is a specialist part: your watchmaker confirms the model.');
+  // buckle and clasp (begin)
+  if (x.buckle.own && x.buckle.material.precious) info('buckle-precious', `A ${clasp === 'pin' ? 'buckle' : 'clasp'} in ${x.buckle.material.name} weighs about ${x.buckle.grams} g and is hallmarked like a case.`);
+  if (x.buckle.own && x.buckle.coating !== 'none' && clasp !== 'pin') info('buckle-coating', 'A coated clasp rubs against itself where it folds: the colour wears first at the hinges.');
+  if (d.strapTaper !== 'classic' && d.strap === 'nato') info('taper-nato', 'A pull-through fabric strap is woven at one width, so it stays as wide as the lugs all along.');
+  // buckle and clasp (end)
   if (clasp === 'butterfly') info('clasp-butterfly', 'A butterfly clasp has no fine adjustment: the length is set once, by a link or by cutting the strap.');
   if (d.strapBars !== 'standard' && d.lugStyle === 'wire') error('bars-wire', 'Wire lugs are fixed loops with no spring bar to release or drill for: the strap is sewn or threaded on.', { strapBars: 'standard' }, 'Standard');
   else if (d.strapBars !== 'standard' && d.lugStyle === 'integrated') warn('bars-integrated', 'An integrated strap is fixed by its own screws or a maker’s own release, not by standard bars.', { strapBars: 'standard' }, 'Standard');
@@ -429,6 +441,48 @@ export function autofix(design) {
 }
 
 export const isBuildable = (design) => !validate(design).some((i) => i.level === 'error');
+
+// ---------- knock-on effects (begin): interactions with more than one way out ----------
+let slimming = false; // slimmest() validates, and a rule may ask for slimmest(): one level deep is enough
+function slimTool(design, target) {
+  if (slimming) return null;
+  slimming = true;
+  try { return slimmest(design, target); } finally { slimming = false; }
+}
+/** The interactions autofix() must not decide alone: errors with several ways out. Empty when the design is settled. */
+export const openQuestions = (design) => validate(design).filter((i) => i.level === 'error' && !i.fix && i.ways?.length);
+/**
+ * The ways out of one interaction, each worked through to a design that can be built:
+ * [{ id, name, why, also, patch, design, applied }]. A way that still leaves an error is left out.
+ */
+export function waysOf(design, issue) {
+  const d = normalize(design);
+  return (issue?.ways ?? []).flatMap((way) => {
+    const fixed = autofix({ ...d, ...way.patch });
+    if (validate(fixed.design).some((i) => i.level === 'error')) return [];
+    return [{ ...way, design: fixed.design, applied: fixed.applied }];
+  });
+}
+/**
+ * Like autofix(), and where an interaction has several ways out it takes the one a watchmaker would recommend.
+ * For designs nobody is there to be asked about (a gallery, a first sketch) and for "you choose".
+ * Returns { design, applied, chosen: [{ issue, way }] }.
+ */
+export function settle(design) {
+  let { design: d, applied } = autofix(design);
+  const chosen = [];
+  for (let i = 0; i < 6; i++) {
+    const issue = openQuestions(d)[0];
+    if (!issue) break;
+    const way = waysOf(d, issue)[0];
+    const next = autofix({ ...d, ...(way ? way.patch : issue.fallback) });
+    chosen.push({ issue, way: way ?? { id: 'fallback', name: 'The nearest that works', why: '', also: '', patch: issue.fallback } });
+    // said like any other adjustment, so whoever shows `applied` shows the choice that was made
+    d = next.design; applied = [...applied, { id: issue.id, chosen: true, message: `${issue.message} Drawn as: ${chosen.at(-1).way.name.toLowerCase()}.` }, ...next.applied];
+  }
+  return { design: d, applied, chosen };
+}
+// ---------- knock-on effects (end) ----------
 
 /**
  * The smallest or slimmest buildable watch this catalogue can make while keeping every value in

@@ -913,3 +913,19 @@ dd .not-drawn { display: inline-block; max-width: 100%; margin-left: 0; white-sp
 .viewer.viewer--full .zoom-bar { right: 50%; transform: translateX(50%); bottom: var(--s4); }
 .has-full3d { overflow: hidden; }
 /* ---------- 3D: move mode and full screen — end ---------- */
+
+/* ---------- Home: the three promises ---------- */
+.hero-points { list-style: none; margin: var(--s4) 0 0; padding: 0; display: grid; gap: var(--s2); max-width: 30em; font-size: clamp(16px, 1.35vw, 18px); line-height: 1.4; color: inherit; }
+.hero-points li { position: relative; padding-left: 30px; }
+.hero-points li::before { content: ''; position: absolute; left: 0; top: .2em; width: 18px; height: 18px; border-radius: 50%; background: currentColor; }
+.hero-points li::after { content: ''; position: absolute; left: 5px; top: calc(.2em + 5px); width: 8px; height: 4px; border-left: 2px solid var(--paper); border-bottom: 2px solid var(--paper); transform: rotate(-45deg); }
+.hero-points b { font-weight: 700; }
+/* ---------- Home: the three promises — end ---------- */
+
+/* ---------- 3D: click a part, and the buckle panel ---------- */
+.part-tip--3d { white-space: normal; }
+.has-full3d .part-panel { z-index: 70; }
+.has-full3d .leader { display: none; }
+.buckle-see { margin-top: var(--s3); }
+.buckle-see .panel-fact { margin: var(--s2) 0; }
+/* ---------- 3D: click a part, and the buckle panel — end ---------- */

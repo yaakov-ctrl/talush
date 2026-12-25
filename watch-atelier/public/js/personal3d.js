@@ -169,11 +169,12 @@ export function addPersonal(env) {
       }
     } else if (p.place === 'crown') {
       const a = (crownDeg * Math.PI) / 180, u = [Math.sin(a), Math.cos(a), 0];
-      const hit = touch(root, [u[0] * 80, u[1] * 80, zCrown], [-u[0], -u[1], 0]);
+      // the crown is turned on its axis, so a ray dead on the axis slips through its centre: aim a little beside it
+      const hit = touch(root, [u[0] * 80, u[1] * 80, zCrown + 0.4], [-u[0], -u[1], 0]);
       if (!hit) continue;
       const side = Math.max(p.w, p.h) * 1.8 + 0.6;
       const mat = skin(side, side, (g) => paint(g, p, look, { image }));
-      lay(new THREE.PlaneGeometry(side, side), mat, [hit.x + u[0] * 0.035, hit.y + u[1] * 0.035, zCrown], [[-u[1], u[0], 0], [0, 0, 1], u]);
+      lay(new THREE.PlaneGeometry(side, side), mat, [hit.x + u[0] * 0.12, hit.y + u[1] * 0.12, zCrown], [[-u[1], u[0], 0], [0, 0, 1], u]);
     }
   }
 

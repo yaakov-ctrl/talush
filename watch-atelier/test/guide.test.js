@@ -4,7 +4,9 @@ import { createDesigner, replySchema } from '../server/ai.js';
 import { normalize, derive, isBuildable, validate } from '../public/js/engine.js';
 import { CALIBERS, CASE_MATERIALS, PRESETS, RANGES, DEFAULT_DESIGN } from '../public/js/catalog.js';
 import { buildPrompt, readReply, sketch, guidedReply, instructions, requestText, alternatives } from '../public/js/designer.js';
-import { renderTop, PART_KEYS } from '../public/js/render.js';
+import { renderTop, PART_KEYS as DRAWN_PARTS } from '../public/js/render.js';
+// the spoken build decides the buckle with the strap, so it has one step fewer than the drawing has parts
+const PART_KEYS = DRAWN_PARTS.filter((k) => k !== 'buckle');
 import * as G from '../public/js/guide.js';
 
 const precious = (d) => Boolean(CASE_MATERIALS[d.caseMaterial].precious);

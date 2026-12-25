@@ -4,6 +4,7 @@
 // The key is sent in a header and never logged.
 import { createHash } from 'node:crypto';
 import { CALIBERS, CASE_MATERIALS, GEMS, OPTIONS, markerMakeOf } from '../public/js/catalog.js';
+import { buckleOf, buckleWidthOf } from '../public/js/catalog.js';
 import { derive, normalize } from '../public/js/engine.js';
 import * as market from '../public/js/market.js';
 
@@ -111,6 +112,17 @@ function lugs(d) {
   return `${{ short: 'Short', regular: 'Regular-length', long: 'Long' }[d.lugLength]} ${named(kind, 'lugStyle', d.lugStyle)}`;
 }
 
+// buckle and clasp (begin): the words for the part that closes the strap, said only when the client chose something other than the usual
+function buckle(d) {
+  const b = buckleOf(d), band = d.strap === 'bracelet' || d.strap === 'milanese';
+  if (d.clasp === 'auto' && d.buckleMetal === 'match' && d.buckleFinish === 'auto' && d.buckleShape === 'classic' && d.strapTaper === 'classic') return '';
+  const type = { pin: 'pin buckle with a single tongue', folding: 'folding deployant clasp', butterfly: 'butterfly clasp that closes with no visible cover', micro: 'folding clasp with a fine-adjustment slide', dive: 'folding dive clasp with a safety flap' }[b.type];
+  const shape = band ? '' : { classic: 'softly rounded', square: 'square-cornered, flat-barred', tang: 'tapered, narrower at its tip' }[d.buckleShape];
+  const finish = { polished: 'mirror-polished', brushed: 'brushed' }[d.buckleFinish] ?? '';
+  return ` It closes with a ${[shape, finish].filter(Boolean).join(', ')} ${type} in ${b.name}, ${buckleWidthOf(d)} mm wide where the strap meets it${b.own ? '; the buckle is this metal even though the case is not' : ''}.`.replace(/ {2,}/g, ' ');
+}
+// buckle and clasp (end)
+
 function strap(d, metal) {
   const width = `${d.lugWidth} mm wide at the lugs`;
   if (d.strap === 'bracelet') return `a three-link bracelet in ${metal} to match the case (satin outer links, polished centre links), ${width}${d.braceletTaper === 'taper' ? ', tapering clearly narrower toward the clasp' : ''}`;
@@ -212,7 +224,7 @@ export function buildImagePrompt(design, { reference = false } = {}) {
     engraving(d),
     `Crystal: ${{ flat: 'flat', domed: 'domed', box: 'tall box-shaped' }[d.crystalShape]} ${{ sapphire: 'sapphire', mineral: 'mineral glass', acrylic: 'acrylic, faintly warm' }[d.crystal]}, ${
       { none: 'with visible reflections', inside: 'with soft reflections', both: 'nearly reflection-free with a faint blue sheen' }[d.arCoating]}.`,
-    `Strap: ${strap(d, metal)}.`,
+    `Strap: ${strap(d, metal)}.${buckle(d)}`,
   ].filter(Boolean);
 
   return [
