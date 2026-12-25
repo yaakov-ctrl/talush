@@ -402,3 +402,13 @@ test('quoted and engraved text is only text: no size, colour, metal or part is r
   assert.match(studio, /el\('details', \{ class: 'strap-chip'/);
   assert.match(css, /\.viewer \.strap-chip > summary/);
 });
+
+test('two wishes in one sentence are both done: purple hands and lion numbers', async () => {
+  const { flexWish } = await import('../public/js/flex.js');
+  const { DEFAULT_DESIGN } = await import('../public/js/catalog.js');
+  for (const t of ['make the hands purple and the numbers lions', 'make the numbers lions and the hands purple', 'make the numbers lions']) {
+    const r = flexWish({ brief: t, words: t, base: { ...DEFAULT_DESIGN } });
+    assert.ok(r && /"figure":"lion"/.test(r.patch.details ?? ''), `${t}: lions drawn`);
+    if (/purple/.test(t)) assert.ok(r.patch.handTint, `${t}: hands tinted`);
+  }
+});

@@ -148,7 +148,7 @@ export function textMeant(piece, d) {
  *   patch: design fields to set; rest: the words left for the other readers; did: the one-line answer, from the engine's result;
  *   ask: { message, short, options: [{ name, concept, patch }] } when one thing must be chosen (WHERE the stones go), all options drawn.
  */
-export function flexWish({ brief, words: given, base, current = true, last = null }) {
+function flexWishOne({ brief, words: given, base, current = true, last = null }) {
   let words = ` ${String(given ?? '').toLowerCase().replace(/[“”]/g, '"').replace(/[’]/g, "'")} `;
   // a removal said with the verb split or at the end is the same removal: "take the quartz off", "get the 100 m off the dial", "quartz off", "no need for the quartz word"
   words = words
@@ -237,7 +237,7 @@ export function flexWish({ brief, words: given, base, current = true, last = nul
     const fig = figureIn(words);
     const markerWord = '(?:numbers?|numerals?|markers?|indices|index(?:es)?|hours?|hour markers?|digits?)';
     const said = fig ? esc(fig.said) : null;
-    const asMarkers = fig && (new RegExp(`\\b${markerWord}\\b[^.;]{0,40}\\b(?:to be|be|as|are|is|like|shaped like|in the shape of|into|with|replaced (?:by|with)|become|of|made of)\\b[^.;]{0,16}${said}`).test(words)
+    const asMarkers = fig && (new RegExp(`\\b${markerWord}\\s+(?:all |each |every )?(?:a |an |little |small |tiny )*${said}`).test(words) || new RegExp(`\\b${markerWord}\\b[^.;]{0,40}\\b(?:to be|be|as|are|is|like|shaped like|in the shape of|into|with|replaced (?:by|with)|become|of|made of)\\b[^.;]{0,16}${said}`).test(words)
       || new RegExp(`${said}[^.;]{0,24}\\b(?:as|for|instead of|in place of|replac\\w+|at)\\b[^.;]{0,16}\\b(?:the |each |every )?${markerWord}\\b`).test(words) || new RegExp(`${said} ${markerWord}\\b`).test(words));
     const artCtx = words.match(new RegExp(`${ART_WORD.source}[^.;]{0,6}\\b(?:of|with|showing)\\b\\s+(?:a |an |the |my |some |two |three )?([a-z' -]{2,40}?)(?=\\s+(?:on|in|at|for|that|which|across|over|to|as|and)\\b|[.;,]|\\s*$)`));
     const placed = fig && new RegExp(`${said}[^.;]{0,30}\\b(?:on|in|across|onto|over)\\b (?:the |my )?(?:whole |entire |centre of the |center of the |middle of the )?(?:dial|face|back|case ?back|bezel|rotor)\\b|\\b(?:dial|face|back|case ?back|bezel|rotor)\\b[^.;]{0,24}\\b(?:with|to have|has|have|showing|shows|gets?)\\b[^.;]{0,20}${said}|\\b(?:engrave|draw|paint|print|emboss|stamp|carve)\\b[^.;]{0,16}${said}`).test(words);
@@ -608,4 +608,40 @@ export function customFor(brief, words, base) {
   const host = hostIn(` ${String(words).toLowerCase()} `, null) ?? (/\b(hands?)\b/.test(words) ? 'dial' : /\bmovement|rotor\b/.test(words) ? 'movement' : 'dial');
   const list = readDetails(base.details).filter((m) => !(m.kind === 'custom' && m.host === host));
   return { details: writeDetails([...list, { kind: 'custom', host, text: String(brief ?? '').trim().slice(0, 80) }]) };
+}
+
+
+// ----- several wishes in one sentence: "make the hands purple and the numbers lions" -----
+// The sentence is read whole first. When words about the watch are left over, it is read again clause by clause
+// (the opening verb carried to each), and that reading is kept only when it understands more and asks nothing.
+const FILLER = /\b(make|made|set|turn|give|put|add|change|have|want|would|like|please|i|we|it|its|the|a|an|and|to|be|of|in|on|with|my|me|them|they|are|is|that|this|also|too|then|all|for|can|you|let|lets|do|so|but|now|just)\b/g;
+const left = (rest) => String(rest ?? '').replace(/[^a-z0-9' ]/gi, ' ').replace(FILLER, ' ').split(/\s+/).filter((w) => w.length > 1).length;
+export function flexWish(args) {
+  const whole = flexWishOne(args);
+  const said = String(args.words ?? '');
+  if (/["“”]/.test(said) || /\b(engrav|inscri|print|write|text|letter|initial|logo|remove|delete|without)\w*/i.test(said)) return whole;
+  if (whole?.ask || (whole && !left(whole.rest))) return whole;
+  const parts = said.split(/\s*(?:,|;|\band\b|&|\bplus\b|\balso\b)\s*/i).map((p) => p.trim()).filter(Boolean);
+  if (parts.length < 2 || parts.length > 5) return whole;
+  const lead = parts[0].match(/^(?:(?:i|we) (?:want|would like|need)(?: to (?:make|have|change|turn))?|(?:please )?(?:make|turn|change|give|set))\b/i)?.[0] ?? '';
+  let base = args.base, lastSeen = args.last ?? null;
+  const got = { patch: {}, rest: [], dids: [], shorts: [], notes: [], dislike: null };
+  let any = false;
+  for (let i = 0; i < parts.length; i++) {
+    const t = i && lead && !/^(?:i|we|make|turn|change|give|set|please|put|add)\b/i.test(parts[i]) ? `${lead} ${parts[i]}` : parts[i];
+    const r = flexWishOne({ ...args, brief: t, words: t, base, last: lastSeen });
+    if (!r) { got.rest.push(parts[i]); continue; }
+    if (r.ask) return whole;
+    any = true;
+    Object.assign(got.patch, r.patch); base = { ...base, ...r.patch };
+    got.rest.push(r.rest ?? ''); if (r.did) got.dids.push(r.did);
+    got.shorts.push(...(r.shorts ?? [])); got.notes.push(...(r.notes ?? []));
+    got.dislike = r.dislike ?? got.dislike; lastSeen = r.last ?? lastSeen;
+  }
+  if (!any) return whole;
+  const rest = got.rest.join(' ');
+  if (whole && left(rest) >= left(whole.rest)) return whole;
+  if (!whole && Object.keys(got.patch).length === 0) return whole;
+  const did = got.dids.map((d, i) => (i ? d.replace(/^Done:\s*/, '') : d).replace(/\.$/, '')).join('; ');
+  return { ...(whole ?? {}), patch: got.patch, rest, briefRest: rest, did: did ? `${did}.` : '', shorts: got.shorts, notes: got.notes, ask: null, dislike: got.dislike, last: lastSeen };
 }
