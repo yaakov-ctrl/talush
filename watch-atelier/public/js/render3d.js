@@ -3152,7 +3152,7 @@ const VIEWS = {
   angle: { yaw: 0.6, pitch: -0.52, roll: 0.16 },
   side: { yaw: -Math.PI / 2, pitch: 0 },
   back: { yaw: Math.PI, pitch: 0 },
-  buckle: { yaw: Math.PI - 0.4, pitch: 0.6, zoom: 1.15 }, // from behind and above 12 o'clock, where the short strap piece ends in the buckle
+  buckle: { yaw: Math.PI - 0.4, pitch: 0.6, zoom: 0.95 }, // from behind and above 12 o'clock, where the short strap piece ends in the buckle
 };
 
 function backdropShadow(meta) {
@@ -3460,7 +3460,7 @@ export function mountWatch(container, design, { interactive = true, autoRotate =
     ready: Promise.resolve(),
     update(next) { current = next; flat(); },
     setView() {},
-    zoomBy() {}, resetView() {}, getZoom: () => 1, setDrag() {}, onPick() {}, onHover() {}, partAt: () => null,
+    zoomBy() {}, resetView() {}, getZoom: () => 1, setDrag() {}, onPick() {}, setPicking() {}, onHover() {}, partAt: () => null,
     snapshot: () => fallbackUrl(current),
     dispose() { host.remove(); },
   });
@@ -3538,7 +3538,7 @@ export function mountWatch(container, design, { interactive = true, autoRotate =
   };
 
   const listeners = [];
-  let onPick_ = typeof pick === 'function' ? pick : null, onHover_ = typeof hover === 'function' ? hover : null, pickUnder = () => null; // picking
+  let onPick_ = typeof pick === 'function' ? pick : null, onHover_ = typeof hover === 'function' ? hover : null, pickUnder = () => null, picking_ = true, coolPick = () => {}; // picking (picking_ off: the model is only looked at)
   let dragMove = false; // true: dragging slides the watch instead of turning it
   const on = (target, type, fn, opts) => { target.addEventListener(type, fn, opts); listeners.push(() => target.removeEventListener(type, fn, opts)); };
   if (interactive) {
@@ -3549,6 +3549,7 @@ export function mountWatch(container, design, { interactive = true, autoRotate =
     let press = null, hot = null, hoverTimer = 0, lastHover = null;
     const partUnder = (e) => (lost || disposed ? null : stage.pickAt(...pointAt(e))?.key ?? null); // the picture on screen is the last frame drawn, and the ray is cast into that
     pickUnder = partUnder;
+    coolPick = () => { clearTimeout(hoverTimer); lastHover = null; if (hot) setHot(null, null); };
     const setHot = (key, e) => {
       if (key !== hot) { hot = key; if (stage.glow(key)) dirty = true; }
       if (!touches.size) el.style.cursor = key ? 'pointer' : dragMove ? 'move' : 'grab';
@@ -3561,7 +3562,7 @@ export function mountWatch(container, design, { interactive = true, autoRotate =
     });
     on(el, 'pointermove', (e) => {
       if (press && e.pointerId === press.id) press.far = Math.max(press.far, Math.hypot(e.clientX - press.x, e.clientY - press.y));
-      if (touches.size || e.pointerType !== 'mouse' || e.buttons || !(onHover_ || onPick_)) return;
+      if (!picking_ || touches.size || e.pointerType !== 'mouse' || e.buttons || !(onHover_ || onPick_)) return;
       // the ray is cast when the pointer rests a moment, so turning and sliding stay smooth
       lastHover = e; clearTimeout(hoverTimer);
       hoverTimer = setTimeout(() => { if (!touches.size && lastHover) setHot(partUnder(lastHover), lastHover); }, hot ? 30 : 70);
@@ -3569,7 +3570,7 @@ export function mountWatch(container, design, { interactive = true, autoRotate =
     on(el, 'pointerleave', () => { clearTimeout(hoverTimer); lastHover = null; if (hot) setHot(null); });
     on(el, 'pointerup', (e) => {
       const p = press; press = null;
-      if (!p || e.pointerId !== p.id || touches.size > 1 || p.far > 5 || performance.now() - p.t > 400 || !onPick_) return;
+      if (!p || e.pointerId !== p.id || touches.size > 1 || p.far > 5 || performance.now() - p.t > 400 || !onPick_ || !picking_) return;
       const key = partUnder(e);
       onPick_(key, { clientX: e.clientX, clientY: e.clientY, touch: e.pointerType !== 'mouse' });
     });
@@ -3673,6 +3674,8 @@ export function mountWatch(container, design, { interactive = true, autoRotate =
     setDrag(mode) { dragMove = mode === 'move'; if (interactive) el.style.cursor = dragMove ? 'move' : 'grab'; },
     /** fn(key | null, { clientX, clientY, touch }): a click or tap on the model that was not a drag; key is a PICK_PARTS key, null off the watch. */
     onPick(fn) { onPick_ = typeof fn === 'function' ? fn : null; },
+    /** Off: nothing lights up, nothing is named and a click chooses nothing; the model is only turned and zoomed. */
+    setPicking(on) { picking_ = Boolean(on); if (!picking_) coolPick(); },
     /** fn(key | null, { clientX, clientY } | null): the part a resting mouse is over. */
     onHover(fn) { onHover_ = typeof fn === 'function' ? fn : null; },
     /** The part at a point of the page, or null. */

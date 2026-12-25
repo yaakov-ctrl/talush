@@ -39,7 +39,13 @@ export function facts(d) {
   const list = el('dl', { class: 'facts' }, [['Width', `${d.caseDiameter} mm`], ['Thickness', `${x.thickness} mm`], ['Lug to lug', `${x.lugToLug} mm`], ['Weight, est.', `${x.weight} g`], ['Movement', `${runOf(x.caliber.type).name}, ${x.caliber.origin}`], ['Water', `${d.waterResistance} m`]]
     .map(([k, v]) => el('div', {}, el('dt', {}, k), el('dd', {}, String(v)))));
   // a wish kept only as a note is listed with the facts, and marked: nothing is implied to be on the drawing
-  if (d.customWork) list.append(el('div', { class: 'facts-note' }, el('dt', {}, 'Note for the watchmaker', el('span', { class: 'not-drawn' }, 'Not shown in the drawing')), el('dd', {}, d.customWork)));
+  if (d.customWork) {
+    // one calm line that opens into a short list; colour codes are for the watchmaker's sheet, not for reading here
+    const notes = String(d.customWork).split(/;\s*/).map((t) => t.replace(/\s*\(#[0-9a-f]{3,8}\)/gi, '').trim()).filter(Boolean);
+    list.append(el('details', { class: 'facts-note' },
+      el('summary', {}, `${notes.length} ${notes.length === 1 ? 'note' : 'notes'} for the watchmaker`, el('span', { class: 'not-drawn' }, 'Not shown in the drawing')),
+      el('ul', {}, notes.map((t) => el('li', {}, t)))));
+  }
   return list;
 }
 

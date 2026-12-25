@@ -864,7 +864,11 @@ p.state--empty { margin-top: var(--s4); }
 @media (max-width: 560px) { .view-switch .chip { padding: 0 var(--s2); font-size: 13.5px; } .part-bar .chip--own { order: -1; } }
 /* ---------- Personalise — end ---------- */
 .facts-note { flex-basis: 100%; grid-column: 1 / -1; }
-.facts-note dd { font-size: 14px; font-weight: 400; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
+.facts-note { text-align: left; }
+.facts-note summary { cursor: pointer; font-size: 14px; color: var(--soft); display: flex; align-items: center; gap: var(--s2); flex-wrap: wrap; min-height: 32px; }
+.facts-note summary .not-drawn { margin-left: 0; }
+.facts-note ul { margin: var(--s2) 0 0; padding-left: 1.2em; max-width: 60ch; font-size: 14px; line-height: 1.45; color: var(--ink); }
+.facts-note li + li { margin-top: 4px; }
 /* Personalise, on the watchmaker's sheet */
 .own-views { display: flex; gap: var(--s3); }
 .own-views .sheet-drawing { flex: 1 1 0; min-width: 180px; max-width: 320px; height: auto; background: #f4f1ea; border-radius: var(--r1); }
@@ -929,3 +933,15 @@ dd .not-drawn { display: inline-block; max-width: 100%; margin-left: 0; white-sp
 .buckle-see { margin-top: var(--s3); }
 .buckle-see .panel-fact { margin: var(--s2) 0; }
 /* ---------- 3D: click a part, and the buckle panel — end ---------- */
+
+/* ---------- Look or Edit, and the whole window (begin) ---------- */
+.mode-switch { position: absolute; left: var(--s2); top: calc(var(--s2) + 52px); z-index: 2; display: flex; padding: 3px; border-radius: var(--r-pill); background: var(--surface); box-shadow: var(--float); }
+.mode-switch .chip { border: 0; background: none; color: var(--soft); min-height: 32px; padding: 0 var(--s3); font-size: 13.5px; position: relative; }
+.mode-switch .chip::after { content: ''; position: absolute; inset: -4px 0; }
+.mode-switch .chip[aria-pressed=true] { background: var(--ink); color: var(--paper); }
+.viewer.viewer--full .zoom, .viewer.viewer--full .zoom-pane { width: 100%; height: 100%; max-height: none; }
+.viewer.viewer--full .zoom-pane svg { max-height: 100%; }
+/* over the whole window the part panel keeps to the right edge, beside the watch */
+.has-full3d .part-panel:not([hidden]) { left: auto !important; right: var(--s3) !important; top: var(--s3) !important; max-height: calc(100dvh - 2 * var(--s3)) !important; }
+@media (max-width: 820px) { .has-full3d .part-panel:not([hidden]) { left: 0 !important; right: 0 !important; top: 42dvh !important; bottom: 0 !important; max-height: none !important; } }
+/* ---------- Look or Edit, and the whole window (end) ---------- */

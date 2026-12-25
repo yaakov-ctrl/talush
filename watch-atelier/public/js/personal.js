@@ -18,23 +18,37 @@ const PNG = /^data:image\/png;base64,[A-Za-z0-9+/]+={0,2}$/;
 export const isMarkImage = (v) => typeof v === 'string' && v.length <= MARK_IMAGE_MAX && v.length > 60 && PNG.test(v);
 
 /** Width one character takes, as a share of the letter height (capital height), spacing included. Estimates, kept on the safe side. */
-export const ADVANCE = { block: 1.0, serif: 0.75, script: 0.68 };
+export const ADVANCE = { block: 1.0, serif: 0.75, script: 0.68, condensed: 0.7, stencil: 1.05, stacked: 0.85, ringed: 0.75 };
 /** The smallest letter (capital height, mm) each technique can make and an eye can read. */
-export const MIN_LETTER = { engraved: 0.8, printed: 0.6, applied: 1.2 };
+export const MIN_LETTER = { engraved: 0.8, printed: 0.6, applied: 1.2, cutout: 2.0, enamel: 1.5, glass: 0.6 };
+/** What a mark has when nothing else is said: no plate, straight, made as its technique gives. Only what differs is stored. */
+export const MARK_DEFAULTS = { backing: 'none', turn: 'flat', relief: 'auto', outline: false, tint: '', x: 0, y: 0, mm: 0, angle: 0 };
+export const fullMark = (m) => ({ ...MARK_DEFAULTS, ...m });
+/** The box a mark takes for letters `letter` mm tall, before it is turned: [width, height] per millimetre of letter. */
+const perLetter = (font, n) => (font === 'stacked' ? [ADVANCE.stacked * 1.1, Math.max(1, n) * 1.22] : font === 'ringed' ? Array(2).fill(Math.max(n * ADVANCE.ringed, 1.25) + 0.9) : [n * (ADVANCE[font] ?? 0.75), 1.25]);
 /** Letter height asked for by each size, in mm, on a 35 mm dial; other dials scale it. */
 export const SIZE_MM = { small: 1.0, medium: 1.6, bold: 2.4 };
 export const PERSONAL_FIELDS = ['engraving', 'engraving2', 'engraving3', 'engravingFont', 'engravingLayout', 'marks', 'markImage'];
 /** As cut or printed: block lettering is set in capitals. */
 export const lettered = (text, font) => (font === 'block' ? String(text).toUpperCase() : String(text));
 
-const VIEW = { dial12: 'front', dial6: 'front', dialCentre: 'front', bridge: 'front', plaque: 'front', ring: 'front', bezel: 'front', flank: 'side', crown: 'side', back: 'back', rotor: 'back' };
-const TECH = { dial12: ['printed', 'applied', 'engraved'], dial6: ['printed', 'applied', 'engraved'], dialCentre: ['printed', 'applied', 'engraved'], plaque: ['engraved', 'applied'], ring: ['printed', 'engraved'] };
+const VIEW = { dial12: 'front', dial6: 'front', dialCentre: 'front', bridge: 'front', plaque: 'front', ring: 'front', bezel: 'front', free: 'front', flank: 'side', crown: 'side', back: 'back', rotor: 'back', backFree: 'back' };
+const ON_DIAL = ['printed', 'applied', 'engraved', 'cutout', 'enamel', 'glass'], ON_PLATE = ['engraved', 'applied', 'enamel'];
+const TECH = { dial12: ON_DIAL, dial6: ON_DIAL, dialCentre: ON_DIAL, plaque: ON_PLATE, ring: ['printed', 'engraved'] };
+/** The ways a mark can really be made in a place. A bare letter over an openworked movement has no dial to sit on: it is a cut-out letter on fine arms, a print under the glass, or a bridge of its own. */
+export function waysFor(place, mark, skel) {
+  const plated = place === 'plaque' || (fullMark(mark).backing !== 'none' && (place === 'free' || place.startsWith('dial')));
+  if (plated) return ON_PLATE;
+  if (place === 'free') return skel ? ['applied', 'glass', 'cutout'] : ON_DIAL;
+  return TECH[place] ?? ['engraved'];
+}
 const PLACES = Object.keys(VIEW);
 /** How much of the time a place is in view when the watch is worn: the dial always, the back never. */
-const EXPOSURE = { dial12: 1, dial6: 0.95, plaque: 0.9, bezel: 0.72, bridge: 0.7, dialCentre: 0.6, ring: 0.5, flank: 0.35, crown: 0.3, back: 0.2, rotor: 0.15 };
+const EXPOSURE = { dial12: 1, dial6: 0.95, free: 0.93, plaque: 0.9, bezel: 0.72, bridge: 0.7, dialCentre: 0.6, ring: 0.5, flank: 0.35, crown: 0.3, back: 0.2, backFree: 0.2, rotor: 0.15 };
 const WHERE = {
   dial12: 'on the dial, under 12', dial6: 'on the dial, above 6', dialCentre: 'on the dial, just below the centre', bridge: 'on a bridge of the movement', plaque: 'on a small plaque',
   ring: 'on the chapter ring at 12', bezel: 'on the bezel at 6', flank: 'on the left side of the case', crown: 'on the end of the crown', back: 'on the back of the watch', rotor: 'on the rotor, seen through the glass back',
+  free: 'on the front', backFree: 'on the back',
 };
 const LOOK = { front: 'the front view', back: 'the Back view', side: 'the Side view' };
 
@@ -48,12 +62,19 @@ function cleanMark(m, houses) {
   if (houses.test(text)) text = ''; // another house's name is never carried
   if (kind === 'symbol' && symbol !== 'circle') text = '';
   if (kind === 'text' && !text) return null;
-  return { kind, text, symbol, place: one(m.place, MARK_OPTIONS.place, 'auto'), font: one(m.font, MARK_OPTIONS.font, 'serif'), technique: one(m.technique, MARK_OPTIONS.technique, 'engraved'), size: one(m.size, MARK_OPTIONS.size, 'small'), color: one(m.color, MARK_OPTIONS.color, 'auto') };
+  const out = { kind, text, symbol, place: one(m.place, MARK_OPTIONS.place, 'auto'), font: one(m.font, MARK_OPTIONS.font, 'serif'), technique: one(m.technique, MARK_OPTIONS.technique, 'engraved'), size: one(m.size, MARK_OPTIONS.size, 'small'), color: one(m.color, MARK_OPTIONS.color, 'auto') };
+  // the rest is kept only when it differs from MARK_DEFAULTS, so a plain mark stays the short record it always was
+  const num = (v, lo, hi) => (Number.isFinite(Number(v)) && typeof v !== 'boolean' && v !== '' && v != null ? clamp(Math.round(Number(v) * 100) / 100, lo, hi) : 0);
+  const more = { backing: one(m.backing, MARK_OPTIONS.backing, 'none'), turn: one(m.turn, MARK_OPTIONS.turn, 'flat'), relief: one(m.relief, MARK_OPTIONS.relief, 'auto'), outline: m.outline === true,
+    tint: typeof m.tint === 'string' && /^#[0-9a-f]{6}$/i.test(m.tint) ? m.tint.toLowerCase() : '', x: num(m.x, -30, 30), y: num(m.y, -30, 30), mm: num(m.mm, 0, 12), angle: num(m.angle, -180, 180) };
+  if (more.mm && more.mm < 0.6) more.mm = 0.6;
+  for (const [k, v] of Object.entries(more)) if (v !== MARK_DEFAULTS[k]) out[k] = v;
+  return out;
 }
 /** The marks of a design as a list. Never throws; bad data is dropped. */
 export function readMarks(value) {
   let list = value;
-  if (typeof value === 'string') { if (!value || value.length > 4000) return []; try { list = JSON.parse(value); } catch { return []; } }
+  if (typeof value === 'string') { if (!value || value.length > 6000) return []; try { list = JSON.parse(value); } catch { return []; } }
   return Array.isArray(list) ? list.slice(0, 24) : [];
 }
 export const writeMarks = (list) => (list.length ? JSON.stringify(list) : '');
@@ -98,7 +119,7 @@ function frame(d, x) {
   const pave = d.gemSetting === 'pave' && d.gem !== 'none' && !skel;
   const numerals = ['arabic', 'arabic-raised', 'breguet', 'roman', 'hebrew'].includes(d.markers);
   const keep = d.markers === 'none' ? 0.9 : numerals ? 0.66 : 0.78; // the share of the dial inside the hour markers
-  return { A, B, a, b, c, shaped, skel, least, mm, display, plateR, windowR, ringBack: plateR - (windowR + 0.5), rr: least - 3.6, bA, bB, band, flankLength, hasRing, ringW: hasRing ? ringWidth(d, a, b) : 0, pave, keep, scale: clamp(a / 17.5, 0.75, 1.3), crownR: crownRadius(d) };
+  return { A, B, a, b, c, shaped, skel, least, mm, display, plateR, windowR, ringBack: plateR - (windowR + 0.5), rr: least - 3.6, bA, bB, band, flankLength, hasRing, ringW: hasRing ? ringWidth(d, a, b) : 0, pave, keep, scale: clamp(a / 17.5, 0.75, 1.3), crownR: x.crown?.dia ? x.crown.dia / 2 : crownRadius(d), crownStyle: x.crown?.style ?? d.crownStyle };
 }
 
 /** What stands on the dial already: sub-dials, an open heart, the date window and the hands' axis. */
@@ -126,16 +147,52 @@ const SPOT_NAMES = { under12: 'under 12', above6: 'above 6', centre: 'just below
  * place can physically carry it; when it cannot, `why` says so in plain words.
  * `taken`: places and dial boxes already used by earlier marks.
  */
-function tryPlace(d, x, f, m, place, taken) {
+const BRITTLE = ['enamel', 'stone', 'mop', 'meteorite', 'marquetry', 'lacquer'];
+const PLATE_NAME = { rounded: 'a small plaque', oval: 'a small oval plate', shield: 'a small shield', round: 'a small round plate' };
+/** The plate under a mark `w` by `h` mm: its own width and height. */
+function plateBox(shape, w, h, pad) {
+  if (shape === 'oval') return { shape, w: (w + 2 * pad) * 1.32, h: (h + 2 * pad) * 1.38 };
+  if (shape === 'round') { const s = Math.hypot(w, h) + 2 * pad * 0.8; return { shape, w: s, h: s }; }
+  if (shape === 'shield') return { shape, w: w + 2 * pad + 0.8, h: (h + 2 * pad) * 1.5 };
+  return { shape: 'rounded', w: w + 2 * pad + 2, h: h + 2 * pad };
+}
+/** Where a point of the dial is, in words. */
+function posWords(px, py, a, b) {
+  if (Math.hypot(px, py) < 0.12 * a) return 'at the centre';
+  if (Math.abs(px) < 0.12 * a) return py < 0 ? (py < -0.3 * b ? 'under 12' : 'just above the centre') : py > 0.3 * b ? 'above 6' : 'just below the centre';
+  if (Math.abs(py) < 0.12 * b) return px < 0 ? 'on the left, towards 9' : 'on the right, towards 3';
+  return `${round1(Math.abs(px))} mm ${px < 0 ? 'left' : 'right'} of the centre and ${round1(Math.abs(py))} mm ${py < 0 ? 'above' : 'below'} it`;
+}
+/** Letters that follow the curve stand on the radius through their place, and never hang upside down. */
+const curveAngle = ([px, py]) => { if (Math.hypot(px, py) < 0.5) return 0; let t = Math.round((Math.atan2(px, -py) * 180) / Math.PI); if (t > 90) t -= 180; if (t < -90) t += 180; return t; };
+/** The nearest point to `want` where `ok` holds: the point itself, then rings around it. */
+function nearest(want, reach, ok) {
+  if (ok(want)) return { at: want, moved: 0 };
+  for (let r = 0.4; r <= reach; r += 0.4) for (let i = 0; i < 16; i++) { const t = (i / 8) * Math.PI, q = [want[0] + r * Math.sin(t), want[1] - r * Math.cos(t)]; if (ok(q)) return { at: q, moved: r }; }
+  return null;
+}
+/** How a mark is made, in the words of a sentence that starts "The letter W is ...". */
+function madeOf(technique, kind, bare) {
+  const thing = kind === 'text' ? 'letter' : kind === 'logo' ? 'logo' : 'shape';
+  if (technique === 'glass') return 'printed on the underside of the glass,';
+  if (technique === 'cutout') return bare ? `a small bridge cut in the shape of the ${thing},` : 'cut through';
+  if (technique === 'enamel') return 'engraved and filled with enamel';
+  if (technique === 'applied') return bare ? `a cut-out metal ${thing} held on two fine arms,` : 'applied in metal';
+  return technique;
+}
+
+function tryPlace(d, x, f, m0, place, taken) {
+  const m = fullMark(m0);
   const { a, b, A, skel } = f;
-  const view = VIEW[place], technique = (TECH[place] ?? ['engraved']).includes(m.technique) ? m.technique : (TECH[place] ?? ['engraved'])[0];
+  const view = VIEW[place], ways = waysFor(place, m, skel), technique = ways.includes(m.technique) ? m.technique : ways[0];
   const minH = MIN_LETTER[technique], adv = ADVANCE[m.font];
   const circle = m.kind === 'symbol' && m.symbol === 'circle';
   const text = m.kind === 'text' || circle ? lettered(m.text, m.font) : '', n = count(text);
-  const front = view === 'front', want = SIZE_MM[m.size] * (front ? f.scale : 1);
-  const out = { place, view, technique, kind: m.kind, text, symbol: m.kind === 'symbol' ? m.symbol : null, font: m.font, size: m.size, color: m.color, minH, ok: false, notes: [], where: WHERE[place], look: LOOK[view] };
+  const front = view === 'front', want = m.mm > 0 ? m.mm : SIZE_MM[m.size] * (front ? f.scale : 1);
+  const [wPer, hPer] = perLetter(m.font, n);
+  const out = { place, view, technique, kind: m.kind, text, symbol: m.kind === 'symbol' ? m.symbol : null, font: m.font, size: m.size, color: m.color, tint: m.tint, outline: m.outline, relief: m.relief, backing: m.backing, rot: 0, made: madeOf(technique, m.kind, false), minH, ok: false, notes: [], where: WHERE[place], look: LOOK[view] };
   const no = (why) => ({ ...out, why });
-  if (taken.places.has(place) && !place.startsWith('dial')) return no(`${WHERE[place][0].toUpperCase()}${WHERE[place].slice(1)} already carries one of your marks.`);
+  if (taken.places.has(place) && !place.startsWith('dial') && !place.endsWith('ree')) return no(`${WHERE[place][0].toUpperCase()}${WHERE[place].slice(1)} already carries one of your marks.`);
 
   /** Size the mark for a surface that allows letters `cap` mm tall, glyphs `glyphCap` mm, across `room` mm. */
   const fit = (cap, room, glyphCap = cap * 2.2) => {
@@ -143,9 +200,9 @@ function tryPlace(d, x, f, m, place, taken) {
       const s = Math.min(want * (m.kind === 'logo' ? 3 : 2.2) * (circle ? 1.15 : 1), glyphCap, room);
       return { letter: circle ? s * (n > 2 ? 0.27 : 0.36) : 0, w: s, h: s, legible: s >= (m.kind === 'logo' ? 2.4 : 1.2), fits: 0, room, need: m.kind === 'logo' ? 2.4 : 1.2 };
     }
-    let letter = Math.min(want, cap);
-    if (n * adv * letter > room) letter = room / (n * adv);
-    return { letter, w: n * adv * letter, h: letter * 1.25, legible: letter >= minH && cap >= minH, fits: cap >= minH ? Math.floor(room / (minH * adv)) : 0, room };
+    let letter = Math.min(want, (cap * 1.25) / hPer);
+    if (wPer * letter > room) letter = room / wPer;
+    return { letter, w: wPer * letter, h: hPer * letter, legible: letter >= minH && cap >= minH, fits: cap >= minH ? Math.floor(room / (minH * adv)) : 0, room };
   };
   const tooSmall = (s, surface) => (m.kind === 'text'
     ? s.fits ? `${surface} has ${round1(s.room)} mm of room: ${s.fits} character${s.fits === 1 ? '' : 's'} fit${s.fits === 1 ? 's' : ''} in the smallest ${technique} letters that can be read (${minH} mm), and yours has ${n}.` : `${surface} is too narrow for letters: the smallest ${technique} letters that can be read are ${minH} mm tall.`
@@ -157,17 +214,19 @@ function tryPlace(d, x, f, m, place, taken) {
     if (onDial && skel) return no('This watch is openworked: there is no solid dial to carry a mark. A bridge, a small plaque or the chapter ring can.');
     if (place === 'bridge' && !skel) return no('The bridges are only seen on an openworked (skeleton) watch.');
     if (f.pave && place !== 'bridge') return no('The stones cover the whole dial, so there is no free surface on it.');
-    if (onDial && technique === 'engraved' && ['enamel', 'stone', 'mop', 'meteorite', 'marquetry', 'lacquer'].includes(d.dialFinish)) return no(`${OPTIONS.dialFinish[d.dialFinish]} cannot be engraved: a graver would crack or tear it. Printed or applied metal works.`);
-    const pad = place === 'plaque' ? 0.9 : place === 'bridge' ? 1.1 : 0;
+    const plated = place === 'plaque' || (onDial && m.backing !== 'none');
+    if (onDial && !plated && technique === 'engraved' && BRITTLE.includes(d.dialFinish)) return no(`${OPTIONS.dialFinish[d.dialFinish]} cannot be engraved: a graver would crack or tear it. Printed or applied metal works.`);
+    const pad = plated ? 0.9 : place === 'bridge' ? 1.1 : 0;
     const spots = onDial ? { under12: [0, -0.44 * b], above6: [0, 0.44 * b], centre: [0, 0.2 * b], upper: [0, -0.3 * b], lower: [0, 0.32 * b], left: [-0.42 * a, 0], right: [0.42 * a, 0] }
       : { under12: [0, -0.46 * b], above6: [0, 0.46 * b], left: [-0.44 * a, 0], right: [0.44 * a, 0] };
     const wantSpot = { dial12: 'under12', dial6: 'above6', dialCentre: 'centre', bridge: 'above6', plaque: 'under12' }[place], p0 = spots[wantSpot];
     const keep = onDial ? f.keep : skel ? (f.hasRing ? 1 - f.ringW / Math.min(a, b) - 0.04 : 0.9) : f.keep;
     const roomAt = (y, h) => (f.shaped ? 2 * keep * a : 2 * Math.sqrt(Math.max(0, (keep * a) ** 2 - (Math.abs(y) + h / 2 + pad) ** 2))) - 2 * pad;
-    const cap = place === 'dialCentre' ? Math.min(SIZE_MM.small * f.scale, a * 0.16) : a * 0.16;
+    const cap = place === 'dialCentre' ? Math.min(SIZE_MM.small * f.scale, a * 0.16) : m.mm > 0 && place !== 'bridge' ? a * 0.3 : a * 0.16;
     const s = fit(cap, Math.max(0, roomAt(p0[1], Math.min(want, cap) * 1.25)), a * 0.4);
     if (!s.legible) return no(tooSmall(s, `The dial ${SPOT_NAMES[wantSpot]}`));
-    const box = (p) => ({ x: p[0], y: p[1], w: s.w + 2 * pad + (place === 'plaque' ? 2 : 0), h: s.h + 2 * pad });
+    const pl = plated ? plateBox(m.backing === 'none' ? 'rounded' : m.backing, s.w, s.h, pad) : place === 'bridge' ? { shape: 'bridge', w: s.w + 2 * pad, h: s.h + 2 * pad } : null;
+    const box = (p) => ({ x: p[0], y: p[1], w: pl?.w ?? s.w, h: pl?.h ?? s.h });
     const inside = (q) => (f.shaped ? Math.abs(q.x) + q.w / 2 <= keep * a + 0.01 && Math.abs(q.y) + q.h / 2 <= keep * b + 0.01
       : [[-1, -1], [1, -1], [-1, 1], [1, 1]].every(([sx, sy]) => Math.hypot(q.x + sx * q.w / 2, q.y + sy * q.h / 2) <= keep * a + 0.01));
     const obs = [...obstacles(d, f), ...taken.boxes.map((o) => ({ name: 'another of your marks', ...o }))];
@@ -176,11 +235,54 @@ function tryPlace(d, x, f, m, place, taken) {
     const free = order.find(([, p]) => inside(box(p)) && !obs.some((o) => hits(box(p), o)));
     if (!free) return no(`${blocker ? `${blocker.name[0].toUpperCase()}${blocker.name.slice(1)} is in the way` : 'There is not enough clear room'} ${SPOT_NAMES[wantSpot]}, and no other clear place on the dial is large enough at this size.`);
     const [spot, p] = free, moved = spot !== wantSpot;
-    const where = onDial ? `on the dial, ${SPOT_NAMES[spot]}` : `${place === 'bridge' ? 'on a bridge of the movement' : 'on a small plaque'}, ${SPOT_NAMES[spot]}`;
-    const res = done(s, p[0], p[1], { pad, spot, moved, where, plate: pad ? { w: box(p).w, h: box(p).h } : null });
+    const where = place === 'bridge' ? `on a bridge of the movement, ${SPOT_NAMES[spot]}` : plated ? `on ${PLATE_NAME[pl.shape]}, ${SPOT_NAMES[spot]}` : technique === 'glass' ? `floating over the dial, ${SPOT_NAMES[spot]}` : `on the dial, ${SPOT_NAMES[spot]}`;
+    const res = done(s, p[0], p[1], { pad, spot, moved, where, plate: pl, maxLetter: round1(Math.min(cap, (cap * 1.25) / hPer)) });
+    if (moved) res.short = `moved clear of ${blocker ? blocker.name : 'the edge'}`;
     if (moved) res.notes.push(`${blocker ? `${blocker.name[0].toUpperCase()}${blocker.name.slice(1)} sits ${SPOT_NAMES[wantSpot]}` : `There is not enough clear room ${SPOT_NAMES[wantSpot]}`}, so your mark is placed ${SPOT_NAMES[spot]} instead.`);
     if (place === 'dialCentre' && m.size !== 'small') res.notes.push('A line at the centre is always small, so the hands stay clear of it.');
     return res;
+  }
+  if (place === 'free' || place === 'backFree') {
+    const onBack = place === 'backFree', plated = !onBack && m.backing !== 'none', glass = technique === 'glass', bare = skel && !onBack && !plated && !glass;
+    if (onBack && f.display) return no('This watch has a glass back, so a mark there goes on the metal ring around the glass: choose \u201cBack\u201d.');
+    if (!onBack && f.pave && !glass) return no('The stones cover the whole dial, so there is no free surface on it. A mark printed under the glass works.');
+    if (!onBack && !skel && !plated && technique === 'engraved' && BRITTLE.includes(d.dialFinish)) return no(`${OPTIONS.dialFinish[d.dialFinish]} cannot be engraved: a graver would crack or tear it. Printed or applied metal works.`);
+    const least = Math.min(a, b), pad = plated ? 0.9 : 0, k = m.kind === 'text' ? 0 : (m.kind === 'logo' ? 3 : 2.2) * (circle ? 1.15 : 1);
+    const R = onBack ? f.rr * 0.72 : glass ? least * 0.95 : skel ? (f.hasRing ? least - f.ringW - 0.2 : least * 0.92) : f.keep * a;
+    const boxed = !onBack && f.shaped && !glass;
+    const floor = k ? (m.kind === 'logo' ? 2.4 : 1.2) / k : minH, top = onBack ? Math.min(3.2, f.rr * 0.3) : least * (k ? 0.22 : 0.5);
+    const rotAt = (q) => (m.turn === 'free' ? m.angle : m.turn === 'curve' && !onBack ? curveAngle(q) : 0);
+    const dims = (letter, q) => {
+      const w = k ? letter * k : wPer * letter, h = k ? letter * k : hPer * letter, pl = plated ? plateBox(m.backing, w, h, pad) : null;
+      const W = pl?.w ?? w, H = pl?.h ?? h, rot = rotAt(q), c = Math.abs(Math.cos(rad(rot))), si = Math.abs(Math.sin(rad(rot)));
+      return { w, h, plate: pl, rot, bw: W * c + H * si, bh: W * si + H * c };
+    };
+    const words = onBack ? backOf(d, f) : null;
+    const obs = onBack
+      ? [...(words.on && words.layout === 'straight' ? [{ x: 0, y: 0, hw: (Math.max(...words.lines.map(count)) * ADVANCE[words.font] * words.h) / 2, hh: (words.lines.length * words.h * 1.75) / 2, name: 'your words' }] : []), ...(taken.backBoxes ?? [])]
+      : [...obstacles(d, f).filter((o) => !(glass && o.name === 'the centre of the hands')), ...taken.boxes.map((o) => ({ name: 'another of your marks', ...o }))];
+    const inside = (q, D) => (boxed ? Math.abs(q[0]) + D.bw / 2 <= f.keep * a + 0.01 && Math.abs(q[1]) + D.bh / 2 <= f.keep * b + 0.01
+      : [[-1, -1], [1, -1], [-1, 1], [1, 1]].every(([sx, sy]) => Math.hypot(q[0] + (sx * D.bw) / 2, q[1] + (sy * D.bh) / 2) <= R + 0.01));
+    const clear = (q, D) => !obs.some((o) => hits({ x: q[0], y: q[1], w: D.bw, h: D.bh }, o));
+    const asked = m.x || m.y ? [m.x, m.y] : onBack ? [0, -f.rr * 0.3] : [0, -0.46 * b];
+    const start = clamp(want, floor, Math.max(floor, top));
+    const sizes = []; for (let l = start; l > floor; l *= 0.86) sizes.push(l); sizes.push(floor);
+    for (const letter of sizes) {
+      const got = nearest(asked, 2 * least, (q) => { const D = dims(letter, q); return inside(q, D) && clear(q, D); });
+      if (!got) continue;
+      const D = dims(letter, got.at), D0 = dims(letter, asked), blocker = obs.find((o) => hits({ x: asked[0], y: asked[1], w: D0.bw, h: D0.bh }, o));
+      const pos = onBack ? (Math.hypot(...got.at) < 0.8 ? 'in the middle' : `${round1(Math.abs(got.at[0]))} mm ${got.at[0] < 0 ? 'left' : 'right'} of the middle and ${round1(Math.abs(got.at[1]))} mm ${got.at[1] < 0 ? 'above' : 'below'} it`) : posWords(got.at[0], got.at[1], a, b);
+      const where = onBack ? `on the back, ${pos}` : glass ? `floating over the ${skel ? 'movement' : 'dial'}, ${pos}` : plated ? `on ${PLATE_NAME[D.plate.shape]}, ${pos}` : skel ? `across the movement, ${pos}` : `on the dial, ${pos}`;
+      const shrunk = letter < start - 0.01, moved = got.moved > 0.05;
+      const res = { ...out, ok: true, x: round1(got.at[0] * 10) / 10, y: round1(got.at[1] * 10) / 10, w: D.w, h: D.h, bw: D.bw, bh: D.bh, rot: D.rot, plate: D.plate, pad, letter: k ? 0 : round1(letter), fits: Math.floor((2 * R * 0.8) / (minH * adv)), room: round1(2 * R),
+        where, made: madeOf(technique, m.kind, bare), free: true, moved: moved || shrunk, range: [round1(floor), round1(Math.max(floor, top))], scale: k || 1,
+        arms: bare ? { R: f.hasRing ? least - f.ringW : least * 0.96, heavy: technique === 'cutout' } : null };
+      if (circle) res.letter = round1(D.w * (n > 2 ? 0.27 : 0.36));
+      if (moved) { res.notes.push(blocker ? `${cap(blocker.name)} is in the way there, so your mark sits in the nearest clear place, ${round1(got.moved)} mm away.` : `That is past the edge of ${onBack ? 'the back plate' : glass ? 'the glass' : skel ? 'the opening' : 'the clear part of the dial'}, so your mark sits just inside it.`); res.short = blocker ? `moved clear of ${blocker.name}` : 'moved just inside the edge'; }
+      if (shrunk) { res.notes.push(`It is ${k ? `${round1(D.w)} mm across` : `${round1(letter)} mm tall`} there: the largest that fits.`); res.short = res.short ? `${res.short}, at the largest size that fits` : 'the largest size that fits there'; }
+      return res;
+    }
+    return no(`There is no clear room on ${onBack ? 'the back' : 'the front'} for it at a size that can be read.`);
   }
   if (place === 'ring') {
     if (!f.hasRing) return no(skel ? 'This skeleton has no chapter ring.' : 'A solid dial has no separate chapter ring: the mark goes on the dial itself.');
@@ -204,12 +306,12 @@ function tryPlace(d, x, f, m, place, taken) {
     return res;
   }
   if (place === 'crown') {
-    if (d.crownStyle === 'cabochon') return no('The end of a cabochon crown is set with a stone, so there is no metal there to engrave.');
-    const across = round1(f.crownR * (d.crownStyle === 'onion' ? 1.1 : d.crownStyle === 'conical' ? 2.0 : 1.4));
+    if (f.crownStyle === 'cabochon') return no('The end of a cabochon crown is set with a stone, so there is no metal there to engrave.');
+    const across = round1(f.crownR * (f.crownStyle === 'onion' ? 1.1 : f.crownStyle === 'conical' ? 1.85 : 1.4)); // the flat end cap, as modelled
     if (m.kind === 'text' && n > 2) return no(`The end of the crown is ${across} mm across: one or two letters, or a symbol, fit there, and yours has ${n} characters.`);
     if (m.kind === 'logo') return no(`The end of the crown is ${across} mm across: too small for a logo to be read.`);
-    const s = fit(across * (n > 1 ? 0.42 : 0.62), across * 0.8, across * 0.78);
-    if (!s.legible) return no(tooSmall(s, `The end of the crown (${across} mm across)`));
+    const s = fit(across * (n > 1 ? 0.4 : 0.56), across * 0.74, across * 0.7); // inside the end cap, with a margin
+    if (!s.legible) return no(`${tooSmall(s, `The end of the crown (${across} mm across)`)}${['large', 'oversize'].includes(d.crownSize) ? '' : ' A large crown has more room, and so does the side of the case.'}`);
     return done(s, 0, 0, { across });
   }
   if (place === 'back') {
@@ -235,27 +337,30 @@ function visibility(d, p) {
   if (!p.ok) return 0;
   const size = p.kind === 'text' ? p.letter / 2.4 : Math.max(p.w, p.h) / 5.5;
   const polished = d.caseFinish === 'polished';
-  const contrast = p.place.startsWith('dial') ? (p.technique === 'engraved' ? 0.75 : 1) : p.place === 'plaque' ? 1 : p.place === 'bridge' ? (d.bridgeFinish === 'polished' ? 0.55 : 0.75) : p.place === 'ring' ? 0.9 : polished ? 0.7 : 0.85;
+  const contrast = p.place === 'free' ? (p.technique === 'glass' ? 0.9 : 1) : p.place.startsWith('dial') ? (p.technique === 'engraved' ? 0.75 : 1) : p.place === 'plaque' ? 1 : p.place === 'bridge' ? (d.bridgeFinish === 'polished' ? 0.55 : 0.75) : p.place === 'ring' ? 0.9 : polished ? 0.7 : 0.85;
   return Math.round(EXPOSURE[p.place] * Math.min(1, size) ** 0.5 * contrast * 1000) / 1000;
 }
 
 function placeAll(d, x, f) {
-  const taken = { places: new Set(), boxes: [] }, out = [];
+  const taken = { places: new Set(), boxes: [], backBoxes: [] }, out = [];
   readMarks(d.marks).forEach((m, index) => {
     let p;
     if (m.place === 'auto') p = ranked(d, x, f, m, taken)[0] ?? { ...tryPlace(d, x, f, m, 'back', taken), auto: true };
     else p = tryPlace(d, x, f, m, m.place, taken);
     p = { ...p, index, wanted: m.place, auto: m.place === 'auto', score: visibility(d, p), mark: m };
-    if (p.ok) { taken.places.add(p.place); if (p.view === 'front' && p.place !== 'ring' && p.place !== 'bezel') taken.boxes.push({ x: p.x, y: p.y, hw: (p.plate?.w ?? p.w) / 2, hh: (p.plate?.h ?? p.h) / 2, name: 'another of your marks' }); }
+    if (p.ok) { taken.places.add(p.place); const own = { x: p.x, y: p.y, hw: (p.bw ?? p.plate?.w ?? p.w) / 2, hh: (p.bh ?? p.plate?.h ?? p.h) / 2, name: 'another of your marks' }; if (p.view === 'front' && p.place !== 'ring' && p.place !== 'bezel') taken.boxes.push(own); if (p.place === 'backFree') taken.backBoxes.push(own); }
     out.push(p);
   });
   return out;
 }
 /** Every place that can carry mark `m` on this watch, most noticeable first. */
-function ranked(d, x, f, m, taken = { places: new Set(), boxes: [] }, sizes = [m.size]) {
-  const list = [];
+function ranked(d, x, f, m, taken = { places: new Set(), boxes: [], backBoxes: [] }, sizes = [m.size]) {
+  const list = [], plain = fullMark(m).backing === 'none';
   for (const place of PLACES) for (const size of sizes) {
-    const p = tryPlace(d, x, f, { ...m, size }, place, taken);
+    // no plate unless one was asked for; "anywhere on the front" is tried at its usual spot where no solid dial can carry the mark
+    if (place === 'backFree' || (place === 'free' && !f.skel) || (place === 'plaque' && plain && m.place !== 'plaque')) continue;
+    const { x: _x, y: _y, mm: _mm, ...bare } = m;
+    const p = tryPlace(d, x, f, { ...bare, size }, place, taken);
     if (p.ok && !p.moved) list.push({ ...p, score: visibility(d, p) });
   }
   return list.sort((p, q) => q.score - p.score);
@@ -268,15 +373,16 @@ export function choices(design, x, index, { bigger = false } = {}) {
   const f = frame(design, x), marks = readMarks(design.marks), m = marks[index];
   if (!m) return [];
   const others = placeAll({ ...design, marks: writeMarks(marks.filter((_, i) => i !== index)) }, x, f);
-  const taken = { places: new Set(others.filter((p) => p.ok).map((p) => p.place)), boxes: others.filter((p) => p.ok && p.view === 'front' && !['ring', 'bezel'].includes(p.place)).map((p) => ({ x: p.x, y: p.y, hw: (p.plate?.w ?? p.w) / 2, hh: (p.plate?.h ?? p.h) / 2 })) };
+  const boxOf = (p) => ({ x: p.x, y: p.y, hw: (p.bw ?? p.plate?.w ?? p.w) / 2, hh: (p.bh ?? p.plate?.h ?? p.h) / 2 });
+  const taken = { places: new Set(others.filter((p) => p.ok).map((p) => p.place)), boxes: others.filter((p) => p.ok && p.view === 'front' && !['ring', 'bezel'].includes(p.place)).map(boxOf), backBoxes: others.filter((p) => p.ok && p.place === 'backFree').map(boxOf) };
   const order = Object.keys(SIZE_MM), sizes = bigger ? order.slice(order.indexOf(m.size)) : [m.size];
-  return ranked(design, x, f, m, taken, sizes).map((p) => ({ ...p, mark: { ...m, place: p.place, size: p.size, technique: p.technique } }));
+  return ranked(design, x, f, m, taken, sizes).map((p) => { const { x: _x, y: _y, mm: _mm, ...bare } = m; return { ...p, mark: { ...bare, place: p.place, size: p.size, technique: p.technique } }; });
 }
 /** Why a place cannot carry mark `index` on this watch, or '' when it can. */
 export function placeProblem(design, x, index, place) {
   const m = readMarks(design.marks)[index] ?? { kind: 'text', text: 'A', symbol: 'star', font: 'serif', technique: 'engraved', size: 'small', color: 'auto' };
   if (place === 'auto') return '';
-  const p = tryPlace(design, x, frame(design, x), m, place, { places: new Set(), boxes: [] });
+  const p = tryPlace(design, x, frame(design, x), m, place, { places: new Set(), boxes: [], backBoxes: [] });
   return p.ok ? '' : p.why;
 }
 
@@ -331,7 +437,11 @@ export function validatePersonal(d, x, add) {
     if (!p.ok) continue;
     for (const note of p.notes) add('info', 'mark-placed', note);
     if (p.technique === 'applied' && p.place.startsWith('dial') && ['enamel', 'stone', 'mop'].includes(d.dialFinish)) add('warn', 'mark-applied-dial', `An applied mark stands on two fine feet that pass through the dial, and drilling ${OPTIONS.dialFinish[d.dialFinish].toLowerCase()} risks cracking it. Printed is the safe choice.`);
-    if (p.place === 'bridge' || p.place === 'plaque') add('info', 'mark-work', p.place === 'bridge' ? 'A mark on a bridge is cut by hand before the bridge is finished and plated.' : 'The plaque is a small separate plate, engraved and then fixed with two screws.');
+    if (p.place === 'bridge') add('info', 'mark-work', `A mark on a bridge is cut straight into it by hand, with no added plate, before the bridge is finished and plated. Letters up to ${p.maxLetter} mm fit there.`);
+    else if (p.plate) add('info', 'mark-work', 'The plate is a small separate piece, fixed with two screws or feet.');
+    else if (p.arms) add('info', 'mark-work', p.technique === 'cutout' ? 'A bridge in the shape of your mark is made specially for this watch: custom work, priced by the watchmaker. It is drawn here as it will sit.' : 'The cut-out letter is held over the movement by two fine arms fixed at the edge, so it needs no plate.');
+    else if (p.technique === 'glass') add('info', 'mark-work', 'A mark under the glass floats over everything and casts no relief; the hands pass beneath it.');
+    else if (p.technique === 'cutout') add('info', 'mark-work', 'The mark is cut through the dial, so the movement shows behind it.');
   }
   if (marks.some((p) => p.kind === 'logo')) add('info', 'mark-own', 'The logo must be your own mark. Your watchmaker receives the picture you uploaded and makes it in one colour.');
 }
@@ -342,12 +452,12 @@ const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
 export function markName(m) {
   if (m.kind === 'logo') return 'your logo';
   if (m.kind === 'symbol') return m.symbol === 'circle' && m.text ? `\u201c${m.text}\u201d in a circle` : `${/^[aeiou]/i.test(SYMBOLS[m.symbol].name) ? 'an' : 'a'} ${low(SYMBOLS[m.symbol].name)}`;
-  return count(m.text) === 1 ? `the letter ${m.text}` : `\u201c${m.text}\u201d`;
+  return count(m.text) === 1 ? `the letter ${m.text}` : `\u201c${m.text}\u201d${m.font === 'ringed' ? ' in a circle' : ''}`;
 }
 /** One sentence for the client: where the mark is and how to see it. */
 export function markSentence(p) {
   const size = p.kind === 'text' ? `in ${p.letter} mm letters` : `${round1(Math.max(p.w, p.h))} mm across`;
-  return `${cap(markName(p.mark ?? p))} is ${p.technique} ${p.where}, ${size}. Look at ${p.look}${p.view === 'front' ? '' : ' (the tabs above the watch)'}.`;
+  return `${cap(markName(p.mark ?? p))} is ${p.made ?? p.technique} ${p.where}, ${size}${p.short ? ` (${p.short})` : ''}. Look at ${p.look}${p.view === 'front' ? '' : ' (the tabs above the watch)'}.`;
 }
 
 /** What is personalised, as rows of [label, value]. Empty when nothing is. */
@@ -362,9 +472,14 @@ export function personalRows(d, x) {
     const what = p.kind === 'text' ? `\u201c${p.text}\u201d, ${low(MARK_OPTIONS.font[p.font])} lettering, letters ${p.letter} mm tall (${round1(p.w)} mm wide)`
       : p.kind === 'logo' ? `the client\u2019s own logo (picture attached), in one colour, ${round1(Math.max(p.w, p.h))} mm across`
         : `${SYMBOLS[p.symbol].name}${p.symbol === 'circle' && p.text ? ` with \u201c${p.text}\u201d` : ''}, ${round1(p.w)} mm across`;
-    const pos = p.view === 'front' && p.place !== 'bezel' && p.place !== 'ring' ? `, its centre ${round1(Math.hypot(p.x, p.y))} mm from the middle of the dial` : '';
-    const plate = p.plate ? `; ${p.place === 'bridge' ? 'bridge area' : 'plaque'} ${round1(p.plate.w)} \u00d7 ${round1(p.plate.h)} mm` : '';
-    rows.push([`Mark ${i + 1}`, `${what}; ${p.technique}${p.color === 'auto' ? '' : `, ${low(MARK_OPTIONS.color[p.color])}`}; ${p.where}${pos}${plate}`]);
+    const side = (v, neg, posi) => `${round1(Math.abs(v))} mm ${v < 0 ? neg : posi}`;
+    const pos = p.free ? `, its centre ${side(p.x, 'left', 'right')} and ${side(p.y, 'above', 'below')} the middle${p.rot ? `, turned ${p.rot}\u00b0 clockwise` : ''}`
+      : p.view === 'front' && p.place !== 'bezel' && p.place !== 'ring' ? `, its centre ${side(p.x, 'left', 'right')} and ${side(p.y, 'above', 'below')} the middle of the dial (${round1(Math.hypot(p.x, p.y))} mm from it)` : '';
+    const plate = p.plate ? `; ${p.plate.shape === 'bridge' ? 'bridge area' : `${p.plate.shape} plate`} ${round1(p.plate.w)} \u00d7 ${round1(p.plate.h)} mm` : p.view === 'front' && !['bezel', 'ring'].includes(p.place) ? '; no plate' : '';
+    const made = p.arms ? (p.technique === 'cutout' ? 'a bridge cut in the shape of the mark (custom work)' : 'a cut-out metal letter on two fine arms fixed at the edge') : p.technique === 'glass' ? 'printed on the underside of the glass' : p.technique === 'cutout' ? 'cut through the dial' : p.technique === 'enamel' ? 'engraved and enamel-filled' : p.technique;
+    const colour = p.tint ? `, colour ${p.tint}` : p.color === 'auto' ? '' : `, ${low(MARK_OPTIONS.color[p.color])}`;
+    const finish = `${p.outline ? ', outline only' : ''}${p.relief && p.relief !== 'auto' ? `, ${p.relief}` : ''}`;
+    rows.push([`Mark ${i + 1}`, `${what}; ${made}${colour}${finish}; ${p.where}${pos}${plate}`]);
   });
   return rows;
 }
@@ -375,9 +490,9 @@ export function personalCosts(d, x) {
   if (back.on) out.push(['Engraved text', [30 + 15 * (back.lines.length - 1), 150 + 40 * (back.lines.length - 1)], back.where === 'ring' ? 'around the glass back' : 'on the back']);
   for (const p of marks) {
     if (!p.ok) continue;
-    const base = { printed: [60, 250], engraved: [50, 260], applied: [200, 700] }[p.technique];
-    const extra = (p.kind === 'logo' ? 60 : 0) + (p.place === 'plaque' ? 80 : 0) + (p.place === 'bridge' || p.place === 'rotor' ? 60 : 0) + (p.place.startsWith('dial') && p.technique === 'engraved' ? 70 : 0);
-    out.push([`Mark: ${markName(p.mark)}`, [base[0] + extra, base[1] + extra * 3], `${p.technique} ${p.where}`]);
+    const base = { printed: [60, 250], engraved: [50, 260], applied: [200, 700], cutout: [250, 900], enamel: [180, 650], glass: [80, 300] }[p.technique];
+    const extra = (p.kind === 'logo' ? 60 : 0) + (p.plate && p.plate.shape !== 'bridge' ? 80 : 0) + (p.arms ? (p.technique === 'cutout' ? 300 : 120) : 0) + (p.place === 'bridge' || p.place === 'rotor' ? 60 : 0) + (p.place.startsWith('dial') && p.technique === 'engraved' ? 70 : 0);
+    out.push([`Mark: ${markName(p.mark)}`, [base[0] + extra, base[1] + extra * 3], `${p.made ?? p.technique} ${p.where}`.replace(/, /, ' ')]);
   }
   return out;
 }

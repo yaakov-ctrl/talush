@@ -764,7 +764,7 @@ function wire3d(node) {
   return {
     hover(key, at) {
       const d = current();
-      if (!key || !at || !d) return cool();
+      if (!key || !at || !d || !editMode()) return cool();
       const held = isKept(key, journey.locks);
       tip.replaceChildren(...(held ? [lockIcon()] : []), (partLabels(d)[key] ?? partName(key)) + (held ? ' (kept)' : ''));
       tip.hidden = false;
@@ -775,6 +775,7 @@ function wire3d(node) {
     },
     pick(key, at) {
       cool();
+      if (!editMode()) return;
       stopHint();
       if (busy) return;
       if (!key) { if (sel && !journey.walk) closePart({ focus: false }); return; }
@@ -786,6 +787,52 @@ function wire3d(node) {
   };
 }
 // ---------- 3D: click a part (end) ----------
+
+// ---------- Look or Edit, and the whole window (begin) ----------
+// Look: the watch is only looked at (turn, slide, zoom); nothing lights up and a click chooses nothing.
+// Edit: every part answers the pointer and opens when clicked. Each is remembered, separately for the whole-window view,
+// which opens on Look until the person chooses otherwise.
+const isFull = () => document.documentElement.classList.contains('has-full3d');
+const editMode = () => Boolean(journey.walk) || storage.get(isFull() ? 'atelier.mode.full' : 'atelier.mode', isFull() ? 'look' : 'edit') === 'edit';
+function setMode(mode) {
+  storage.set(isFull() ? 'atelier.mode.full' : 'atelier.mode', mode);
+  stopHint();
+  if (mode === 'look' && sel && !journey.walk) return closePart({ focus: false });
+  drawStudio();
+}
+function setFull(on) {
+  document.documentElement.classList.toggle('has-full3d', on);
+  if (!editMode() && sel && !journey.walk) return closePart({ focus: false });
+  drawStudio();
+}
+/** The two-state switch on the watch view. */
+function modeSwitch() {
+  const editing = editMode();
+  const side = (label, mode, title) => el('button', { type: 'button', class: 'chip mode-tab', 'data-mode': mode, 'aria-pressed': String(editing === (mode === 'edit')), title, onclick: () => { if (editing !== (mode === 'edit')) setMode(mode); } }, label);
+  return el('div', { class: 'mode-switch', role: 'group', 'aria-label': 'Look at the watch, or change it' },
+    side('Look', 'look', 'Just look: turn it, move it and zoom. Nothing lights up and a click changes nothing.'),
+    side('Edit', 'edit', 'Click any part of the watch to change it.'));
+}
+/** A freshly drawn view takes up the whole window again when the last one did, and its buttons say so. */
+function keepFull(box, flatStage) {
+  if (flatStage) { // the drawing opens over the whole window the same way the model does, so its parts can still be changed there
+    const mine = el('button', { type: 'button', class: 'zoom-button zoom-button--full3d', title: 'Open the watch over the whole window', onclick: (e) => { e.stopPropagation(); setFull(!isFull()); } }, 'Full screen');
+    const theirs = flatStage.querySelector('.zoom-button--full');
+    if (theirs) theirs.replaceWith(mine); else flatStage.querySelector('.zoom-bar')?.append(mine);
+  }
+  // the model's own button switches the window by itself: afterwards the view is drawn again, so Look or Edit is right for it
+  box.addEventListener('click', (e) => { if (e.target instanceof Element && e.target.closest('.zoom-button--full3d') && !flatStage) setTimeout(() => setFull(box.classList.contains('viewer--full')), 0); });
+  const mark = () => { if (!isFull()) return; box.classList.add('viewer--full'); for (const b of box.querySelectorAll('.zoom-button--full3d')) { b.textContent = 'Close'; b.title = 'Close the full screen view (Esc)'; } };
+  mark();
+  return mark;
+}
+// Escape closes the open part first, then the whole-window view.
+document.addEventListener('keydown', (e) => {
+  if (e.key !== 'Escape' || !isFull() || document.querySelector('dialog[open]')) return;
+  e.preventDefault(); e.stopImmediatePropagation();
+  if (sel) closePart(); else setFull(false);
+}, true);
+// ---------- Look or Edit, and the whole window (end) ----------
 
 /** The 3D view's own zoom buttons, in the style of the drawing's. */
 function zoomBar3d(api) {
@@ -815,6 +862,8 @@ function zoomBar3d(api) {
 /** The large watch, as the front drawing or a 3D model to turn. The choice is remembered. */
 function watchView(d) {
   const wants3d = view3d();
+  const editing = editMode(); // Look or Edit
+  let fullMark = () => {};
   const box = ground(el('div', { class: 'viewer' }), d);
   const hint = el('p', { class: 'view-hint', role: 'status' });
   const drawing = (parts = false) => svg(!wants3d && face === 'back' ? renderBack(d) : !wants3d && face === 'side' ? renderSides(d) : renderTop(d, parts ? { parts: true } : undefined), 'portrait');
@@ -830,20 +879,24 @@ function watchView(d) {
   if (!wants3d) {
     dropViewer();
     let onPick = () => {};
-    const content = drawing(face === 'front');
+    const content = drawing(face === 'front' && editing);
     const stage = zoomView(content, { state: stageZoom, label: face === 'back' ? 'Your watch, from the back' : face === 'side' ? 'Your watch, from its sides' : 'Your watch, from the front. Click a part to change it', key: 'studio', again: () => drawing(), onChange: placePanel, onPick: (t, at) => onPick(t, at) });
     box.append(stage);
-    if (face === 'front') onPick = wireParts(box, content.querySelector('svg'), d);
+    if (face === 'front' && editing) onPick = wireParts(box, content.querySelector('svg'), d);
+    fullMark = keepFull(box, stage);
     if (spot != null) spotlight(content.querySelector('svg'));
     refreshFull('studio', () => drawing());
   } else if (viewer) {
     closeFull('studio');
     if (!same(viewer.design, d)) { viewer.api.update(d); viewer.design = d; }
     box.append(...with3d(viewer.node, viewer.api));
+    viewer.api.setPicking?.(editing);
+    fullMark = keepFull(box, null);
     if (lookAt3d) { viewer.api.setView(lookAt3d); lookAt3d = null; }
   } else {
     closeFull('studio');
     box.append(drawing()); // the drawing stays until the model is ready, and if it never is
+    fullMark = keepFull(box, null);
     hint.textContent = 'Building the 3D view…';
     const mine = ++mounting;
     const fallBack = () => { if (mine === mounting) hint.textContent = '3D is not available in this browser.'; };
@@ -856,6 +909,7 @@ function watchView(d) {
       viewer = { api: mountWatch(node, d, wire3d(node)), node, design: d };
       if (lookAt3d) { viewer.api.setView(lookAt3d); lookAt3d = null; }
       box.append(with3d(node, viewer.api)[1]);
+      viewer.api.setPicking?.(editMode()); fullMark();
       hint.textContent = '';
     }).catch((e) => { console.error('3D view:', e); fallBack(); });
   }
@@ -864,7 +918,7 @@ function watchView(d) {
   const status = errors.length
     ? el('button', { type: 'button', class: 'build build--no', title: errors.map((i) => i.message).join(' '), onclick: () => { folds.add('checks'); drawStudio(); $('canvas').querySelector('[data-fold=checks]')?.scrollIntoView({ block: 'nearest' }); } }, `${errors.length} ${errors.length === 1 ? 'thing' : 'things'} to fix`)
     : el('p', { class: 'build', title: 'Every part fits and works together' }, 'Buildable');
-  box.append(el('div', { class: 'view-switch', role: 'group', 'aria-label': 'How the watch is shown' }, flat('Front', 'front', 'The front drawing, to scale'), flat('Back', 'back', 'The back of the watch, with your engraving'), flat('Side', 'side', 'The sides of the case and the end of the crown'), tab('3D', true, 'A model you can turn')), status);
+  box.append(el('div', { class: 'view-switch', role: 'group', 'aria-label': 'How the watch is shown' }, flat('Front', 'front', 'The front drawing, to scale'), flat('Back', 'back', 'The back of the watch, with your engraving'), flat('Side', 'side', 'The sides of the case and the end of the crown'), tab('3D', true, 'A model you can turn')), modeSwitch(), status);
   if (busy) box.append(el('p', { class: 'working', role: 'status' }, 'Drawing…'));
   const kept = (key) => isKept(key, journey.locks);
   return el('div', { class: 'stage' }, box, hint,
