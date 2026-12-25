@@ -104,12 +104,15 @@ export function createOrders({ db, save, dataDir, payments, limiter, limits, own
       return;
     }
     if (typeof ownerPassword !== 'string' || ownerPassword.length < 12) {
-      if (!existing) console.error('Set OWNER_PASSWORD (12 characters or more) to create the owner account.');
+      console.error(existing ? 'OWNER_PASSWORD is missing or shorter than 12 characters: the owner keeps the password set before.' : 'Set OWNER_PASSWORD (12 characters or more) to create the owner account.');
       return;
     }
+    // The password in the environment is the owner's password, every time the server starts. Unchanged, nothing is touched.
+    // Changed, the new one replaces the old and every device signed in with the old one is signed out.
+    if (existing?.salt && existing.hash === await hashPassword(ownerPassword, existing.salt)) return;
     const salt = randomBytes(16).toString('hex');
     const fields = { role: 'owner', name: 'Trait', email: owner, salt, hash: await hashPassword(ownerPassword, salt), verified: false };
-    if (existing) Object.assign(existing, fields);
+    if (existing) { Object.assign(existing, fields); db.sessions = db.sessions.filter((x) => x.userId !== existing.id); }
     else db.users.push({ id: market.uid(), ...fields, createdAt: new Date().toISOString() });
     await save();
   }

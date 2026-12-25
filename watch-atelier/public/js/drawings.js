@@ -212,7 +212,7 @@ export function placedSentence(design, cand) {
 }
 
 export const DRAWING_CHIPS = ['More options', 'Different style', 'Upload my own'];
-const PICK = /^(?:ok(?:ay)?[, ]+|yes[, ]+|please[, ]+)*(?:(?:i(?:.ll| will)? )?(?:use|take|pick|choose|want|like|go with|apply|place|put)\s+)?(?:the |number |option |no\.? ?|#)?\s*(first|second|third|fourth|fifth|sixth|last|this one|that one|[1-6])(?:\s+(?:one|option|drawing))?[.! ]*(?:please)?[.! ]*$/;
+const PICK = /^(?:ok(?:ay)?[, ]+|yes[, ]+|please[, ]+)*(?:(?:i(?:.ll| will)? )?(?:use|take|pick|choose|want|like|go with|apply|place|put)\s+)?(?:the |numbers? |option |no\.? ?|#)?\s*(first|second|third|fourth|fifth|sixth|last|this one|that one|[1-6])(?:\s+(?:one|option|drawing))?[.! ]*(?:please)?[.! ]*$/;
 const ORD = { first: 0, second: 1, third: 2, fourth: 3, fifth: 4, sixth: 5 };
 /**
  * A turn while drawings are waiting to be chosen. `ask` is the state kept from the turn that made them
@@ -226,7 +226,7 @@ export function drawingAnswer(words, ask) {
   const n = ask.items.length;
   if (/^(more|other|another|different|new) (options?|drawings?|ideas?|ones?|choices)\b|^show (me )?(more|others)\b|^more$|^none of (these|them)\b|^(i )?(do not|don.?t) like (any|these|them)\b/.test(w)) return { mode: 'more' };
   if (/\b(different|another|other|change the) styles?\b|^styles?$/.test(w)) return { mode: 'style' };
-  const likeM = w.match(/\bmore like (?:the |number |option )?(first|second|third|fourth|fifth|sixth|last|this one|that one|[1-6])\b/);
+  const likeM = w.match(/\bmore like (?:the |numbers? |option )?(first|second|third|fourth|fifth|sixth|last|this one|that one|[1-6])\b/);
   if (likeM) { const k = likeM[1]; const i = /this|that/.test(k) ? 0 : k === 'last' ? n - 1 : ORD[k] ?? Number(k) - 1; return i >= 0 && i < n ? { mode: 'like', like: i } : null; }
   if (/\bupload\b|\bmy own (picture|drawing|logo|image|file|photo)\b/.test(w)) return { upload: true };
   if (/^(cancel|never ?mind|forget it|no drawing|none|no thanks?|leave it)\b/.test(w)) return { cancel: true };
@@ -365,7 +365,7 @@ const cleanEntry = (e) => {
   if (!e || typeof e !== 'object') return null;
   const details = (Array.isArray(e.details) ? e.details : []).slice(0, 4).map((m) => cleanDetail(m)).filter((m) => m && (m.kind === 'figure' || m.kind === 'art'));
   if (!details.length) return null;
-  return { id: /^[a-z0-9]{4,24}$/.test(String(e.id)) ? String(e.id) : Math.random().toString(36).slice(2, 12), name: safeName(e.name) || 'Drawing', subject: safeName(e.subject), at: Number.isFinite(Number(e.at)) ? Number(e.at) : 0, details };
+  return { id: typeof e.id === 'string' && /^[a-z0-9]{4,24}$/.test(e.id) ? e.id : Math.random().toString(36).slice(2, 12), name: safeName(e.name) || 'Drawing', subject: safeName(e.subject), at: Number.isFinite(Number(e.at)) ? Number(e.at) : 0, details };
 };
 /**
  * The library over any storage with getItem and setItem (localStorage in the browser, a plain object in tests, the
@@ -483,6 +483,8 @@ export function bareSubject(words) {
   if (!w || w.split(/\s+/).length > 9) return null;
   if (/\b(colou?r|strap|bracelet|case|hands?|bezel|crystal|movement|size|mm|price|cost|budget|cheaper|remove|delete|bigger|smaller|move)\b/.test(w)) return null;
   if (/\b(onion|knurled|screw|guards?|lugs?|buckle|clasp|i love|love it|like it|happy|perfect|great|thanks?|thank you|budget|wrist|ideas?|different|bolder|similar)\b/.test(w)) return null;
+  // a small mark on the crown end, the buckle, the strap or the case side is the mark reader's: a dial drawing offered for it would move it
+  if (/\bon (?:the |my )?(?:crown|buckle|clasp|strap|side|flank|lugs?)\b/.test(w)) return null;
   const fig = figureIn(w);
   if (!fig) return null;
   // a near word ("love", "night", "water") is a subject only when the sentence is nothing but that thing

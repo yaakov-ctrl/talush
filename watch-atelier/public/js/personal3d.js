@@ -146,6 +146,55 @@ function strike(root, from, dir, accept = solid) {
   return null;
 }
 const touch = (root, from, dir) => strike(root, from, dir)?.point ?? null;
+/**
+ * The solid faces of the watch that lie under a patch (centre C, axes X and Y, seen along -Z, half-sizes hw and hh), gathered once.
+ * Returns a function (x, y) -> how far along Z the first face met from 25 mm above stands from the patch plane, or null when there is
+ * none: what a ray dropped on that point would say, without asking every face of the watch again for every point of the patch.
+ */
+function facing(root, C, X, Y, Z, hw, hh) {
+  const tris = [], v = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()], m4 = new THREE.Matrix4(), box = new THREE.Box3(), ball = new THREE.Sphere();
+  const reach = Math.hypot(hw, hh);
+  const take = (o, matrix) => {
+    const g = o.geometry, pos = g?.attributes?.position;
+    if (!pos) return;
+    if (!g.boundingSphere) g.computeBoundingSphere();
+    ball.copy(g.boundingSphere).applyMatrix4(matrix);
+    const rel = ball.center.clone().sub(C), along = rel.dot(Z);
+    if (Math.hypot(rel.dot(X), rel.dot(Y)) > ball.radius + reach || along - ball.radius > 25 || along + ball.radius < -175) return; // nowhere near the column under the patch
+    const side = o.material.side, flip = matrix.determinant() < 0 ? -1 : 1, index = g.index, n = index ? index.count : pos.count;
+    for (let i = 0; i + 2 < n; i += 3) {
+      const t = [];
+      let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+      for (let k = 0; k < 3; k++) {
+        v[k].fromBufferAttribute(pos, index ? index.getX(i + k) : i + k).applyMatrix4(matrix).sub(C);
+        const x = v[k].dot(X), y = v[k].dot(Y);
+        t.push(x, y, v[k].dot(Z));
+        if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y;
+      }
+      if (x1 < -hw || x0 > hw || y1 < -hh || y0 > hh) continue;
+      const area = (t[3] - t[0]) * (t[7] - t[1]) - (t[6] - t[0]) * (t[4] - t[1]); // twice the area seen from above: its sign says which way the face looks
+      if (Math.abs(area) < 1e-12) continue;
+      if (side === THREE.FrontSide && area * flip < 0) continue;
+      if (side === THREE.BackSide && area * flip > 0) continue;
+      tris.push([...t, area, x0, x1, y0, y1]);
+    }
+  };
+  root.traverse((o) => {
+    if (!o.isMesh || !solid(o)) return;
+    if (o.isInstancedMesh) { for (let i = 0; i < o.count; i++) { o.getMatrixAt(i, m4); take(o, m4.premultiply(o.matrixWorld)); } } else take(o, o.matrixWorld);
+  });
+  return (x, y) => {
+    let best = null;
+    for (const t of tris) {
+      if (x < t[10] || x > t[11] || y < t[12] || y > t[13]) continue;
+      const a = ((t[3] - x) * (t[7] - y) - (t[6] - x) * (t[4] - y)) / t[9], b = ((t[6] - x) * (t[1] - y) - (t[0] - x) * (t[7] - y)) / t[9], c = 1 - a - b;
+      if (a < 0 || b < 0 || c < 0) continue;
+      const z = a * t[2] + b * t[5] + c * t[8];
+      if (z <= 25 && z >= -175 && (best == null || z > best)) best = z;
+    }
+    return best;
+  };
+}
 const partTag = (o) => { for (let n = o; n; n = n.parent) if (n.userData?.part) return n.userData.part; return null; };
 
 /**
@@ -260,10 +309,10 @@ export function addPersonal(env) {
   const drape = (w, h, material, at, basis, { cols = 14, rows = 6, reach = 1.5, lift = 0.03 } = {}, part) => {
     const [X, Y, Z] = basis.map((v) => new THREE.Vector3(...v)), C = new THREE.Vector3(...at);
     const geo = new THREE.PlaneGeometry(w, h, cols, rows), pos = geo.attributes.position, q = new THREE.Vector3();
+    const under = facing(root, C, X, Y, Z, w / 2 + 0.05, h / 2 + 0.05); // the faces under the patch, found once: every point of it then asks only those
     for (let i = 0; i < pos.count; i++) {
       q.copy(C).addScaledVector(X, pos.getX(i)).addScaledVector(Y, pos.getY(i));
-      const hit = touch(root, q.clone().addScaledVector(Z, 25).toArray(), Z.clone().negate().toArray());
-      const off = hit ? hit.clone().sub(q).dot(Z) : 0;
+      const off = under(pos.getX(i), pos.getY(i)), hit = off != null;
       if (hit && Math.abs(off) <= reach) q.addScaledVector(Z, off);
       q.addScaledVector(Z, lift);
       pos.setXYZ(i, q.x, q.y, q.z);

@@ -424,3 +424,20 @@ test('two wishes in one sentence are both done: purple hands and lion numbers', 
     if (/purple/.test(t)) assert.ok(r.patch.handTint, `${t}: hands tinted`);
   }
 });
+
+test('everyday wording is read: numbers said in words, short misspellings, simple Hebrew, a colour of two words, and a date window is not a date to engrave', () => {
+  const base = normalize({ caseMaterial: 'steel-316l', caseDiameter: 38, dialColor: '#f4f2ec', strap: 'calf', dateWindow: false });
+  const one = (brief, from = base) => { const r = sketch({ brief, current: from, state: {} }); return { r, d: r.inPlace && r.options?.[0] ? normalize(r.options[0].design) : from }; };
+  assert.equal(one('forty millimetres wide').d.caseDiameter, 40);
+  assert.equal(one('mak the dail bleu').d.dialColor, '#23508c');
+  assert.equal(one('chnage the strp to rubbr').d.strap, 'rubber');
+  assert.equal(one('tiffany blue dial').d.dialColor, '#7fd8cf');
+  const he = one('מחוגים זהב ולוח ירוק').d;
+  assert.equal(he.dialColor, '#20452f'); assert.notEqual(he.handColor, base.handColor);
+  assert.match(one('כמה זה עולה?').r.message, /\$/);
+  const date = one('add a date window');
+  assert.ok(!/which date/i.test(date.r.message), date.r.message); assert.equal(date.d.dateWindow, true);
+  // words that follow "engrave" at once are the text itself, whatever they say
+  const eng = one('engrave remove the date on the back', normalize({ ...base, dateWindow: true })).d;
+  assert.equal(eng.engraving, 'remove the date'); assert.equal(eng.dateWindow, true);
+});

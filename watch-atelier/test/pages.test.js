@@ -115,3 +115,20 @@ test('files are saved one way: awaited, and never by a link the preview frame wo
   assert.match(kit, /if \(window\.claude\?\.use\) \{ await saveBlob\(blob, name\); return 'saved'; \}/, 'Share falls back to saving in the preview');
   assert.match(studio, /finally \{\s*drawKept\(\);/, 'after sign-in the line under the name says the watch is kept');
 });
+
+test('on the real site looking is open and changing asks for an account; the demo stays open', async () => {
+  const [studio, auth, app] = await Promise.all([read('js/ui/studio.js'), read('js/ui/auth.js'), read('js/app.js')]);
+  assert.match(studio, /mustSignIn = \(\) => !session\.user && session\.api\?\.mode === 'server'/, 'only the real server asks; plain files never do');
+  // every way a watch is changed passes the gate first
+  const gated = (name) => new RegExp(`function ${name}\\([^)]*\\) \\{\\n(?:  [^\\n]*\\n){0,3}?  if \\(askToSignIn\\(`).test(studio);
+  for (const name of ['ask', 'openPersonalise', 'openPart', 'moreIdeas', 'choose', 'show', 'applyPart']) assert.ok(gated(name), `${name} asks for sign-in first`);
+  assert.match(studio, /if \(askToSignIn\(\{ brief, fresh: true \}\)\) return;/, 'the sentence on the home page is kept, not thrown away');
+  assert.match(studio, /if \(askToSignIn\(\{ brief, [^\n]*\n    \$\('brief'\)\.value = '';/, 'the chat box is cleared only after the gate, so the words stay');
+  // looking stays open: the views, zoom, full screen and picking a watch from the gallery never ask
+  for (const name of ['setFull', 'seeIn3d', 'keep', 'goTo']) assert.equal(gated(name), false, `${name} stays open`);
+  assert.match(studio, /export function drawStudio\(\) \{\n  if \(\$\('view-studio'\)\.hidden\) return;\n  resumeAfterSignIn\(\);/, 'what was started carries on right after sign-in');
+  assert.match(studio, /Date\.now\(\) - then\.at < 30 \* 60_000/, 'an old intention is not acted on');
+  assert.match(app, /forgetIntent\(\);/, 'signing out forgets it');
+  assert.match(auth, /const changing = Boolean\(after\?\.change\) && !demo/);
+  assert.match(auth, /Looking around stays free/);
+});

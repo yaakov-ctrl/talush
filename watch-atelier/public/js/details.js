@@ -284,8 +284,9 @@ export function artLegible(m, d) {
   const under = gl + (artL - gl) * strength; // the mean lightness under the hands
   const handL = /black|dark|blued|blue/.test(String(d?.handColor ?? '')) ? 0.12 : 0.82;
   const busy = m.image ? strength > 0.6 : Math.abs(artL - gl) * strength > 0.45;
-  const contrast = Math.abs(handL - under);
-  if (m.outline || (contrast >= 0.3 && !busy)) return { ok: true, why: '', fix: null };
+  const contrast = Math.abs(handL - under), bare = Math.abs(handL - gl);
+  // only what the artwork itself takes away is its fault: pale hands on a pale dial were pale before
+  if (m.outline || ((contrast >= 0.3 || contrast >= bare - 0.05) && !busy)) return { ok: true, why: '', fix: null };
   return { ok: false, why: contrast < 0.3 ? 'The hands and markers are close in lightness to the artwork under them.' : 'A strong picture under the hands makes the time hard to read.', fix: m.image ? { outline: true, opacity: Math.min(strength, 0.7) } : { outline: true } };
 }
 const MIN_STONE = 0.8, MIN_INLAY = 0.6;

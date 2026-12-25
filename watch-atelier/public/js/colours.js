@@ -61,7 +61,8 @@ const MODS = [
  * `accent` picks the saturated small-part value of a name; without it the caller's own table (`table`) is used first.
  */
 export function coloursIn(text, { table = null } = {}) {
-  const words = String(text ?? '').toLowerCase();
+  // "tiffany blue", "robin egg blue" are one colour, a pale blue-green, never plain blue
+  const words = String(text ?? '').toLowerCase().replace(/\btiffany[ -]blue\b/g, 'tiffany     ').replace(/\brobin.?s?[ -]egg(?:[ -]blue)?\b/g, (m) => 'tiffany'.padEnd(m.length));
   let rest = words;
   const found = [];
   const blank = (i, n) => { rest = `${rest.slice(0, i)}${' '.repeat(n)}${rest.slice(i + n)}`; };

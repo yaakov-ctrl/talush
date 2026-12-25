@@ -118,6 +118,7 @@ function addVersion(version) {
 }
 /** Put an idea on the screen as a version (the same drawing is never listed twice). */
 function show(idea) {
+  if (askToSignIn({ idea: (journey.ideas ?? []).indexOf(idea) })) return;
   const watch = currentVersion()?.watch;
   const at = journey.versions.findIndex((v) => v.watch === watch && same(v.design, idea.design));
   if (at >= 0) goTo(at);
@@ -297,8 +298,50 @@ function typedUndo(brief) {
   return true;
 }
 
+// ---------- looking is open, changing needs an account (on the real site) ----------
+const THEN = 'atelier.then'; // what the visitor was doing when the sign-in screen came up: done for them right after
+/** On the real site a visitor may look at any watch; the moment they change one they sign in. The demo (plain files, no server) stays open. */
+export const mustSignIn = () => !session.user && session.api?.mode === 'server';
+/**
+ * Signed out on the real site: remember what was wanted and show the create-account screen. Returns true when it did.
+ * @param {{brief?:string, fresh?:boolean, part?:string, personalise?:string|true, idea?:number, ideas?:'similar'|'bolder', scoped?:string}} then
+ */
+function askToSignIn(then = {}) {
+  if (!mustSignIn()) return false;
+  save();
+  const words = typeof then.brief === 'string' ? then.brief.slice(0, 600) : '';
+  storage.set(THEN, { ...then, ...(words && { brief: words }), at: Date.now() });
+  storage.set('atelier.after', { returnTo: 'studio', role: 'client', change: true, ...(words && { words }), ...(then.fresh && { fresh: true }) });
+  location.hash = 'join';
+  return true;
+}
+/** Right after sign-in: carry on with what the visitor had started, with their watch and their sentence as they left them. */
+function resumeAfterSignIn() {
+  const then = storage.get(THEN, null);
+  if (!then || session.user?.role !== 'client') return;
+  storage.set(THEN, null);
+  if (!(Date.now() - then.at < 30 * 60_000)) return; // an old intention is not acted on
+  queueMicrotask(() => {
+    if (then.fresh) { resetJourney(); drawStudio(); }
+    if (typeof then.brief === 'string' && then.brief) {
+      if (pending.length) { $('brief').value = then.brief; return $('brief-form').requestSubmit(); } // the photo is still attached
+      $('brief').value = '';
+      return ask(then.scoped && current() ? `About ${partNoun(then.scoped)}: ${then.brief}` : then.brief);
+    }
+    if (!current()) return;
+    if (then.personalise) return openPersonalise(then.personalise === true ? null : then.personalise);
+    if (then.part && PART_KEYS.includes(then.part)) return openPart(then.part);
+    if (then.ideas) return ask(then.ideas === 'bolder' ? 'A bolder, more daring take on this watch.' : 'Three subtle variations of this watch, keeping its character.', [], { side: true, local: then.ideas === 'bolder' ? bolderIdeas : similarIdeas });
+    const idea = Number.isInteger(then.idea) ? (journey.ideas ?? [])[then.idea] : null;
+    if (idea) { show(idea); save(); drawStudio(); }
+  });
+}
+/** Signing out forgets what a visitor meant to do. */
+export const forgetIntent = () => storage.set(THEN, null);
+
 async function ask(brief, photos = [], options = {}) {
   if (busy) return;
+  if (askToSignIn({ brief, ...(options.side && { ideas: options.local === bolderIdeas ? 'bolder' : 'similar', brief: undefined }) })) return;
   if (!photos.length && typedUndo(brief)) return;
   const mine = (busy = new AbortController());
   if (photos.length) journey.reference = photos[0].full;
@@ -411,7 +454,7 @@ function keptLine(version) {
   const line = (...parts) => el('p', { class: 'kept-line', id: 'kept-line', role: 'status' }, parts);
   const role = session.user?.role;
   if (role && role !== 'client') return null;
-  if (!role) return line('Only in this browser until you sign in.');
+  if (!role) return line(mustSignIn() ? 'Sign in to change or keep it.' : 'Only in this browser until you sign in.');
   const card = el('a', { href: '#watch', title: 'Open this watch in My designs, with every version of it', onclick: () => selection.set({ watch: version.watch }) }, 'My designs');
   if (justSaved?.[0] === version.id && isSaved(version)) return line(el('b', {}, justSaved[1]), ' in ', card, '.');
   if (isSaved(version)) return line('Kept in ', card, version.saved.n ? `, version ${version.saved.n}.` : '.');
@@ -536,6 +579,7 @@ let photoTab = false; // photo: whether the Photo tab is on screen (a photoreal 
 export function showPhotoTab() { photoTab = true; }
 let spot = null; // a mark (its number) or 'back', to zoom to and ring once on the next draw
 function openPersonalise(job = null) {
+  if (askToSignIn({ personalise: job ?? true })) return;
   if (job === 'drawings') { sel = { key: 'drawings' }; journey.walk = null; stopHint(); return drawStudio(); }
   personaliseStart(job, current());
   sel = { key: 'personalise' };
@@ -607,6 +651,7 @@ function spotlight(picture) {
 // ---------- the client's own words and marks: end ----------
 
 function openPart(key, { which = null } = {}) {
+  if (askToSignIn(key ? { part: key } : { personalise: true })) return;
   sel = which ? { which } : { key };
   if (key) journey.scope = key;
   stopHint();
@@ -636,6 +681,7 @@ const togglePart = (key) => (sel?.key === key && !journey.walk ? closePart() : j
 export function applyPart(patch, what, { merge = null, show = null, thread = null } = {}) {
   const version = currentVersion();
   if (!version || busy) return false;
+  if (askToSignIn({})) return false;
   const fixed = settle({ ...version.design, ...patch }); // knock-on effects: a direct choice with several ways out takes the recommended one and says so
   const refused = Object.keys(patch).filter((k) => fixed.design[k] !== normalize({ ...version.design, ...patch })[k]);
   const moved = fixed.applied.map((a) => a.message);
@@ -671,6 +717,7 @@ function keepPart(key) {
 }
 const PLURAL = ['hands', 'markers'];
 function moreIdeas(name) {
+  if (askToSignIn({})) return;
   const d = current();
   say('me', `Show me other choices for the ${name.toLowerCase()}.`);
   present(applyLocks(alternatives(name, d), d, journey.locks), { part: true });
@@ -679,6 +726,7 @@ function moreIdeas(name) {
 }
 /** A choice the designer offered for one component. */
 function choose(choice) {
+  if (askToSignIn({})) return;
   const c = journey.component;
   if (!c) return;
   journey.component = null;
@@ -1376,6 +1424,7 @@ function initChat() {
 let drawn = { kind: '', id: null };
 export function drawStudio() {
   if ($('view-studio').hidden) return;
+  resumeAfterSignIn();
   upgradeVersionNotes();
   const chips = busy ? [] : journey.suggestions.length ? journey.suggestions : current() ? NEXT : PROMPTS;
   $('suggestions').replaceChildren(...chips.map((t) => el('button', { class: 'chip', type: 'button', title: 'Send this to the designer', onclick: () => ask(t) }, t)));
@@ -1526,6 +1575,7 @@ export function initStudio() {
   $('hero-form').addEventListener('submit', (e) => {
     e.preventDefault();
     const brief = $('hero-brief').value.trim() || ($('hero-brief').dataset.example ?? '').trim(); // left empty, the example on show is drawn
+    if (askToSignIn({ brief, fresh: true })) return; // the sentence is kept, and drawn right after sign-in
     resetJourney();
     $('hero-brief').value = '';
     openStudio('studio');
@@ -1560,11 +1610,12 @@ export function initStudio() {
       $('photo-confirm').classList.add('photo-confirm--needed');
       return $('photo-ok').focus();
     }
+    // a message written while a part is chosen is about that part
+    const about = current() && journey.scope && PART_KEYS.includes(journey.scope) ? journey.scope : null;
+    if (askToSignIn({ brief, ...(about && sel?.key === about && { scoped: about }) })) return; // the words stay in the box, the photo stays attached
     $('brief').value = '';
     pending = [];
     noted = ['', ''];
-    // a message written while a part is chosen is about that part
-    const about = current() && journey.scope && PART_KEYS.includes(journey.scope) ? journey.scope : null;
     if (about && sel?.key !== about) journey.scope = null;
     ask(about ? `About ${partNoun(about)}: ${brief}` : brief, photos);
   });

@@ -30,9 +30,10 @@ function near(a, b) { // true when one edit (a change, a missing or extra letter
   return ra.slice(1) === rb.slice(1) || ra.slice(1) === rb || ra === rb.slice(1) || (ra.length > 1 && rb.length > 1 && ra[0] === rb[1] && ra[1] === rb[0] && ra.slice(2) === rb.slice(2));
 }
 const HEBREW = [
+  [/כמה (?:זה |השעון )?(?:עולה|יעלה)|מה המחיר/g, ' how much does it cost '], [/(^|\s)ו(?!רוד)(?=[\u0590-\u05ff]{2})/g, '$1 and '],
   [/מחוגים|המחוגים|מחוג/g, ' hands '], [/סגול|סגולים/g, ' purple '], [/כחול|כחולים/g, ' blue '], [/אדום|אדומים/g, ' red '], [/לבן|לבנים|לבנה/g, ' white '], [/שחור|שחורים|שחורה/g, ' black '], [/ירוק|ירוקים|ירוקה/g, ' green '],
   [/צהוב|צהובים/g, ' yellow '], [/כתום|כתומים/g, ' orange '], [/ורוד|ורודים/g, ' pink '], [/זהב|מוזהב/g, ' gold '], [/כסף|כסוף/g, ' silver '], [/חום|חומה/g, ' brown '], [/רצועה|הרצועה/g, ' strap '], [/לוח השעון|הלוח|לוח|חוגה|החוגה/g, ' dial '],
-  [/מספרים|המספרים|ספרות/g, ' numbers '], [/אריות/g, ' lions '], [/אריה/g, ' lion '], [/כתר|הכתר/g, ' crown '], [/שעון|השעון/g, ' watch '], [/תעשה את|תעשה|תשנה את|תשנה|עשה/g, ' make the '], [/בצבע|צבע|ל־|ל-/g, ' '], [/יהלומים/g, ' diamonds '],
+  [/עבריות|עבריים|בעברית|עברית/g, ' hebrew '], [/מספרים|המספרים|ספרות/g, ' numbers '], [/אריות/g, ' lions '], [/אריה/g, ' lion '], [/כתר|הכתר/g, ' crown '], [/שעון|השעון/g, ' watch '], [/תעשה את|תעשה|תשנה את|תשנה|עשה/g, ' make the '], [/בצבע|צבע|ל־|ל-/g, ' '], [/יהלומים/g, ' diamonds '],
   [/קריסטלים|אבנים/g, ' crystals '], [/תוריד את|תוריד|תסיר את|תסיר/g, ' remove the '], [/גדול יותר/g, ' bigger '], [/קטן יותר/g, ' smaller '], [/שלד/g, ' skeleton '], [/עור/g, ' leather '], [/גומי/g, ' rubber '], [/טיטניום/g, ' titanium '],
   [/בהיר יותר/g, ' lighter '], [/כהה יותר/g, ' darker '], [/ואת|את|של|עם|על|ה(?= )/g, ' '],
 ];
@@ -60,6 +61,8 @@ export function maskSpoken(brief, texts = []) {
   return { hide, show, any: held.length > 0 || loose.length > 0 };
 }
 
+// everyday slips too short or too scrambled for the near-word rule
+const SLIPS = { mak: 'make', maek: 'make', dail: 'dial', dila: 'dial', bleu: 'blue', bule: 'blue', blu: 'blue', chnage: 'change', chagne: 'change', cahnge: 'change', rubbr: 'rubber', ruber: 'rubber', rubbre: 'rubber', starp: 'strap', srtap: 'strap', gren: 'green', grene: 'green', blak: 'black', balck: 'black', whit: 'white', wihte: 'white', sliver: 'silver', gol: 'gold', glod: 'gold', hadns: 'hands', hnads: 'hands', bezl: 'bezel', leathr: 'leather', lether: 'leather', remov: 'remove', biger: 'bigger', smaler: 'smaller', thiner: 'thinner', thiker: 'thicker', colr: 'colour' };
 export function tidyWords(text) {
   // quoted words are the client's own text: never "corrected"
   const kept = []; let w = String(text ?? '').replace(QUOTED, (m) => `\u0001${kept.push(m) - 1}\u0001`);
@@ -74,6 +77,7 @@ export function tidyWords(text) {
     else if (t.length === 5) hit = [...SHORT_FIX].find((v) => v[0] === t[0] && v.length >= 5 && near(t, v)) ?? null; // "bezle", "hnads", "crwn" is caught above
 
     else if (t === 'wach' || t === 'wacth' || t === 'watc') hit = 'watch';
+    if (!hit && Object.hasOwn(SLIPS, t)) hit = SLIPS[t];
     else if (t === 'wnat' || t === 'wnt') hit = 'want';
     if (hit && hit !== t) { fixed.push([tok, hit]); return hit; }
     return tok;

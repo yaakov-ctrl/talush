@@ -1365,6 +1365,9 @@ button.build { cursor: pointer; }
   .chat-peek span { -webkit-line-clamp: 1; }
   .chat-peek b { padding: var(--s1) var(--s3); font-size: var(--t-sm); }
   .log { height: min(var(--sheet-tall, 30dvh), max(88px, calc(var(--seen, 100dvh) - 430px))); max-height: none; }
+  /* a photo waiting to be sent takes room: the conversation gives it up, so the watch stays in view */
+  .dialogue:has(.photo-thumb) .log { height: 88px; }
+  .dialogue:has(.photo-thumb) #suggestions { display: none; }
   .keys-open .studio:not(.chat-closed) .chat-head, .keys-open .composer .chips, .keys-open .studio:not(.chat-closed) .composer-row { display: none; }
   .keys-open .log { height: max(72px, calc(var(--seen, 100dvh) - 400px)); }
 

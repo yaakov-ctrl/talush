@@ -1,7 +1,7 @@
 // Routing and role-aware navigation. Each flow lives in ./ui/.
 import { $, el, storage, loading } from './ui/dom.js';
 import { session, ready, refreshUser, selection, signIn, afterSignIn, backend } from './ui/session.js';
-import { initStudio, drawStudio, drawInspiration, leaveStudio, forgetPhotos, resetJourney, syncDesigns, journey, save } from './ui/studio.js';
+import { initStudio, drawStudio, drawInspiration, leaveStudio, forgetPhotos, forgetIntent, resetJourney, syncDesigns, journey, save } from './ui/studio.js';
 import { drawDossier } from './ui/dossier.js';
 import { drawAuth } from './ui/auth.js';
 import { drawDesigns, drawWatch } from './ui/designs.js';
@@ -97,6 +97,7 @@ async function signOut() {
   synced = null;
   selection.clear();
   afterSignIn.clear();
+  forgetIntent();
   forgetPhotos();
   clearChat(leaving);
   storage.set('atelier.journey', { ...storage.get('atelier.journey', {}), notes: '' });

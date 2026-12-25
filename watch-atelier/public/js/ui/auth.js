@@ -164,7 +164,10 @@ export async function drawAuth(ctx, mode) {
   const joining = mode === 'join';
   const values = {};
   // Arriving from "Sign in to save": the screen names the watch and shows it, so it is plain what is being kept.
-  const watch = ['studio', 'dossier'].includes(after?.returnTo) && role === 'client' ? currentVersion() : null;
+  const watch = ['studio', 'dossier'].includes(after?.returnTo) && role === 'client' && !after?.fresh ? currentVersion() : null;
+  // Arriving because a visitor began to change a watch, or typed a sentence to draw: the screen says what happens next.
+  const changing = Boolean(after?.change) && !demo, words = changing && typeof after.words === 'string' ? after.words.trim() : '';
+  const quoted = words && `“${words.length > 90 ? `${words.slice(0, 88).trimEnd()}…` : words}”`;
   const saving = Boolean(watch);
   /** The form beside a picture: the client's own watch when one is being saved, else a photograph and the three promises. */
   const framed = (inner) => {
@@ -172,7 +175,7 @@ export async function drawAuth(ctx, mode) {
     if (saving) {
       const d = normalize(watch.design);
       show = ground(el('aside', { class: 'auth-show auth-show--own' }, svg(renderTop(d, { crop: true }), 'auth-show-art'),
-        el('div', { class: 'auth-show-words' }, el('p', { class: 'auth-show-name' }, watch.name), el('p', { class: 'auth-show-line' }, 'Kept in My designs the moment you are in. Nothing about it changes.'))), d);
+        el('div', { class: 'auth-show-words' }, el('p', { class: 'auth-show-name' }, watch.name), el('p', { class: 'auth-show-line' }, changing ? 'It stays exactly as it is, and is kept in My designs.' : 'Kept in My designs the moment you are in. Nothing about it changes.'))), d);
     } else {
       const maker = role === 'maker', pic = flatPhoto(maker ? 'open-lantern' : 'dress');
       show = el('aside', { class: 'auth-show' }, el('img', { class: 'auth-show-photo', alt: '', width: pic.width, height: pic.height, decoding: 'async', sizes: '(max-width: 899px) 1px, 40vw', srcset: pic.srcset, src: pic.src }),
@@ -293,7 +296,7 @@ export async function drawAuth(ctx, mode) {
       pageHead('Continue with Google', askRole ? 'One question before we begin' : 'Connect your existing account',
         askRole ? 'This Google account is new here. Tell us how you will use Trait. This cannot be changed later.'
           : 'An account with this email address already exists. Enter its password once to connect Google to it. After that, Google alone signs you in.'),
-      askRole && !saving && roleChips(),
+      askRole && !saving && !changing && roleChips(),
       askRole && role === 'maker' && el('p', { class: 'meta auth-verify' }, 'Trait approves each watchmaker account by hand before it can see commissions or send offers.'),
       form, cancel)));
   }
@@ -327,8 +330,9 @@ export async function drawAuth(ctx, mode) {
     }, fields, submit, status);
 
     const makerDoor = after?.role === 'maker' && !joining;
-    const title = saving ? `Save “${watch.name}”` : demo ? 'Try Trait' : makerDoor ? 'Watchmaker sign in' : joining ? (role === 'maker' ? 'Join as a watchmaker' : 'Join Trait') : 'Welcome back';
+    const title = changing ? (saving ? `Make “${watch.name}” yours` : 'Your watch is one step away') : saving ? `Save “${watch.name}”` : demo ? 'Try Trait' : makerDoor ? 'Watchmaker sign in' : joining ? (role === 'maker' ? 'Join as a watchmaker' : 'Join Trait') : 'Welcome back';
     const sub = demo ? (saving ? 'Enter a name to keep it in this browser.' : null)
+      : changing ? `${joining ? 'Create a free account' : 'Sign in'} to ${saving ? 'change it' : 'draw it'}. ${quoted ? `We ${saving ? 'apply' : 'draw'} ${quoted} the moment you are in.` : saving ? 'It opens exactly as you left it.' : ''} Looking around stays free.`.replace(/\s+/g, ' ')
       : saving ? `${joining ? 'Create a free account' : 'Sign in'} to keep it. Your watch stays exactly as it is.`
         : makerDoor ? 'For workshops that build watches for Trait’s clients. Designing a watch yourself? Sign in here too.'
           : after?.returnTo === 'dossier' ? 'Your design is kept while you sign in.' : null;
@@ -339,7 +343,7 @@ export async function drawAuth(ctx, mode) {
         el('a', { class: 'auth-tab', href: '#join', 'aria-current': joining ? 'page' : false }, 'Create account'),
         el('a', { class: 'auth-tab', href: '#signin', 'aria-current': joining ? false : 'page' }, 'Sign in')),
       demo && el('p', { class: 'auth-demo', role: 'note' }, 'Demo only. No password or email is asked for or stored. Everything stays in this browser and reaches no real watchmaker or client.'),
-      (demo || joining) && !saving && roleChips(),
+      (demo || joining) && !saving && !changing && roleChips(),
       !demo && joining && role === 'maker' && el('p', { class: 'meta auth-verify' }, 'Trait approves each watchmaker account by hand before it can see commissions or send offers.'),
       form,
       !demo && !joining && el('p', { class: 'auth-forgot' }, el('a', { class: 'quiet', href: '#reset' }, 'Forgot password?')),

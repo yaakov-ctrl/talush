@@ -378,3 +378,36 @@ test('HTTP: answers carry the security headers a browser needs, on pages, on err
   for (const path of ['/api/nope', '/api/designs', '/api/me']) assert.equal((await fetch(base + path)).headers.get('x-content-type-options'), 'nosniff', path);
   assert.match((await fetch(`${base}/api/me`, { headers: { 'x-forwarded-proto': 'https' } })).headers.get('strict-transport-security'), /max-age/);
 });
+
+test('HTTP: changing OWNER_PASSWORD and restarting changes the owner’s password and signs the old sessions out', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'atelier-owner-'));
+  const boot = async (ownerPassword) => {
+    const app = await createApp({ dataFile: join(dir, 'db.json'), ownerEmail: 'Owner@Example.com', ownerPassword, limits: { auth: 1000, write: 1000 } });
+    await new Promise((r) => app.listen(0, '127.0.0.1', r));
+    const base = `http://127.0.0.1:${app.address().port}`;
+    const post = (path, body, cookie = '') => fetch(base + path, { method: 'POST', headers: { 'content-type': 'application/json', ...(cookie && { cookie }) }, body: JSON.stringify(body) });
+    return { app, base, login: (password) => post('/api/login', { email: 'owner@example.com', password }) };
+  };
+  let s = await boot('the first owner password');
+  const first = await s.login('the first owner password');
+  assert.equal(first.status, 200);
+  const cookie = first.headers.get('set-cookie').split(';')[0];
+  await new Promise((r) => s.app.close(r));
+  // Restarted with the same password: the session made before still works.
+  s = await boot('the first owner password');
+  assert.equal((await fetch(`${s.base}/api/owner`, { headers: { cookie } })).status, 200);
+  await new Promise((r) => s.app.close(r));
+  // Restarted with a new one: the new works, the old does not, and the old session is gone.
+  s = await boot('a second, different password');
+  assert.equal((await s.login('a second, different password')).status, 200);
+  assert.equal((await s.login('the first owner password')).status, 401);
+  assert.equal((await fetch(`${s.base}/api/owner`, { headers: { cookie } })).status, 401);
+  await new Promise((r) => s.app.close(r));
+  // A password that is too short changes nothing: the last good one still signs in.
+  s = await boot('short');
+  t.after(() => s.app.close());
+  assert.equal((await s.login('a second, different password')).status, 200);
+  assert.equal((await s.login('short')).status, 401);
+  const stored = JSON.parse(await readFile(join(dir, 'db.json'), 'utf8'));
+  assert.equal(stored.users.filter((u) => u.role === 'owner').length, 1);
+});

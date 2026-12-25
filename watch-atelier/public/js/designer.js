@@ -9,7 +9,7 @@ import * as G from './guide.js';
 import { askKnock, settleOthers, answerKnock, knockWish } from './knockon.js'; // knock-on effects: what a change does to the parts around it
 import { KNOWHOW } from './knowhow.js';
 import { flexWish, flexAnswer, tidyWords, unreadWords, customFor, maskSpoken } from './flex.js'; // free design: any colour on any part, inlays, stones, figures, printed texts
-import { plainWish, followUp, lastOf, physicsNo, unclear, plainAnswer, currencyIn, nextSteps, stripScript, hasScript } from './plain.js'; // plain words: everyday requests, follow-ups, unclear messages, next steps
+import { plainWish, followUp, lastOf, physicsNo, unclear, plainAnswer, currencyIn, nextSteps, stripScript, hasScript, numberWords } from './plain.js'; // plain words: everyday requests, follow-ups, unclear messages, next steps
 import { FLEX_LABELS, flexValue, detailsDiff, TINT_FIELDS, TEXT_IDS, FIGURE_IDS, readDetails, writeDetails, readTexts, writeTexts } from './details.js';
 import { cleanPath } from './figures.js';
 import { coloursIn as figureColour } from './colours.js';
@@ -1590,13 +1590,21 @@ export function guidedReply({ brief, current, history, state }) {
  * The offline reader. Drawings: a sentence never puts a new drawing on the watch; it makes candidates, and the client's
  * next words (or a tap on a card) choose one.
  */
+const OWN_PICTURE = /\b(?:my|our) (?:own |daughter.?s |son.?s |wife.?s |husband.?s |kids?.?s? |child.?s |children.?s |company.?s? |family.?s? |father.?s |mother.?s )?(?:drawing|picture|photo|logo|sketch|painting|crest|artwork|emblem)\b/;
 export function sketch(request) {
-  const out = sketchRead(request), current = request.current ?? null;
+  // numbers said in words before a unit are numbers ("forty millimetres wide"), read by every reader below
+  if (typeof request?.brief === 'string' && numberWords(request.brief.toLowerCase()) !== request.brief.toLowerCase()) request = { ...request, brief: request.brief.replace(/\b(?:twenty|thirty|fou?rty|fifty|sixty)\b[^.,;]{0,40}?(?:mm|millimet(?:re|er)s?|mil\b|cm|centimet(?:re|er)s?)/gi, (m) => numberWords(m.toLowerCase())) };
+  let out = sketchRead(request); const current = request.current ?? null;
+  // "a W on the front", "an anchor on the crown": a thing and a place with no verb is a wish to put it there
+  if (current && typeof request.brief === 'string' && /^(?:an?|one|two|three|some|my|our)\s+\S.{0,60}\s(?:on|at|above|below|under|around|across)\s+(?:the|my|\d)/i.test(request.brief.trim()) && !isQuestion(request.brief.toLowerCase())) {
+    const idle = (o) => !o || !(o.options ?? []).length && !o.ask || (o.inPlace && o.options?.[0]?.design && Object.keys(normalize(o.options[0].design)).every((k) => k === 'customWork' || k === 'details' || JSON.stringify(normalize(o.options[0].design)[k]) === JSON.stringify(normalize(current)[k])) && readDetails(normalize(o.options[0].design).details).filter((m) => m.kind !== 'custom').length === readDetails(normalize(current).details).filter((m) => m.kind !== 'custom').length);
+    if (idle(out) && !OWN_PICTURE.test(request.brief.toLowerCase())) { const again = sketchRead({ ...request, brief: `put ${request.brief.trim()}` }); if (again && !idle(again)) out = again; }
+  }
   const st = out.state && typeof out.state === 'object' ? out.state : null;
   if (out.ask?.kind === 'drawing' || out.placed || out.cleared) return out; // already a drawing turn
   const said = tidyWords(request.brief).words;
   let c = confirmDrawings(out, current, said);
-  const noted = () => { const a = normalize(out.options[0].design), b = normalize(current); const ch = Object.keys(a).filter((k) => JSON.stringify(a[k]) !== JSON.stringify(b[k])); return ch.length > 0 && !out.kept && ch.every((k) => k === 'customWork' || (k === 'details' && readDetails(a.details).filter((m) => m.kind !== 'custom').length === readDetails(b.details).filter((m) => m.kind !== 'custom').length)); };
+  const noted = () => { const a = normalize(out.options[0].design), b = normalize(current); const ch = Object.keys(a).filter((k) => JSON.stringify(a[k]) !== JSON.stringify(b[k])); return ch.length > 0 && !out.kept && ch.every((k) => k === 'customWork' || (k === 'details' && JSON.stringify(readDetails(a.details).filter((m) => m.kind !== 'custom')) === JSON.stringify(readDetails(b.details).filter((m) => m.kind !== 'custom')))); };
   if (c === out && current && !out.ask && !isQuestion(said.toLowerCase()) && (!(out.options ?? []).length || (out.inPlace && out.options[0]?.design && noted()))) {
     // a sentence that only names a subject ("lion face", "a wolf howling at the moon"), or puts one the library lacks on a part ("a tiger on the dial"), asks for a drawing of it
     const low = said.toLowerCase(), on = low.match(/\bon (?:the |my )?(dial|face|back|case ?back|bezel|rotor)\b/);
@@ -1608,6 +1616,10 @@ export function sketch(request) {
       c = offerDrawings({ seed, rest: normalize(current), current: normalize(current), words: said, inexact: fig.exact ? false : fig.said, ...placeHints(said) });
       if (!c.options.length) c = out;
     }
+  }
+  // their own drawing, photo or logo cannot be read from words: said plainly, with the way to bring it, and never left as a labelled note
+  if (c === out && current && !isQuestion(said.toLowerCase()) && OWN_PICTURE.test(said.toLowerCase()) && (!(out.options ?? []).length || (out.inPlace && out.options[0]?.design && noted()))) {
+    return { ...out, message: 'I cannot see your own picture from words. Upload it with the picture button next to the message box, or in Personalise under “Drawings”, and I will place it exactly as it is; you can then move and size it. Your watch is unchanged.', short: undefined, detail: '', options: [], inPlace: false, applied: '', suggestions: ['Show me my drawings', 'A lion on the dial'] };
   }
   if (c === out) return out;
   const state = { ...(st ?? {}), ...(c.ask && { ask: c.ask }), ...(c.waiting && { waiting: c.waiting }) };

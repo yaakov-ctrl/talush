@@ -193,7 +193,7 @@ function demoBackend() {
     settle(db);
     if (!disk) { memory = db; return; }
     // The example watchmakers are added afresh on every load, so they take no room in the browser's storage.
-    try { disk.setItem(KEY, JSON.stringify({ ...db, users: db.users.filter((u) => !u.seed) })); } catch {
+    try { disk.setItem(KEY, JSON.stringify({ ...db, users: db.users.filter((u) => !u.seed), gallery: (db.gallery ?? []).filter((g) => !g.example) })); } catch { // (the example gallery designs are seeded afresh too)
       throw new Error('This browser’s storage is full, so that could not be kept in the demo.');
     }
   };

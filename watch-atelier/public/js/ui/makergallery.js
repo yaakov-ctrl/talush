@@ -97,7 +97,7 @@ export async function drawPiece(ctx) {
   ctx.root.replaceChildren(back,
     el('article', { class: 'mg-piece' },
       el('div', { class: 'mg-piece-pics' }, picture(p, 'mg-pic--large'),
-        (p.photos.length > 1 || (p.photos.length && p.design)) && el('div', { class: 'mg-piece-more' }, p.photos.slice(1).map((ph) => el('span', { class: 'mg-pic' }, el('img', { src: ph.url, alt: `${p.title}, another view`, loading: 'lazy' }))),
+        (p.photos.length > 1 || (p.photos.length > 0 && Boolean(p.design))) && el('div', { class: 'mg-piece-more' }, p.photos.slice(1).map((ph) => el('span', { class: 'mg-pic' }, el('img', { src: ph.url, alt: `${p.title}, another view`, loading: 'lazy' }))),
           p.photos.length > 0 && p.design && el('span', { class: 'mg-pic mg-pic--drawn', role: 'img', 'aria-label': 'The design, drawn' }, svg(renderTop(normalize(p.design)), 'mg-art')))),
       el('div', { class: 'mg-piece-words' },
         el('p', { class: 'eyebrow' }, p.design ? 'A watchmaker’s design' : 'A watch this watchmaker made'), el('h2', {}, p.title),

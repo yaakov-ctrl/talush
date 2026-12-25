@@ -1139,7 +1139,12 @@ export function sceneSignature(design, options = { texSize: 1024, motion: false 
     if (!o.geometry.boundingBox) o.geometry.computeBoundingBox();
     box.copy(o.geometry.boundingBox).applyMatrix4(o.matrixWorld);
     const mats = [].concat(o.material).map((m) => (m ? `${m.color ? m.color.getHexString() : ''}/${r(m.metalness ?? 0)}/${r(m.roughness ?? 0)}/${m.emissive ? m.emissive.getHexString() : ''}/${r(m.opacity ?? 1)}${m.normalMap && m.normalScale ? `n${r(m.normalScale.x)}` : ''}/${['map', 'normalMap', 'roughnessMap', 'metalnessMap', 'emissiveMap', 'alphaMap', 'bumpMap', 'clearcoatNormalMap'].map((k) => (m[k] ? `${k[0]}${m[k].image?.paintHash ?? ''}@${r(m[k].repeat.x)}x${r(m[k].repeat.y)}r${r(m[k].rotation)}` : '')).join('')}/${r(m.clearcoat ?? 0)}/${r(m.transmission ?? 0)}/${m.userData?.detail ?? ''}` : '')).join('+');
-    lines.push(`${partOf(o) ?? ''}|${o.userData.detail ?? ''}|${o.geometry.attributes.position.count}|${o.isInstancedMesh ? o.count : 1}|${[box.min.x, box.min.y, box.min.z, box.max.x, box.max.y, box.max.z].map(r).join(',')}|${mats}`);
+    // where every corner is, in one number: a part merged into a larger body (a crown in the case metal) still shows when it changes size
+    const at = o.geometry.attributes.position.array; let sum = 0;
+    for (let i = 0; i < at.length; i += 3) sum += Math.abs(at[i]) + 2 * Math.abs(at[i + 1]) + 3 * Math.abs(at[i + 2]);
+    let spread = 0;
+    if (o.isInstancedMesh && o.instanceMatrix) { const m = o.instanceMatrix.array; for (let i = 0; i < o.count * 16; i++) spread += Math.abs(m[i]) * ((i % 16) + 1); }
+    lines.push(`${partOf(o) ?? ''}|${o.userData.detail ?? ''}|${o.geometry.attributes.position.count}|${o.isInstancedMesh ? o.count : 1}|${[box.min.x, box.min.y, box.min.z, box.max.x, box.max.y, box.max.z].map(r).join(',')}|c${Math.round(sum * 4) / 4}${spread ? `i${Math.round(spread * 4) / 4}` : ''}|${mats}`);
   });
   watch.dispose();
   return lines.sort();
