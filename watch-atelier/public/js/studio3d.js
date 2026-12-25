@@ -12,12 +12,14 @@
 import * as THREE from '../vendor/three.module.js';
 
 /**
- * Why a light studio: the photographs on the home page are shot in a white tent, so steel reads as
- * bright satin with soft gradients, not as a dark mirror. The room is drawn with light only: a pale
- * dome (bright overhead, warm floor bounce), one large soft key at the upper left, rim strips, and a
- * few narrow dark cards so polished edges keep a line of contrast.
+ * The room the watch is photographed in, drawn with light only. It is a product photographer's set, not an even
+ * white tent: a mid-grey room (so polished metal has something dark to reflect and keeps its own colour), a pale
+ * backdrop behind the watch (the bright line along every flank), and separate lamps with clean edges: a large
+ * softbox upper left, a bank overhead, a tall strip at the right, a low reflector card, kickers behind. A mirror
+ * surface shows them as crisp bands with dark between, which is what makes metal read as metal; a matt surface
+ * (dial, strap) receives the same amount of light as before, so colours stay where the drawing has them.
  */
-export function lightStudio(renderer) {
+export function lightStudio(renderer, { size = 512 } = {}) {
   const scene = new THREE.Scene();
   const dome = new THREE.Mesh(new THREE.SphereGeometry(60, 64, 32), new THREE.ShaderMaterial({
     side: THREE.BackSide,
@@ -25,22 +27,20 @@ export function lightStudio(renderer) {
     fragmentShader: `varying vec3 vP;
       void main(){
         vec3 d = normalize(vP);
-        // the room: bright overhead and behind (the white backdrop), a warm bounce from the light floor
-        float v = mix(0.5, 0.78, smoothstep(-1.0, 0.0, d.y));
-        v = mix(v, 1.15, smoothstep(0.0, 0.9, d.y));
-        // the camera's side of the room is dim, as in any studio: what faces the lens (dial, crystal, a
-        // black bezel) keeps its depth. Only the tent wall at the upper left glows there, falling away to
-        // the lower right, so a polished face turned to the lens runs from white into its own colour.
-        float front = smoothstep(0.0, 0.75, d.z);
-        float glow = smoothstep(-0.35, 1.0, -0.62 * d.x + 0.78 * d.y);
-        float tent = mix(0.2, 1.5, glow * glow);
-        v = mix(v, tent, front * 0.9);
-        // away from the lens the walls are not even: lighter on the lamp's side, and a darker band low down
-        // (the edge of the table), so a polished flank shows a light half and a deep half instead of one flat tone
-        float sides = 1.0 - front;
-        v *= mix(1.0, mix(1.12, 0.62, smoothstep(-0.7, 0.8, d.x)), sides * (1.0 - smoothstep(0.35, 0.8, d.y)));
-        v *= 1.0 - 0.5 * sides * smoothstep(0.02, -0.16, d.y) * (1.0 - smoothstep(-0.42, -0.7, d.y));
-        vec3 warm = mix(vec3(1.0, 0.98, 0.95), vec3(1.0, 0.995, 0.985), smoothstep(-0.2, 0.6, d.y));
+        // the room: a dim floor, grey walls, a lighter ceiling
+        float v = mix(0.16, 0.26, smoothstep(-1.0, -0.05, d.y));
+        v = mix(v, 0.5, smoothstep(0.0, 0.9, d.y));
+        // behind the watch stands the pale backdrop, lit from above: brightest high up, falling off to the floor
+        float back = smoothstep(0.1, -0.55, d.z);
+        v = mix(v, mix(0.5, 1.5, smoothstep(-0.5, 0.7, d.y)), back * 0.85);
+        // the camera's side: a faint wash from the upper left (light spilling from the key), so a flat polished
+        // face or the glass turned to the lens carries a slow gradient instead of a flat grey
+        float front = smoothstep(0.1, 0.8, d.z);
+        float wash = smoothstep(-0.6, 0.9, -0.6 * d.x + 0.7 * d.y);
+        v = mix(v, mix(0.2, 0.8, wash * wash), front * 0.85);
+        // the table edge: a dark band just under the horizon at the sides
+        v *= 1.0 - 0.45 * (1.0 - front) * (1.0 - back) * smoothstep(0.04, -0.12, d.y) * (1.0 - smoothstep(-0.35, -0.6, d.y));
+        vec3 warm = mix(vec3(1.0, 0.97, 0.93), vec3(1.0, 0.99, 0.975), smoothstep(-0.2, 0.6, d.y));
         gl_FragColor = vec4(v * warm, 1.0);
       }`,
   }));
@@ -60,20 +60,22 @@ export function lightStudio(renderer) {
     m.rotateZ(roll);
     scene.add(m);
   };
-  panel([-0.8, 0.6, 0.5], 28, 22, 4.2, '#fff7ea', 0.34);      // key: a large softbox, upper left
-  panel([0.05, 1, 0.2], 34, 16, 3.0, '#fffaf2', 0.45);        // overhead bank
-  panel([0.95, 0.18, 0.28], 6, 36, 3.0, '#fff1dc', 0.35);     // rim strip, right
-  panel([-1, -0.05, -0.1], 5, 32, 2.2, '#f6f8ff', 0.4);       // cool kicker, left
-  panel([0.3, -0.9, 0.4], 30, 10, 1.3, '#ffe9cf', 0.5);       // bounce from the floor
-  panel([0.5, 0.55, 0.7], 4, 18, 1.8, '#ffffff', 0.4, -0.7);  // a thin accent that travels along a bevel
-  panel([-0.55, 0.5, -0.65], 20, 16, 3.0, '#fff4e2', 0.35);   // for the caseback
-  panel([0.75, -0.15, -0.65], 9, 30, 2.3, '#f1f5ff', 0.35);
-  // dark cards: narrow, so they draw a line along a polished edge without turning the metal black
-  panel([0.66, -0.36, 0.66], 5, 13, 0.05, '#20201e', 0.45);
-  panel([-0.93, 0.06, 0.36], 2.4, 20, 0.05, '#20201e', 0.45);
-  panel([0.9, -0.02, -0.12], 3, 22, 0.05, '#20201e', 0.45);
+  panel([-0.72, 0.56, 0.52], 27, 21, 5.6, '#fff6e8', 0.12);    // key: a large softbox, upper left, with a clean edge
+  panel([0.08, 1, 0.22], 34, 15, 3.6, '#fffaf2', 0.2);         // overhead bank
+  panel([0.93, 0.2, 0.36], 5, 36, 5.4, '#fff1dc', 0.16);       // tall strip, right: the long line down a polished flank
+  panel([-1, -0.02, -0.12], 5, 32, 3.4, '#f4f7ff', 0.25);      // cool kicker, left
+  panel([0.22, -0.82, 0.55], 30, 10, 1.9, '#ffe6c8', 0.3);     // reflector card, low in front
+  panel([-0.42, -0.34, 0.84], 24, 18, 1.15, '#fffaf3', 0.5);   // a white card low at the left of the lens: what a dial or a flat polished face turned to the camera reflects
+  panel([0.46, 0.6, 0.72], 3.2, 18, 3.2, '#ffffff', 0.25, -0.7); // a thin accent that travels along a bevel
+  panel([-0.55, 0.5, -0.65], 20, 16, 3.4, '#fff4e2', 0.3);     // behind, left: rim light
+  panel([0.75, -0.15, -0.65], 9, 30, 2.8, '#f1f5ff', 0.3);     // behind, right
+  // black cards: the dark lines that give polished metal its drawing
+  panel([0.2, 0.42, 0.9], 6, 5, 0.02, '#141412', 0.45);        // the camera itself and its hood
+  panel([0.7, -0.4, 0.62], 6, 14, 0.03, '#181816', 0.4);
+  panel([-0.94, 0.08, 0.34], 2.6, 22, 0.03, '#181816', 0.4);
+  panel([0.9, -0.02, -0.1], 3, 22, 0.03, '#181816', 0.4);
   const pmrem = new THREE.PMREMGenerator(renderer);
-  const target = pmrem.fromScene(scene, 0.014, 1, 100);
+  const target = pmrem.fromScene(scene, 0.006, 1, 100, { size }); // `size`: 512 keeps the lamps' edges clean in a mirror; 256 on a weak device
   pmrem.dispose();
   scene.traverse((o) => { o.geometry?.dispose(); o.material?.dispose(); });
   return target;
@@ -85,10 +87,10 @@ export function lightStudio(renderer) {
 const LEVEL = 0.62;
 export const TONE = { mapping: THREE.ACESFilmicToneMapping, exposure: 0.93 / LEVEL };
 
-/** How strongly the lamps of the scene are set beside the tent (the tent now carries most of the light). */
+/** How strongly the lamps of the scene are set beside the room (the room's own lamps carry most of the light). */
 export const LAMPS = { key: 1.15 * LEVEL, rim: 0.14 * LEVEL, fill: 0.3 * LEVEL, envIntensity: LEVEL };
 /** How much of the glow round the brightest glints is kept: on a light ground a strong glow reads as a smudge, not as light. */
-export const GLOW = 0.2;
+export const GLOW = 0.1; // (the lamps now have clean edges and real contrast: the picture needs less glow to read as bright)
 
 /** The angles of the photographs: named views beside 'front', 'angle', 'side' and 'back'. */
 export const PHOTO_VIEWS = {

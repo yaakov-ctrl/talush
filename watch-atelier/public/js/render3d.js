@@ -173,16 +173,16 @@ function hideMaps(kind, fine = false) {
         }
         const gap = d2 - d1, i = (y * W + px) * 4;
         // a domed crown falling into a soft crease, with a wrinkle or two across the big scales
-        const crown = smooth(clamp(gap / 0.34, 0, 1)) ** 0.75;
+        const crown = smooth(clamp(gap / 0.24, 0, 1)) ** 0.75; // (a fine crease: the scales lie close)
         const dome = 1 - 0.3 * Math.min(1, d1 * d1);
         const fold = best.p > 0.6 ? 0.05 * Math.sin((y - best.y) / best.ay * 5.2 + best.tone * 9) * Math.exp(-(((px - best.x) / best.ax) ** 2) * 2) : 0;
         const pore = (grain[y * W + px] - 0.5) * 0.07 + (grain[(y >> 1) * W + (px >> 1)] - 0.5) * 0.06 + (fine ? (grain[(y >> 2) * W + (px >> 2)] - 0.5) * 0.05 : 0);
         const v = clamp(0.1 + 0.8 * crown * dome + (fold + pore) * crown, 0, 1);
         hi.data[i] = hi.data[i + 1] = hi.data[i + 2] = v * 255; hi.data[i + 3] = 255;
         // dye pools dark in the creases; the crowns are burnished a shade lighter, each scale its own
-        const c = lerp(0.36, 0.86 + best.tone * 0.14 + (dome - 0.85) * 0.5, crown) * 255;
+        const c = lerp(0.5, 0.88 + best.tone * 0.12 + (dome - 0.85) * 0.5, crown) * 255;
         ti.data[i] = ti.data[i + 1] = ti.data[i + 2] = clamp(c, 0, 255); ti.data[i + 3] = 255;
-        const q = lerp(0.78, 0.5 + pore * 1.2, crown) * 255;
+        const q = lerp(0.8, 0.4 + pore * 1.2, crown) * 255;
         ri.data[i] = ri.data[i + 1] = ri.data[i + 2] = q; ri.data[i + 3] = 255;
       }
     }
@@ -2902,17 +2902,37 @@ function buildWatch(design, { texSize = 2048, motion = true } = {}) {
 
 /* ───────────────────────── strap ───────────────────────── */
 
-/** The strap's line on one side of the case: a wrist-shaped arc leaving from between the lugs. */
-function wristPath(yStart, z0, length, sign, wrist) {
-  const R = (wrist * 10) / TAU; // circumference in cm to radius in mm
-  const n = 240, pts = [];
+/**
+ * How tightly the band turns round the side of the wrist, as a radius in mm: the one that makes the closed band
+ * (both halves and the head between them) as long round as the wrist it is made for. Both halves share it, so they
+ * meet at one depth under the wrist whatever their own starting points.
+ */
+function wristTurn(perimeter, starts) {
+  const y0 = (starts[0] + starts[1]) / 2, want = perimeter / 2 - y0;
+  const run = (r) => { // the length of one half that leaves at y0, turns at radius r, and runs back under the wrist to the middle
+    let y = y0, th = -0.16, s = 0;
+    const ds = 0.25;
+    while (th > -Math.PI && s < 400) { th = Math.max(-Math.PI, th - (smooth(clamp((s - 1) / 7, 0, 1)) / r) * ds); y += Math.cos(th) * ds; s += ds; }
+    return s + Math.max(0, y);
+  };
+  let lo = 9, hi = 45;
+  for (let i = 0; i < 24; i++) { const mid = (lo + hi) / 2; if (run(mid) < want) lo = mid; else hi = mid; }
+  return (lo + hi) / 2;
+}
+
+/**
+ * The strap's line on one side of the case: it leaves from between the lugs, turns down round the side of the wrist
+ * at radius `turn`, and runs flat along the underside to the middle, where the two halves meet.
+ */
+function wristPath(yStart, z0, length, sign, turn) {
+  const n = 320, pts = [];
   let y = yStart, z = z0, th = -0.16, meets = length;
   const ds = length / n;
   for (let i = 0; i <= n; i++) {
     pts.push({ y: y * sign, z, th });
     // once turned right round, the band runs flat along the underside of the wrist
-    const k = th <= -Math.PI ? 0 : lerp(1 / (R * 2.3), 1 / (R * 0.82), smooth(clamp((i * ds - 8) / 28, 0, 1)));
-    y += Math.cos(th) * ds; z += Math.sin(th) * ds; th = Math.max(-Math.PI, th - k * ds);
+    const k = th <= -Math.PI ? 0 : smooth(clamp((i * ds - 1) / 7, 0, 1)) / turn;
+    th = Math.max(-Math.PI, th - k * ds); y += Math.cos(th) * ds; z += Math.sin(th) * ds;
     if (y <= 0.6 && th < -Math.PI / 2) meets = Math.min(meets, i * ds);
   }
   const at = (s) => {
@@ -3191,7 +3211,11 @@ function buildStrap({ d, root, kit, bag, lw, B, lug, zStrap, bars, extra: reach 
   sides.forEach((side, i) => {
     side.start = wire ? bars[i].y : i === 0 && startTop != null ? startTop + (metalBand ? 0.2 : 1.9) : y0 + reach[i]; // with a crown at 12 the strap end sits beyond the crown
     side.lug = lug + reach[i];
-    side.path = wristPath(side.start, wire ? bars[i].z : zStrap, circumference * 0.75, side.sign, d.wrist);
+  });
+  // the closed band is as long round as the wrist: both halves turn at the radius that makes it so
+  const turn = wristTurn(circumference, sides.map((side) => side.start));
+  sides.forEach((side, i) => {
+    side.path = wristPath(side.start, wire ? bars[i].z : zStrap, circumference * 0.75, side.sign, turn);
     // a metal band closes exactly; a leather tail may run a little past the buckle side
     side.length = metalBand ? side.path.meets : side.length;
   });
@@ -3207,6 +3231,8 @@ function buildStrap({ d, root, kit, bag, lw, B, lug, zStrap, bars, extra: reach 
   // sample points the framing should keep in the picture: most of each half
   const sample = (shares) => sides.flatMap((side) => shares.flatMap((share) => [-lw, lw].map((x) => { const f = side.path.at(side.length * share); return new Vector3(x, f.p.y, f.p.z); })));
   const extent = { near: sample([0.2, 0.3]), loop: sample([0.36, 0.55, 0.75, 1]) };
+  // the whole band, its outside face included: what the interactive view keeps in the picture
+  extent.whole = sides.flatMap((side) => Array.from({ length: 21 }, (_, i) => side.path.at(side.length * (i / 20))).flatMap((f) => [-lw - 1.5, lw + 1.5].map((x) => new Vector3(x, f.p.y, f.p.z).addScaledVector(f.N, 4))));
   const taperTo = buckleWidthOf(d) / d.lugWidth; // buckle and clasp: a strap ends at the width the buckle is made to
   const width = (s, len) => (d.strap === 'nato' ? lw * 2 - 0.15 : lerp(lw * 2 - 0.15, lw * 2 * taperTo, smooth(clamp(s / (len * 0.8), 0, 1))));
 
@@ -3272,6 +3298,7 @@ function buildStrap({ d, root, kit, bag, lw, B, lug, zStrap, bars, extra: reach 
     for (const g of shared.values()) g.dispose();
     // clasp where the two halves meet behind the wrist
     extent.clasp = asPart('buckle', () => buildClasp({ d, root, kit, last: sides[1], width: width(sides[1].length, sides[1].length) })); // buckle and clasp
+    extent.clasp.half = buckleWidthOf(d) / 2 + 3.2;
     return extent;
   }
 
@@ -3302,8 +3329,8 @@ function buildStrap({ d, root, kit, bag, lw, B, lug, zStrap, bars, extra: reach 
     section = () => ({ w: lw * 2 - 0.2, t: 1.35, pad: 0 });
   } else {
     const spec = {
-      calf: { height: () => cached('pebble', () => pebbleHeight()), repeat: [lw / 5, 1 / 10], depth: 2.6, roughness: 0.56, clearcoat: 0.08, floor: '#8a8a8a' },
-      cordovan: { height: () => cached('pebble', () => pebbleHeight()), repeat: [lw / 5, 1 / 10], depth: 0.6, roughness: 0.3, clearcoat: 0.8, floor: '#ddd' },
+      calf: { height: () => cached('pebble', () => pebbleHeight()), repeat: [lw / 5, 1 / 10], depth: 1.7, roughness: 0.5, clearcoat: 0.1, floor: '#a6a6a6' }, // (a fine, even grain: deep pebbles read as noise at a distance)
+      cordovan: { height: () => cached('pebble', () => pebbleHeight()), repeat: [lw / 5, 1 / 10], depth: 0.35, roughness: 0.3, clearcoat: 0.8, floor: '#ddd' },
       ostrich: { height: () => cached('ostrich', ostrichHeight), repeat: [lw / 8, 1 / 16], depth: 3.4, roughness: 0.5, clearcoat: 0.1, floor: '#909090' },
       suede: { height: speckCanvas, repeat: [lw / 3, 1 / 6], depth: 1.4, roughness: 0.95, clearcoat: 0, floor: '#999' },
     }[kind] ?? { height: () => cached('pebble', () => pebbleHeight()), repeat: [lw / 5, 1 / 10], depth: 2, roughness: 0.5, clearcoat: 0.1, floor: '#888' };
@@ -3313,9 +3340,9 @@ function buildStrap({ d, root, kit, bag, lw, B, lug, zStrap, bars, extra: reach 
       const hide = hideMaps(kind, fine), repeat = [1, 1 / (lw * 6)];
       mat = kit.physical({
         color, map: texture(bag, hide.tint, { srgb: true, repeat }), metalness: 0, envMapIntensity: 1.1,
-        normalMap: texture(bag, cached(`hide-n-${kind}-${fine}`, () => normalsFrom(hide.height, (kind === 'alligator' ? 4.2 : 3.2) * (fine ? 2 : 1))), { repeat }), normalScale: new Vector2(1.2, 1.2),
+        normalMap: texture(bag, cached(`hide-n-${kind}-${fine}`, () => normalsFrom(hide.height, (kind === 'alligator' ? 3.4 : 3.0) * (fine ? 2 : 1))), { repeat }), normalScale: new Vector2(0.9, 0.9),
         roughness: kind === 'alligator' ? 1 : 0.72, roughnessMap: texture(bag, hide.rough, { repeat }),
-        clearcoat: kind === 'alligator' ? 0.1 : 0.35, clearcoatRoughness: 0.4,
+        clearcoat: kind === 'alligator' ? 0.22 : 0.35, clearcoatRoughness: 0.35,
         sheen: 0.55, sheenRoughness: 0.5, sheenColor: sheenTone,
       });
     } else {
@@ -3426,6 +3453,7 @@ function buildStrap({ d, root, kit, bag, lw, B, lug, zStrap, bars, extra: reach 
     }
   }
   extent.clasp = asPart('buckle', () => buildBuckle({ d, root, kit, twelve, six, section, usual: hardware })); // buckle and clasp
+  extent.clasp.half = buckleWidthOf(d) / 2 + 3.2; // how far it reaches to each side, for the opening pose
   return extent;
 }
 
@@ -3454,6 +3482,95 @@ function backdropShadow(meta) {
   m.position.set(3.2, -4.2, meta.zBack - 16);
   m.renderOrder = -1;
   return m;
+}
+
+/**
+ * The soft shadow a standing watch leaves on the table: the model is looked at once from underneath, each point
+ * weighted by how near it is to the table, and that picture is blurred twice (close and dark where the band
+ * touches, wide and faint for the shadow the lamp throws). It is made again only when the watch changes.
+ */
+function createGround(renderer) {
+  const SIZE = 256;
+  const target = (depth) => new THREE.WebGLRenderTarget(SIZE, SIZE, { depthBuffer: depth });
+  const shot = target(true), close = target(false), wide = target(false), spare = target(false);
+  const eye = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.1, 200);
+  const height = new THREE.ShaderMaterial({
+    side: THREE.DoubleSide, uniforms: { uY: { value: 0 }, uReach: { value: 45 } },
+    vertexShader: `#include <common>
+      uniform float uY; varying float vH;
+      void main(){
+        #include <begin_vertex>
+        #include <project_vertex>
+        vec4 wp = vec4(transformed, 1.0);
+        #ifdef USE_INSTANCING
+          wp = instanceMatrix * wp;
+        #endif
+        vH = (modelMatrix * wp).y - uY;
+      }`,
+    fragmentShader: 'uniform float uReach; varying float vH; void main(){ float k = clamp(1.0 - vH / uReach, 0.0, 1.0); gl_FragColor = vec4(vec3(k * k), 1.0); }',
+  });
+  const blur = new THREE.ShaderMaterial({
+    depthTest: false, depthWrite: false, uniforms: { tColor: { value: null }, uStep: { value: new Vector2() } },
+    vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }',
+    fragmentShader: `uniform sampler2D tColor; uniform vec2 uStep; varying vec2 vUv;
+      void main(){
+        float c = texture2D(tColor, vUv).r * 0.19648;
+        c += (texture2D(tColor, vUv + uStep * 1.4117).r + texture2D(tColor, vUv - uStep * 1.4117).r) * 0.29690;
+        c += (texture2D(tColor, vUv + uStep * 3.2941).r + texture2D(tColor, vUv - uStep * 3.2941).r) * 0.09447;
+        c += (texture2D(tColor, vUv + uStep * 5.1765).r + texture2D(tColor, vUv - uStep * 5.1765).r) * 0.01038;
+        gl_FragColor = vec4(vec3(c), 1.0);
+      }`,
+  });
+  const quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), blur), flat = new THREE.Scene(), ortho = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+  quad.frustumCulled = false; flat.add(quad);
+  const material = new THREE.ShaderMaterial({
+    transparent: true, depthWrite: false, toneMapped: false, side: THREE.FrontSide,
+    uniforms: { tClose: { value: close.texture }, tWide: { value: wide.texture }, uBake: { value: new THREE.Matrix4() }, uCast: { value: new Vector3() }, uOpacity: { value: 1 } },
+    vertexShader: `uniform mat4 uBake; uniform vec3 uCast; varying vec2 vUv, vFar;
+      void main(){
+        vUv = (uBake * vec4(position, 1.0)).xy * 0.5 + 0.5;
+        vFar = ((uBake * vec4(position - uCast, 1.0)).xy * 0.5) / 1.45 + 0.5;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }`,
+    fragmentShader: `uniform sampler2D tClose, tWide; uniform float uOpacity; varying vec2 vUv, vFar;
+      float inside(vec2 uv){ vec2 e = smoothstep(vec2(0.0), vec2(0.08), uv) * smoothstep(vec2(0.0), vec2(0.08), 1.0 - uv); return e.x * e.y; }
+      void main(){
+        float touch = texture2D(tClose, vUv).r * inside(vUv);
+        float thrown = texture2D(tWide, vFar).r * inside(vFar);
+        float a = clamp(touch * touch * 1.5 + thrown * 0.5, 0.0, 0.78) * uOpacity;
+        gl_FragColor = vec4(0.006, 0.005, 0.004, a); // (near black: on a dark stage a lighter shadow would glow)
+      }`,
+  });
+  const mesh_ = new THREE.Mesh(new THREE.BufferGeometry(), material);
+  mesh_.frustumCulled = false; mesh_.renderOrder = -1; mesh_.userData.glow = true; // (never picked, never framed)
+  mesh_.raycast = () => {};
+  const run = (from, to, dx, dy) => { blur.uniforms.tColor.value = from.texture; blur.uniforms.uStep.value.set(dx / SIZE, dy / SIZE); renderer.setRenderTarget(to); renderer.render(flat, ortho); };
+  return {
+    mesh: mesh_, material,
+    /** Look at `root` (standing in `scene`, unturned) from under the table and keep its shadow. `box`: its bounds in the scene. */
+    bake(scene, box) {
+      const y = box.min.y - 0.15, cx = (box.min.x + box.max.x) / 2, cz = (box.min.z + box.max.z) / 2;
+      const half = Math.max(box.max.x - box.min.x, box.max.z - box.min.z) / 2 + 42;
+      Object.assign(eye, { left: -half, right: half, top: half, bottom: -half });
+      eye.position.set(cx, y - 1, cz); eye.up.set(0, 0, -1); eye.lookAt(cx, y + 1, cz);
+      eye.updateProjectionMatrix(); eye.updateMatrixWorld(true);
+      height.uniforms.uY.value = y;
+      const keep = { target: renderer.getRenderTarget(), shadows: renderer.shadowMap.autoUpdate, override: scene.overrideMaterial, planes: renderer.clippingPlanes, color: renderer.getClearColor(new Color()), alpha: renderer.getClearAlpha(), hidden: mesh_.visible };
+      renderer.shadowMap.autoUpdate = false; renderer.clippingPlanes = []; scene.overrideMaterial = height; mesh_.visible = false;
+      renderer.setRenderTarget(shot); renderer.setClearColor(0x000000, 1); renderer.clear(); renderer.render(scene, eye);
+      scene.overrideMaterial = keep.override; mesh_.visible = keep.hidden;
+      run(shot, spare, 1.1, 0); run(spare, close, 0, 1.1);          // where the band touches
+      run(close, spare, 3.2, 0); run(spare, wide, 0, 3.2);          // the shadow the lamp throws: wider and softer
+      run(wide, spare, 3.2, 0); run(spare, wide, 0, 3.2);
+      renderer.setRenderTarget(keep.target); renderer.setClearColor(keep.color, keep.alpha); renderer.shadowMap.autoUpdate = keep.shadows; renderer.clippingPlanes = keep.planes;
+      material.uniforms.uBake.value.multiplyMatrices(eye.projectionMatrix, eye.matrixWorldInverse);
+      const reach = half * 1.5, g = mesh_.geometry;
+      g.setAttribute('position', new THREE.Float32BufferAttribute([cx - reach, y, cz - reach, cx - reach, y, cz + reach, cx + reach, y, cz + reach, cx + reach, y, cz - reach], 3));
+      g.setIndex([0, 1, 2, 0, 2, 3]);
+      return y;
+    },
+    dispose() { for (const t of [shot, close, wide, spare]) t.dispose(); for (const m of [height, blur, material]) m.dispose(); quad.geometry.dispose(); mesh_.geometry.dispose(); },
+  };
 }
 
 /**
@@ -3500,7 +3617,7 @@ function createPost(renderer) {
     uniform sampler2D tColor; uniform vec2 uPx; varying vec2 vUv;
     void main(){
       vec3 c = vec3(0.0);
-      for (int i = 0; i < 4; i++) { vec2 o = vec2(i == 0 || i == 2 ? -1.0 : 1.0, i < 2 ? -1.0 : 1.0) * uPx; vec3 s = min(texture2D(tColor, vUv + o).rgb, vec3(24.0)); c += s * smoothstep(5.0, 14.0, max(s.r, max(s.g, s.b))); }
+      for (int i = 0; i < 4; i++) { vec2 o = vec2(i == 0 || i == 2 ? -1.0 : 1.0, i < 2 ? -1.0 : 1.0) * uPx; vec3 s = min(texture2D(tColor, vUv + o).rgb, vec3(24.0)); c += s * smoothstep(7.0, 18.0, max(s.r, max(s.g, s.b))); }
       gl_FragColor = vec4(c * 0.25, 1.0);
     }`, { tColor: { value: hdr.texture }, uPx: { value: new Vector2() } });
   const blur = pass(`
@@ -3522,7 +3639,7 @@ function createPost(renderer) {
       float shade = mix(0.35, 1.0, o.x) * mix(0.3, 1.0, o.y);
       // bright metal keeps a little of its own bounce inside a crease
       vec3 lit = c.rgb * mix(shade, 1.0, 0.12 * clamp(max(c.r, max(c.g, c.b)) - 1.0, 0.0, 1.0));
-      vec3 glow = (texture2D(tGlow, vUv).rgb * 0.16 + texture2D(tWide, vUv).rgb * 0.1) * ${STUDIO_GLOW.toFixed(3)}; // studio light: a restrained glow
+      vec3 glow = (texture2D(tGlow, vUv).rgb * 0.13 + texture2D(tWide, vUv).rgb * 0.05) * ${STUDIO_GLOW.toFixed(3)}; // studio light: a restrained glow
       gl_FragColor = vec4(lit + glow, clamp(c.a + dot(glow, vec3(0.3)), 0.0, 1.0));
       #include <tonemapping_fragment>
       #include <colorspace_fragment>
@@ -3572,7 +3689,7 @@ function createPost(renderer) {
 }
 
 /** One renderer with its studio, lights and camera. */
-function createStage(target, { shadow = true } = {}) {
+function createStage(target, { shadow = true, hero = false, light = false } = {}) {
   const renderer = new THREE.WebGLRenderer({ canvas: target, antialias: true, alpha: true, powerPreference: 'high-performance' });
   // studio light (begin): the tone curve and the room come from studio3d.js
   renderer.toneMapping = TONE.mapping;
@@ -3584,13 +3701,13 @@ function createStage(target, { shadow = true } = {}) {
   const camera = new THREE.PerspectiveCamera(16, 1, 20, 1500);
   let post = null;
   try { post = createPost(renderer); } catch { post = null; }
-  let env = lightStudio(renderer); // studio light: a white tent, as in the photographs (studio() above is the earlier dark room)
+  let env = lightStudio(renderer, { size: light ? 256 : 512 }); // studio light: a photographer's set with separate lamps (studio3d.js; studio() above is the earlier dark room)
   scene.environment = env.texture;
   scene.environmentIntensity = LAMPS.envIntensity;
   const key = new THREE.DirectionalLight('#ffedd4', 1.5 * LAMPS.key);
   key.position.set(-34, 42, 62);
   key.castShadow = true;
-  key.shadow.mapSize.set(2048, 2048);
+  key.shadow.mapSize.set(light ? 1024 : 2048, light ? 1024 : 2048); // a weak device: a smaller shadow map
   Object.assign(key.shadow.camera, { left: -30, right: 30, top: 34, bottom: -34, near: 20, far: 180 });
   key.shadow.bias = -0.0005;
   key.shadow.normalBias = 0.14;
@@ -3603,6 +3720,10 @@ function createStage(target, { shadow = true } = {}) {
   fill.position.set(18, -30, 60);
   scene.add(key, rim, fill, holder);
   let watch = null, backdrop = null;
+  // the interactive view (`hero`): the watch stands on a table and leaves its shadow there; a still keeps the shadow on the wall behind it
+  let ground = null, groundY = 0;
+  if (hero && shadow) { try { ground = createGround(renderer); pivot.add(ground.mesh); } catch { ground = null; } }
+  const castFrom = new Vector3(), unturn = new THREE.Quaternion();
   const view = { yaw: 0, pitch: 0, roll: 0, zoom: 1, panX: 0, panY: 0, lookK: 0 };
   const lens = { tan: Math.tan(rad(16) / 2), dist: 300, fit: 300, maxZoom: 3, reachX: 20, reachY: 25 };
   // picking: the ray under the pointer, and the faint light on the part it rests on
@@ -3673,7 +3794,14 @@ function createStage(target, { shadow = true } = {}) {
       pivot.add(watch.root);
       watch.root.position.z = 2;
       dropBackdrop();
-      if (shadow) { backdrop = backdropShadow(watch.meta); scene.add(backdrop); }
+      if (shadow && !ground) { backdrop = backdropShadow(watch.meta); scene.add(backdrop); }
+      if (ground) {
+        // the table's shadow is made with the watch standing straight
+        const turned = pivot.rotation.clone(), at = pivot.position.clone(), roll = holder.rotation.z;
+        pivot.rotation.set(0, 0, 0); pivot.position.set(0, 0, 0); holder.rotation.z = 0; holder.updateMatrixWorld(true);
+        try { groundY = ground.bake(scene, new THREE.Box3().setFromObject(watch.root)); ground.mesh.visible = true; } catch (err) { console.warn('3D table shadow unavailable', err); ground.mesh.visible = false; }
+        pivot.rotation.copy(turned); pivot.position.copy(at); holder.rotation.z = roll;
+      }
       if (lit.again) { lit.key = lit.again; lit.meshes = glowPart(watch.root, lit.key, glowMaterial); } lit.again = null; // picking
     },
     resize(w, h, ratio) {
@@ -3692,7 +3820,9 @@ function createStage(target, { shadow = true } = {}) {
       holder.updateMatrixWorld(true);
       // fit the whole head with a margin, and most of the strap, at any shape of stage
       const t = Math.tan(rad(camera.fov) / 2), v = new Vector3();
-      const seen = [[head, 1.08], [side > 0.5 ? strap.loop : strap.near, side > 0.5 ? 1.14 : 1.02]].flatMap(([points, margin]) => points.map((p) => [v.copy(p).add(watch.root.position).applyMatrix4(pivot.matrixWorld).clone(), margin]));
+      // (the interactive view holds the whole band, buckle and all: nothing runs out of the picture)
+      const whole = hero || view.whole === true;
+      const seen = (whole ? [[head, 1.08], [strap.whole ?? strap.loop, 1.09]] : [[head, 1.08], [side > 0.5 ? strap.loop : strap.near, side > 0.5 ? 1.14 : 1.02]]).flatMap(([points, margin]) => points.map((p) => [v.copy(p).add(watch.root.position).applyMatrix4(pivot.matrixWorld).clone(), margin]));
       const ys = seen.slice(0, head.length).map(([p]) => p.y);
       const lookY = ((Math.min(...ys) + Math.max(...ys)) / 2) * (1 - side);
       let fit = 0;
@@ -3720,6 +3850,15 @@ function createStage(target, { shadow = true } = {}) {
       }
       camera.position.set(eyeX, eyeY, eyeZ);
       camera.lookAt(eyeX, eyeY, 0);
+      if (ground?.mesh.visible) {
+        // the lamp stays where it is while the watch turns: its shadow falls to the right and behind, whichever way the watch faces
+        unturn.copy(pivot.getWorldQuaternion(unturn)).invert();
+        castFrom.set(15, 0, -24).applyQuaternion(unturn); castFrom.y = 0;
+        ground.material.uniforms.uCast.value.copy(castFrom);
+        // seen almost edge-on the table is a line: the shadow fades out before it becomes one
+        const above = new Vector3(0, 1, 0).transformDirection(pivot.matrixWorld).z;
+        ground.material.uniforms.uOpacity.value = smooth(clamp((above - 0.02) / 0.1, 0, 1));
+      }
       if (backdrop) {
         const facing = Math.max(0, Math.cos(view.yaw) * Math.cos(view.pitch));
         backdrop.material.opacity = 0.48 * facing ** 3;
@@ -3735,7 +3874,7 @@ function createStage(target, { shadow = true } = {}) {
       // as a watch is photographed on a stand: the strap runs out of the picture and nothing hangs beside the case
       // seen square from behind, a buckled strap would cover the case back: there the half of the band under the wrist is left out too,
       // so the back, its engraving and the movement are always in view (from any other angle the band is whole and closed)
-      const behind = Math.cos(view.yaw) * Math.cos(view.pitch) < -0.86 && !(view.lookK > 0 && !view.target);
+      const behind = Math.cos(view.yaw) * Math.cos(view.pitch) < (whole ? -0.93 : -0.86) && !(view.lookK > 0 && !view.target); // (the interactive view keeps the band whole until the back is nearly square on)
       const clip = view.clip ?? (behind ? 7 : null);
       if (clip != null) {
         const n = new Vector3(0, 0, 1).transformDirection(pivot.matrixWorld);
@@ -3759,11 +3898,22 @@ function createStage(target, { shadow = true } = {}) {
     panBy(dx, dy) {
       view.panX -= dx * 2 * lens.tan * camera.aspect * lens.dist; view.panY += dy * 2 * lens.tan * lens.dist;
     },
-    rebuildEnvironment() { env.dispose(); env = lightStudio(renderer); scene.environment = env.texture; },
+    rebuildEnvironment() { env.dispose(); env = lightStudio(renderer, { size: light ? 256 : 512 }); scene.environment = env.texture; },
+    /**
+     * The opening pose of the interactive view: three-quarter, from a little above, the whole watch standing in the picture.
+     * The watch is turned only as far as keeps the buckle (behind the wrist) hidden by the head, so nothing pokes out beside the case.
+     */
+    heroView() {
+      const base = { ...VIEWS.photo, zoom: 1 }, clasp = watch?.meta.strap?.clasp;
+      if (!clasp?.at) return base;
+      const room = watch.meta.A * 0.97 - (clasp.half ?? 11), deep = Math.max(8, -clasp.at.z);
+      return { ...base, yaw: -clamp(Math.asin(clamp(room / deep, 0, 1)), 0.17, 0.3), pitch: 0.15 };
+    },
     dispose(lose = true) {
       dropGlow(); glowMaterial.dispose();
       watch?.dispose();
       dropBackdrop();
+      if (ground) { pivot.remove(ground.mesh); ground.dispose(); ground = null; }
       env.dispose();
       post?.dispose();
       key.shadow.map?.dispose();
@@ -3811,7 +3961,10 @@ export function mountWatch(container, design, { interactive = true, autoRotate =
   el.setAttribute('role', 'img');
   el.setAttribute('aria-label', interactive ? 'Three-dimensional view of the watch design. Drag or use the arrow keys to turn it.' : 'Three-dimensional view of the watch design');
   host.append(el);
-  try { stage = createStage(el, { shadow }); } catch { el.remove(); flat(); return flatApi(); }
+  // a weak device (little memory, few cores, or a phone): a smaller shadow map and one screen pixel per pixel and a half at most
+  const weak = (navigator.deviceMemory ?? 8) <= 4 || (navigator.hardwareConcurrency ?? 8) <= 4;
+  const maxRatio = weak ? 1.5 : 2;
+  try { stage = createStage(el, { shadow, hero: interactive, light: weak }); } catch { el.remove(); flat(); return flatApi(); }
 
   const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)');
   const still = () => Boolean(reduced?.matches);
@@ -3837,7 +3990,7 @@ export function mountWatch(container, design, { interactive = true, autoRotate =
   const size = () => {
     const w = host.clientWidth || container.clientWidth || 360, h = host.clientHeight || container.clientHeight || Math.round(w * 1.25);
     if (!host.clientHeight) host.style.height = `${h}px`;
-    stage.resize(w, h, Math.min(2, window.devicePixelRatio || 1) * (coarse ? COARSE : 1)); // studio light: coarser while it moves on a slow device
+    stage.resize(w, h, Math.min(maxRatio, window.devicePixelRatio || 1) * (coarse ? COARSE : 1)); // studio light: coarser while it moves on a slow device
     dirty = true;
   };
   const frame = (now) => {
@@ -3879,7 +4032,7 @@ export function mountWatch(container, design, { interactive = true, autoRotate =
   const wrap = (angle) => Math.atan2(Math.sin(angle), Math.cos(angle));
   const setView = (name) => {
     if (name && typeof name === 'object' && 'mark' in name) name = markAim(name.mark); // the client's own mark: the lens turns to the surface that carries it
-    const t = typeof name === 'object' ? name : VIEWS[name];
+    const t = typeof name === 'object' ? name : name === 'photo' && interactive ? stage.heroView() : VIEWS[name];
     if (!t || disposed) return;
     if (t.target) stage.view.target = { at: new Vector3(...t.target.at), r: t.target.r }; else if (t.look) stage.view.target = null; // (a plain view keeps the last target while the lens eases away from it)
     stage.view.yaw = wrap(stage.view.yaw);
@@ -3999,6 +4152,7 @@ export function mountWatch(container, design, { interactive = true, autoRotate =
 
   size();
   build();
+  if (view === 'photo' && interactive) Object.assign(stage.view, { roll: 0, panX: 0, panY: 0, lookK: 0 }, stage.heroView()); // the opening pose is fitted to this watch
   stage.render(still() ? null : 0);
   raf = requestAnimationFrame(frame);
   // print again once the page's typefaces have arrived
@@ -4022,7 +4176,7 @@ export function mountWatch(container, design, { interactive = true, autoRotate =
     /** 1 is the whole watch; the upper limit depends on the watch and the angle. */
     getZoom() { return disposed ? 1 : stage.view.zoom; },
     /** studio light: where the lens is now ({ yaw, pitch, roll, zoom, panX, panY, lookK }), to make a still of exactly this view with renderStill({ view, studio }). */
-    getView() { return disposed ? null : { ...(goal ?? stage.view) }; },
+    getView() { return disposed ? null : { ...(goal ?? stage.view), ...(interactive && { whole: true }) }; }, // (`whole`: framed on the whole band, as this view is)
     /** 'move': a drag slides the watch; 'turn' (the default): a drag turns it. */
     setDrag(mode) { dragMove = mode === 'move'; if (interactive) el.style.cursor = dragMove ? 'move' : 'grab'; },
     /** fn(key | null, { clientX, clientY, touch }): a click or tap on the model that was not a drag; key is a PICK_PARTS key, null off the watch. */
@@ -4083,6 +4237,7 @@ export function renderStill(design, { width = 600, height = 750, view = 'angle',
       if (shared.built !== built) { shared.built = null; stage.set(design, { texSize: texSize || (big > 500 ? 2048 : 1024), motion: false }); shared.built = built; }
       if (view && typeof view === 'object' && 'mark' in view) view = { ...markAim(view.mark), ...(view.zoom && { zoom: view.zoom }) }; // a close-up of the client's own mark
       if (view === 'buckle' && studio) view = { ...VIEWS.buckle };
+      if (view === 'photo' && studio) view = { ...stage.heroView(), zoom: VIEWS.photo.zoom }; // the photographs' angle, fitted to this watch as the interactive view is
       const t = (typeof view === 'object' ? view : VIEWS[view]) ?? VIEWS.angle;
       // a close-up of a part or of a free detail: the lens goes to where it really is on this watch
       const aimed = t.aim ? stage.aimOf(t.aim) : null;
@@ -4090,7 +4245,10 @@ export function renderStill(design, { width = 600, height = 750, view = 'angle',
       if (aimed) t.look = true;
       Object.assign(stage.view, { yaw: t.yaw, pitch: t.pitch, roll: t.roll ?? 0, zoom: t.look ? t.zoom ?? 1 : 1, panX: 0, panY: 0, lookK: t.look ? 1 : 0 });
       if (studio) Object.assign(stage.view, { zoom: t.zoom ?? 1, panX: t.panX ?? 0, panY: t.panY ?? 0, lookK: t.lookK ?? (t.look ? 1 : 0) }); // studio light: the lens exactly as getView() gave it
-      stage.view.clip = t.clip === false ? null : t.clip === true ? 15 : studio && !stage.view.lookK && Math.cos(t.yaw) * Math.cos(t.pitch) > 0.55 ? 15 : null; // studio light: see render()
+      // a studio still from the front shows the watch standing whole, band and all, as the interactive view does (the band is as long as the wrist now,
+      // so it no longer runs out of the picture); only a view that asks for it (`clip: true`, the close-ups) leaves the far half of the band out
+      stage.view.whole = t.whole === true || Boolean(studio && t.clip === undefined && !stage.view.lookK && Math.cos(t.yaw) * Math.cos(t.pitch) > 0.55);
+      stage.view.clip = t.clip === true ? 15 : null; // studio light: see render()
       stage.render(null);
       if (studio) return finishStill(el, { width, height, ...(typeof studio === 'object' ? studio : {}), ...(background && { backdrop: background }) }).toDataURL('image/png'); // studio light: the finished picture
       const out = canvas(width, height), g = out.getContext('2d');
