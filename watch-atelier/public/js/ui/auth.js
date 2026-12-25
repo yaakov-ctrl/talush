@@ -2,6 +2,7 @@
 // The demo asks for a name only: no email, no password.
 import { el, pageHead, statusLine, busyWhile, loading, failure } from './dom.js';
 import { session, backend, afterSignIn } from './session.js';
+import { countrySelect } from './makers.js';
 
 const GSI = 'https://accounts.google.com/gsi/client';
 let gsiReady = null;
@@ -33,7 +34,7 @@ export function profileForm(user, saved) {
       const data = Object.fromEntries(new FormData(e.target));
       busyWhile(submit, status, async () => {
         const api = await backend();
-        const body = { name: data.name.trim(), country: data.country.trim(), ...(maker && { workshop: data.workshop.trim(), bio: data.bio.trim() }) };
+        const body = { name: data.name.trim(), country: data.country, ...(maker && { workshop: data.workshop.trim(), bio: data.bio.trim() }) };
         if (!body.name) throw new Error('Please give your name.');
         const out = await api.updateProfile(body);
         session.user = out?.id ? out : (await api.me()) ?? session.user;
@@ -43,7 +44,7 @@ export function profileForm(user, saved) {
   },
   field('name', 'Your name', { required: true, maxlength: 60, autocomplete: 'name' }),
   maker && field('workshop', 'Workshop name, shown on your offers', { required: true, maxlength: 60, autocomplete: 'organization' }),
-  field('country', 'Country', { maxlength: 60, autocomplete: 'country-name' }),
+  el('label', { class: 'wide' }, el('span', { class: 'eyebrow' }, maker ? 'Country of your workshop, shown on your offers' : 'Country, optional'), countrySelect({ value: user.country, required: maker })),
   maker && el('label', { class: 'wide' }, el('span', { class: 'eyebrow' }, 'About your workshop'),
     el('textarea', { name: 'bio', class: 'plain-text', rows: 4, maxlength: 500, placeholder: 'What you make, your training, the work you are proud of.' }, user.bio ?? '')),
   submit, status);
@@ -59,7 +60,7 @@ function drawAccount(ctx, api) {
       !maker && el('a', { class: 'btn line', href: '#designs' }, 'My designs')),
     el('section', { class: 'profile-card' }, el('h3', {}, 'Your details'),
       u.email && el('p', { class: 'meta' }, `Signed in as ${u.email}. The address cannot be changed here.`),
-      maker && el('p', { class: 'meta' }, u.verified ? 'Your workshop is verified.' : 'Your workshop is waiting to be verified by Trait.'),
+      maker && el('p', { class: 'meta' }, api.mode === 'demo' ? 'Demo watchmaker: nobody is checked in the demo.' : u.verified ? 'Your workshop is verified.' : 'Your workshop is waiting to be verified by Trait.'),
       profileForm(u, () => ctx.go('signin'))),
     el('button', { type: 'button', class: 'quiet', onclick: () => ctx.signOut() }, 'Sign out')));
 }
@@ -94,7 +95,8 @@ export async function drawAuth(ctx, mode) {
     el('input', { name, value: attrs.type === 'password' ? false : values[name], oninput: (e) => { if (attrs.type !== 'password') values[name] = e.target.value; }, ...attrs }));
   const roleChips = () => el('div', { class: 'chips auth-roles', role: 'group', 'aria-label': 'Account type' }, [['client', 'I am a client'], ['maker', 'I am a watchmaker']].map(([value, label]) =>
     el('button', { type: 'button', class: 'chip lock', 'aria-pressed': String(role === value), onclick: () => { role = value; draw(); } }, label)));
-  const workshopFields = () => [input('workshop', 'Workshop name', { required: true, maxlength: 60 }), input('country', 'Country', { maxlength: 60 }),
+  const countryField = () => el('label', { class: 'wide' }, el('span', { class: 'eyebrow' }, 'Country of your workshop'), countrySelect({ value: values.country, required: true, onchange: (e) => { values.country = e.target.value; } }));
+  const workshopFields = () => [input('workshop', 'Workshop name', { required: true, maxlength: 60 }), countryField(),
     el('label', { class: 'wide' }, el('span', { class: 'eyebrow' }, 'About your workshop'), el('textarea', { name: 'bio', class: 'plain-text', rows: 3, maxlength: 500, oninput: (e) => { values.bio = e.target.value; } }, values.bio ?? ''))];
 
   // ---------- Google ----------
@@ -169,7 +171,7 @@ export async function drawAuth(ctx, mode) {
         askRole ? 'This Google account is new here. Tell us how you will use Trait. This cannot be changed later.'
           : 'An account with this email address already exists. Enter its password once to connect Google to it. After that, Google alone signs you in.'),
       askRole && roleChips(),
-      askRole && role === 'maker' && el('p', { class: 'meta auth-verify' }, 'Watchmaker accounts are checked by Trait before they can see commissions.'),
+      askRole && role === 'maker' && el('p', { class: 'meta auth-verify' }, 'Trait approves each watchmaker account by hand before it can see commissions or send offers.'),
       form, cancel));
   }
 
@@ -180,7 +182,7 @@ export async function drawAuth(ctx, mode) {
     if (notice) { status.textContent = notice; status.classList.add('form-status--error'); notice = ''; }
     const workshop = role === 'maker' && (demo || joining);
     const fields = demo
-      ? [input('name', 'Your name', { required: true, maxlength: 60 }), workshop && input('workshop', 'Workshop name', { required: true, maxlength: 60 })]
+      ? [input('name', 'Your name', { required: true, maxlength: 60 }), workshop && input('workshop', 'Workshop name', { required: true, maxlength: 60 }), workshop && countryField()]
       : [joining && input('name', 'Your name', { required: true, maxlength: 60, autocomplete: 'name' }),
         input('email', 'Email', { type: 'email', required: true, maxlength: 120, autocomplete: 'email' }),
         input('password', joining ? 'Password, 8 characters or more' : 'Password', { type: 'password', required: true, minlength: joining ? 8 : false, maxlength: 200, autocomplete: joining ? 'new-password' : 'current-password' }),
@@ -192,7 +194,7 @@ export async function drawAuth(ctx, mode) {
         const data = Object.fromEntries(new FormData(e.target));
         busyWhile(submit, status, async () => {
           if (demo) {
-            const body = { role, name: data.name.trim(), workshop: data.workshop?.trim() ?? '' };
+            const body = { role, name: data.name.trim(), workshop: data.workshop?.trim() ?? '', country: data.country ?? '' };
             await api.login(body); // the demo creates the identity on first use
           } else if (joining) await api.register({ role, workshop: '', country: '', bio: '', ...data });
           else await api.login({ email: data.email, password: data.password });
@@ -207,7 +209,7 @@ export async function drawAuth(ctx, mode) {
       demo && el('p', { class: 'auth-demo', role: 'note' }, 'Demo only. No password or email is asked for or stored. Everything stays in this browser and reaches no real watchmaker or client.'),
       demo && after?.returnTo === 'dossier' && el('p', { class: 'sub' }, 'Your design is kept while you sign in.'),
       (demo || joining) && roleChips(),
-      !demo && joining && role === 'maker' && el('p', { class: 'meta auth-verify' }, 'Watchmaker accounts are checked by Trait before they can see commissions.'),
+      !demo && joining && role === 'maker' && el('p', { class: 'meta auth-verify' }, 'Trait approves each watchmaker account by hand before it can see commissions or send offers.'),
       form,
       !demo && api.googleClientId && googleButton(),
       !demo && el('p', { class: 'auth-switch' }, joining ? 'Already have an account? ' : 'New here? ', el('a', { href: joining ? '#signin' : '#join' }, joining ? 'Sign in' : 'Create an account'))));

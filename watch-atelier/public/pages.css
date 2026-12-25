@@ -327,3 +327,28 @@ textarea.plain-text { font: 400 16px/1.5 var(--sans); resize: vertical; min-heig
 .version-tag { padding: 2px var(--s2); border: 1px solid var(--hair); border-radius: 999px; font: var(--label); color: var(--soft); }
 .version-note { color: var(--ink); overflow-wrap: anywhere; }
 /* ---------- end of grouping ---------- */
+
+/* ---------- watchmakers: country, the verified mark, and where offers come from (makers) ---------- */
+.maker-id, .workshop-id { display: flex; align-items: flex-start; gap: var(--s1) var(--s3); margin: var(--s1) 0 0; color: var(--soft); font-size: var(--t-body, 15px); }
+.maker-country { line-height: 28px; }
+.offer-who { min-width: 0; }
+.verified { flex: 1 1 0; min-width: 0; }
+.verified > summary { display: inline-flex; align-items: center; min-height: 28px; padding: 0; list-style: none; }
+.verified > summary::-webkit-details-marker { display: none; }
+.verified > summary:focus-visible { outline: 2px solid var(--main); outline-offset: 2px; border-radius: var(--r-pill); }
+.verified-means { max-width: 46ch; margin: var(--s2) 0 0; padding: var(--s2) var(--s3); border-radius: var(--r1); background: var(--wash); color: var(--ink); font-size: 14px; line-height: 1.45; }
+.badge--demo, .badge--unverified { border-style: dashed; }
+.thread > .maker-id { margin: 0 0 var(--s3); }
+.offer-about > summary { color: var(--main); font-size: 14.5px; }
+.offer-about p { margin: 0 0 var(--s3); white-space: pre-line; overflow-wrap: anywhere; line-height: 1.5; }
+.offer-countries { margin: var(--s3) 0; }
+.region { margin: var(--s4) 0 0; }
+.region-chips .chip { min-height: 40px; padding-inline: var(--s3); }
+.region-more { border-style: dashed; color: var(--soft); }
+.region-other { width: auto; max-width: 100%; min-height: 40px; }
+.region-count { min-height: 20px; margin: var(--s2) 0 0; }
+.region-anywhere { padding: 0; color: var(--main); text-decoration: underline; }
+.region-note { margin-top: 0; }
+.offers > .region { padding-top: var(--s4); border-top: 1px solid var(--hair); }
+.country-ask { margin: 0 0 var(--s4); padding: var(--s3) var(--s4); border-radius: var(--r1); background: var(--wash); }
+/* ---------- end of makers ---------- */

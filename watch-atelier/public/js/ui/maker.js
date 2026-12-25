@@ -10,6 +10,7 @@ import { milestones, stageName } from './timeline.js';
 import { thread } from './thread.js';
 import { writeTerms, readTerms, offerFacts } from './orders.js';
 import { profileForm } from './auth.js';
+import { countryName, countryList } from '../countries.js';
 
 export function drawMakerWelcome(ctx) {
   ctx.root.replaceChildren(...pageHead('For watchmakers', 'Commissions, ready to quote', 'Clients arrive with a checked, buildable specification. Send a sealed offer, talk privately, and move the piece through production. No payment is taken here.').filter(Boolean),
@@ -34,7 +35,7 @@ const jobRow = (ctx, r, extra) => {
   return el('article', { class: 'order-row' }, svg(renderTop(design, { crop: true, detail: 'thumb' }), 'order-row-art'),
     el('div', { class: 'order-row-body' }, el('h3', {}, r.title), el('p', { class: 'spec-line' }, specLine(design)),
       el('p', { class: 'route' }, productionRoute(design).name),
-      el('p', { class: 'meta' }, `${r.client?.name ?? 'Client'} · ${date(r.createdAt)}${r.reference ? ' · reference photo' : ''}`),
+      el('p', { class: 'meta' }, `${r.client?.name ?? 'Client'} · ${date(r.createdAt)}${r.reference ? ' · reference photo' : ''}${r.offersFrom?.length ? ` · offers asked from ${countryList(r.offersFrom)}` : ''}`),
       extra, el('button', { type: 'button', class: 'btn small', onclick: () => openJob(ctx, r.id) }, 'Open the sheet')));
 };
 const offerNote = (r) => r.myQuote && el('p', {}, el('span', { class: 'badge badge--quoted' }, `Your offer: ${money(r.myQuote.price, r.myQuote.currency)}, ${r.myQuote.weeks} weeks`));
@@ -78,7 +79,9 @@ export function drawOpen(ctx) {
       select('route', 'Production route', [['', 'Any route'], ...ROUTES.map((r) => [r, r])]),
       select('shape', 'Case shape', [['', 'Any shape'], ...Object.entries(OPTIONS.caseShape)]),
       el('label', { class: 'check' }, el('input', { type: 'checkbox', checked: filters.unquoted, onchange: (e) => { filters.unquoted = e.target.checked; apply(); } }), 'Not yet quoted'));
-    ctx.root.replaceChildren(...head, bar, count, results);
+    // A watchmaker from before countries were asked for: clients who choose a country cannot find them yet.
+    const where = !session.user?.country && el('p', { class: 'country-ask', role: 'note' }, 'Your country is not given. Clients who choose a country will not see you. ', el('a', { href: '#workshop' }, 'Add your country'));
+    ctx.root.replaceChildren(...head, where || '', bar, count, results);
     apply();
   });
 }
@@ -195,12 +198,14 @@ export async function drawJob(ctx) {
 }
 
 export function drawWorkshop(ctx) {
-  const u = session.user;
-  ctx.root.replaceChildren(...pageHead('Workshop profile', u.workshop || u.name, 'Clients see your workshop name on every offer you send.').filter(Boolean),
-    el('p', {}, el('span', { class: `badge badge--${u.verified ? 'verified' : 'unverified'}` }, u.verified ? 'Verified workshop' : 'Waiting to be verified')),
-    el('p', { class: 'sub verify-note' }, u.verified
-      ? 'Verified means Trait has checked by hand who runs this workshop. It is not a guarantee of any single piece of work.'
-      : 'Trait checks by hand who runs each workshop. Until yours is approved you cannot see commissions or client photos. Fill in your details below to help.'),
+  const u = session.user, demo = session.api?.mode === 'demo';
+  ctx.root.replaceChildren(...pageHead('Workshop profile', u.workshop || u.name, 'Clients see your workshop name, your country and whether you are verified on every offer you send.').filter(Boolean),
+    el('p', { class: 'workshop-id' }, el('span', { class: 'maker-country' }, countryName(u.country) || 'Country not given'),
+      el('span', { class: `badge badge--${demo ? 'demo' : u.verified ? 'verified' : 'unverified'}` }, demo ? 'Demo watchmaker' : u.verified ? '✓ Verified' : 'Waiting to be verified')),
+    u.country ? '' : el('p', { class: 'country-ask', role: 'note' }, 'Please add your country below. Clients choose where their offers come from.'),
+    el('p', { class: 'sub verify-note' }, demo ? 'Demo only. Nobody checks watchmakers here, and clients are told so.' : u.verified
+      ? 'Verified means Trait approved your workshop by hand before you could see designs or send offers. It is not a guarantee of any single piece of work.'
+      : 'Trait approves each workshop by hand. Until yours is approved you cannot see commissions or client photos. Fill in your details below to help.'),
     el('section', { class: 'profile-card' }, el('h3', {}, 'Your details'),
       u.email && el('p', { class: 'meta' }, `Signed in as ${u.email}. The address cannot be changed here.`),
       profileForm(u, () => ctx.go('workshop'))),

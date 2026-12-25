@@ -64,6 +64,10 @@ node server/verify-maker.js maker@example.com --revoke   # withdraw
 
 It is safe while the server runs (it writes `verified.json`, never `db.json`). Set `DATA_DIR` if the server uses it. For local testing only, `OPEN_MAKERS=1` lets every watchmaker in. The browser demo verifies automatically.
 
+Clients are told, beside every offer: "Verified: Trait approved this watchmaker by hand before they could see designs or send offers." The script only records your approval, so the claim is as true as your check: confirm the person's identity, that the workshop exists and is in the country on their profile, and that they have made watches before, and keep a note of what you saw. With `OPEN_MAKERS=1` and in the browser demo nobody is shown as verified; offers are labelled "Demo watchmaker".
+
+Every watchmaker gives a country (list in `public/js/countries.js`). A client can ask for offers from chosen countries only (`offersFrom` on the commission); watchmakers elsewhere do not see it and cannot quote.
+
 ## Server settings
 The Claude designer needs a signed-in user. All settings are optional environment variables.
 

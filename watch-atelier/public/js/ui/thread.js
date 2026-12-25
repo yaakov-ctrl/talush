@@ -5,8 +5,9 @@ import { backend } from './session.js';
 /**
  * @param {{id:string, makerId?:string, role:'client'|'maker', title:string, closed?:string}} options
  * `makerId` is passed by clients only. `closed` is the reason no new message can be sent; earlier ones stay readable.
+ * `who` is an optional node shown under the title: the watchmaker's country and verified mark, for clients.
  */
-export function thread(ctx, { id, makerId, role, title, closed }) {
+export function thread(ctx, { id, makerId, role, title, closed, who }) {
   const list = el('div', { class: 'thread-log', 'aria-live': 'polite' }, loading('Opening the conversation…'));
   const status = statusLine();
   const input = el('textarea', { class: 'thread-input', rows: 2, maxlength: 2000, required: true, 'aria-label': 'Your message', placeholder: 'Write a message…' });
@@ -50,7 +51,7 @@ export function thread(ctx, { id, makerId, role, title, closed }) {
   if (!closed) timer = setInterval(() => { if (!document.hidden) refresh(); }, 8000);
   ctx.onLeave(stop);
   return {
-    node: el('section', { class: `thread${closed ? ' thread--closed' : ''}` }, el('h3', {}, title), list,
+    node: el('section', { class: `thread${closed ? ' thread--closed' : ''}` }, el('h3', {}, title), who ?? '', list,
       closed ? el('p', { class: 'thread-closed', role: 'note' }, closed)
         : [form, el('p', { class: 'meta thread-hint' }, 'Keep payment and personal details out of messages. No payment is taken here.'), status]),
     stop,

@@ -75,9 +75,12 @@ function serverBackend(serverAi, googleClientId, canVisualise) {
       quote: async (id, body) => http(at(id, '/quotes'), body),
       accept: async (id, quoteId) => http(at(id, '/accept'), { quoteId }),
       advance: async (id, stage) => http(at(id, '/advance'), { stage }),
+      setOffersFrom: async (id, offersFrom) => http(at(id, '/region'), { offersFrom }),
       messages: async (id, makerId) => http(at(id, `/messages${makerId ? `?maker=${encodeURIComponent(makerId)}` : ''}`)),
       send: async (id, text, makerId) => http(at(id, '/messages'), { text, makerId }),
     },
+    // Verified watchmakers by country: {total, countries:{CH:2,…}}. Counts only.
+    makerCounts: async () => http('api/makers'),
     upload: async (dataUrl) => http('api/uploads', { dataUrl }),
     // Photo view: -> {id, url, cached}. `url` is private to the signed-in user.
     canVisualise,
@@ -105,6 +108,7 @@ function demoBackend() {
   const load = () => {
     const db = stored();
     for (const u of db.users) if (u.role === 'maker') u.verified = true;
+    Object.defineProperty(db, 'openMakers', { value: true }); // never stored; clients are told these are demo watchmakers, not verified ones
     return db;
   };
   const commit = (db) => {
@@ -137,6 +141,9 @@ function demoBackend() {
     if (!found) {
       found = { id: market.uid(), role, name, workshop, country, bio, verified: role === 'maker' };
       db.users.push(found);
+      commit(db);
+    } else if (country && found.country !== country) {
+      found.country = country; // the same demo watchmaker, now saying where the workshop is
       commit(db);
     }
     remember(found.id);
@@ -172,9 +179,11 @@ function demoBackend() {
       quote: async (id, body) => write(market.quoteCommission, id, body),
       accept: async (id, quoteId) => write(market.acceptQuote, id, quoteId),
       advance: async (id, stage) => write(market.advanceCommission, id, stage),
+      setOffersFrom: async (id, offersFrom) => write(market.setOffersFrom, id, offersFrom),
       messages: async (id, makerId) => read(market.listMessages, id, makerId),
       send: async (id, text, makerId) => write(market.sendMessage, id, text, makerId),
     },
+    makerCounts: async () => market.makerCounts(load()),
     upload: async (dataUrl) => {
       market.parseImage(dataUrl);
       const url = await shrink(dataUrl);

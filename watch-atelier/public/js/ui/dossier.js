@@ -10,9 +10,10 @@ import { journey, save, currentVersion, autoSave } from './studio.js';
 import { preparePhoto } from './photos.js';
 import { mountPhotoView } from './photoview.js';
 import { zoomView, zoomState, closeFull } from './zoom.js';
+import { regionPicker } from './makers.js';
 
 const STEPS = [
-  ['Watchmakers send sealed offers', 'Each offer states price, lead time, finishing grade, deposit and warranty. Only you see them.'],
+  ['Verified watchmakers send sealed offers', 'Each offer states price, lead time, finishing grade, deposit and warranty. Only you see them.'],
   ['You choose one offer', 'Choosing closes the others. No payment is taken here.'],
   ['You approve the technical drawing', 'Nothing is cut before you approve it.'],
   ['Your watch is made', 'You can follow each milestone and write to your watchmaker.'],
@@ -82,7 +83,7 @@ export function drawDossier(ctx) {
         const api = await backend();
         let url = null;
         if (journey.reference && journey.shareReference !== false) url = (await api.upload(journey.reference)).url;
-        const made = await api.commissions.create({ title: version.name, notes: journey.notes ?? '', design: version.design, reference: url });
+        const made = await api.commissions.create({ title: version.name, notes: journey.notes ?? '', design: version.design, reference: url, offersFrom: journey.offersFrom ?? [] });
         journey.notes = '';
         save();
         if (made?.id) selection.set({ order: made.id, makerId: null });
@@ -97,6 +98,8 @@ export function drawDossier(ctx) {
   engravingNote,
   field('Note to the watchmaker, optional', el('textarea', { class: 'plain-text', rows: 3, maxlength: 500, placeholder: 'Anything the drawing does not say. No personal details, please.', oninput: (e) => { journey.notes = e.target.value; save(); } }, journey.notes ?? ''), true),
   reference,
+  regionPicker({ value: Array.isArray(journey.offersFrom) ? journey.offersFrom : [], onchange: (codes) => { journey.offersFrom = codes; save(); } }),
+  el('p', { class: 'wide meta region-note' }, 'Verified watchmakers send prices and timelines. You choose who, and from where.'),
   blocked && el('p', { class: 'wide form-status form-status--error' }, 'This design has a contradiction (marked above). Fix it first, then it can be sent to watchmakers.'),
   submit,
   el('p', { class: 'wide meta no-payment' }, 'No payment is taken here. Inviting offers costs nothing and commits you to nothing. The design is frozen as it stands when you send it.'),

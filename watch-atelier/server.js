@@ -544,7 +544,9 @@ export async function createApp({
       if (m === 'GET') return send(200, market.listCommissions(db, user));
       return change(201, market.createCommission, await body());
     }
-    if ((match = path.match(/^\/api\/commissions\/([\w-]+)(?:\/(quotes|accept|advance|messages))?$/))) {
+    // How many verified watchmakers there are in each country: counts only, so a client can choose where offers come from.
+    if (path === '/api/makers' && m === 'GET') return send(200, market.makerCounts(db));
+    if ((match = path.match(/^\/api\/commissions\/([\w-]+)(?:\/(quotes|accept|advance|messages|region))?$/))) {
       const [, id, action] = match;
       if (m === 'GET' && !action) return send(200, market.getCommission(db, user, id));
       if (m === 'GET' && action === 'messages') return send(200, market.listMessages(db, user, id, query.get('maker') || undefined));
@@ -553,6 +555,7 @@ export async function createApp({
         if (action === 'quotes') return change(201, market.quoteCommission, id, data);
         if (action === 'accept') return change(200, market.acceptQuote, id, data.quoteId);
         if (action === 'advance') return change(200, market.advanceCommission, id, data.stage);
+        if (action === 'region') return change(200, market.setOffersFrom, id, data.offersFrom);
         return change(201, market.sendMessage, id, data.text, data.makerId || undefined);
       }
     }

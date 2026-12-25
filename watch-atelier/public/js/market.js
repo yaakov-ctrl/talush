@@ -2,6 +2,7 @@
 // Every function takes the data (db) and the signed-in user, checks what that user may do, and
 // returns a fresh copy of what they may see. Nothing here knows about HTTP, cookies or storage.
 import { normalize, validate } from './engine.js';
+import { countryCode, MAX_REGIONS } from './countries.js';
 
 export class MarketError extends Error {
   constructor(status, message) { super(message); this.status = status; }
@@ -40,13 +41,16 @@ export function profile(body) {
   if (role !== 'client' && role !== 'maker') fail(400, 'Choose whether you are a client or a watchmaker');
   const name = text(body.name, 60);
   if (!name) fail(400, 'Name is required');
-  return { role, name, workshop: text(body.workshop, 60), country: text(body.country, 60), bio: text(body.bio, 600) };
+  // A country is one from the list, kept as its code. A watchmaker must give one: clients choose where offers come from.
+  const country = countryCode(text(body.country, 60));
+  if (role === 'maker' && !country) fail(400, 'Choose the country your workshop is in');
+  return { role, name, workshop: text(body.workshop, 60), country, bio: text(body.bio, 600) };
 }
 
 /** The signed-in user's own record, without secrets. */
 export const publicUser = (u) => (u ? {
   id: u.id, role: u.role, name: u.name, ...(u.email && { email: u.email }),
-  workshop: u.workshop ?? '', country: u.country ?? '', bio: u.bio ?? '', verified: Boolean(u.verified),
+  workshop: u.workshop ?? '', country: countryCode(u.country), bio: u.bio ?? '', verified: Boolean(u.verified),
 } : null);
 
 const signedIn = (user) => user ?? fail(401, 'Please sign in');
@@ -226,10 +230,28 @@ export function getUpload(db, user, id) {
 // ---------- commissions ----------
 const myQuote = (c, user) => c.quotes.find((q) => q.makerId === user.id);
 const isChosen = (c, user) => Boolean(c.acceptedQuoteId) && myQuote(c, user)?.id === c.acceptedQuoteId;
+/** Where the client asked for offers from: country codes, or none for anywhere. Commissions made before the choice existed are open to all. */
+const offersFrom = (c) => (Array.isArray(c.offersFrom) ? c.offersFrom.filter((code) => countryCode(code) === code) : []);
+/** A watchmaker with no country on file matches only "anywhere". */
+const inRegion = (c, user) => { const from = offersFrom(c); return !from.length || from.includes(countryCode(user.country)); };
 function canSee(db, c, user) {
   if (user.role === 'client') return c.clientId === user.id;
-  return isVerified(db, user) && (c.status === 'open' || Boolean(myQuote(c, user)));
+  return isVerified(db, user) && (Boolean(myQuote(c, user)) || (c.status === 'open' && inRegion(c, user)));
 }
+/** Check a client's choice of countries. Nothing, 'anywhere' or an empty list means anywhere. */
+function regionList(value) {
+  if (value === undefined || value === null || value === 'anywhere') return [];
+  if (!Array.isArray(value)) fail(400, 'Choose countries from the list, or Anywhere');
+  const codes = [...new Set(value.map((v) => countryCode(v) || fail(400, 'Choose countries from the list, or Anywhere')))];
+  if (codes.length > MAX_REGIONS) fail(400, `Choose up to ${MAX_REGIONS} countries, or Anywhere`);
+  return codes;
+}
+/** What a client is told about whoever made an offer, read from the watchmaker's record as it is now. */
+const makerFacts = (db, q) => {
+  const maker = db.users.find((u) => u.id === q.makerId);
+  // With the testing switch on (and in the browser demo) nobody has been checked, so nobody is shown as verified.
+  return { makerCountry: countryCode(maker?.country), makerVerified: Boolean(maker?.verified) && db.openMakers !== true, makerAbout: text(maker?.bio, 600) };
+};
 /** Photos and new messages: the client, and makers while it is open; after the award only the chosen maker. */
 const keepsAccess = (db, c, user) => canSee(db, c, user) && (user.role === 'client' || c.status === 'open' || isChosen(c, user));
 const findCommission = (db, user, id) => {
@@ -245,8 +267,8 @@ function view(db, c, user) {
     id: c.id, title: c.title, notes: c.notes, design: c.design, reference: reference ? uploadUrl(reference) : null,
     status: c.status, createdAt: c.createdAt, client: { name: db.users.find((u) => u.id === c.clientId)?.name ?? 'Client' },
     // Offers are sealed: a watchmaker only ever sees their own.
-    ...(user.role === 'client' ? { quotes: c.quotes } : { myQuote: myQuote(c, user) ?? null }),
-    acceptedQuoteId: c.acceptedQuoteId ?? null,
+    ...(user.role === 'client' ? { quotes: c.quotes.map((q) => ({ ...q, ...makerFacts(db, q) })) } : { myQuote: myQuote(c, user) ?? null }),
+    acceptedQuoteId: c.acceptedQuoteId ?? null, offersFrom: offersFrom(c), ...(db.openMakers === true && { openMakers: true }),
   });
 }
 
@@ -257,6 +279,7 @@ export function createCommission(db, user, body) {
   const errors = validate(design).filter((i) => i.level === 'error');
   if (errors.length) fail(422, `This design cannot be made: ${errors[0].message}`);
   if (db.commissions.filter((c) => c.clientId === user.id).length >= LIMITS.commissions) fail(409, 'You have reached the limit of commissions');
+  const from = regionList(body.offersFrom);
   let referenceId = null;
   if (body.reference) {
     // Accepts the id or the url returned by upload(), and only for the client's own image.
@@ -266,7 +289,7 @@ export function createCommission(db, user, body) {
   }
   const c = {
     id: uid(), clientId: user.id, createdAt: now(), status: 'open', title: text(body.title, 60) || 'Untitled piece',
-    notes: text(body.notes, 500), design, referenceId, quotes: [], acceptedQuoteId: null, threads: {},
+    notes: text(body.notes, 500), design, referenceId, quotes: [], acceptedQuoteId: null, threads: {}, offersFrom: from,
   };
   db.commissions.unshift(c);
   return view(db, c, user);
@@ -278,6 +301,34 @@ export function listCommissions(db, user) {
   return db.commissions.filter((c) => canSee(db, c, user)).map((c) => view(db, c, user));
 }
 
+/**
+ * The client changes where offers may come from, while the commission is open. Widening shows it to more watchmakers at once.
+ * Offers already received stay; a watchmaker outside the new choice can no longer revise theirs.
+ */
+export function setOffersFrom(db, user, id, value) {
+  as(user, 'client');
+  const c = findCommission(db, user, id);
+  if (c.status !== 'open') fail(409, 'An offer has already been accepted');
+  c.offersFrom = regionList(value);
+  return view(db, c, user);
+}
+
+/**
+ * How many watchmakers can send offers, by country: {total, countries:{CH:2,…}, open}. Only counts, never names.
+ * `total` includes those with no country on file. `open` is true when nobody has been checked (testing switch, demo).
+ */
+export function makerCounts(db) {
+  const countries = {};
+  let total = 0;
+  for (const u of db.users) {
+    if (u.role !== 'maker' || !isVerified(db, u)) continue;
+    total += 1;
+    const code = countryCode(u.country);
+    if (code) countries[code] = (countries[code] ?? 0) + 1;
+  }
+  return { total, countries, ...(db.openMakers === true && { open: true }) };
+}
+
 export function getCommission(db, user, id) {
   signedIn(user);
   return view(db, findCommission(db, user, id), user);
@@ -287,6 +338,7 @@ export function quoteCommission(db, user, id, body) {
   as(user, 'maker');
   const c = findCommission(db, user, id);
   if (c.status !== 'open') fail(409, 'This commission is closed');
+  if (!inRegion(c, user)) fail(403, 'The client now asks for offers from other countries, so your offer cannot be changed');
   const number = (v) => (typeof v === 'number' || typeof v === 'string' ? Number(v) : NaN);
   const price = number(body?.price), weeks = number(body?.weeks);
   if (!(price > 0 && price < 1e7)) fail(400, 'Invalid price');

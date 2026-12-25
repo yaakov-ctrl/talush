@@ -8,6 +8,7 @@ import { createApp } from '../server.js';
 import { createDesigner } from '../server/ai.js';
 import { createBackend } from '../public/js/api.js';
 import { verifyMaker } from '../server/verify-maker.js';
+import { COUNTRIES, REGIONS, countryCode } from '../public/js/countries.js';
 import { normalize } from '../public/js/engine.js';
 import * as market from '../public/js/market.js';
 
@@ -50,7 +51,7 @@ let people = 0;
 async function join_(browser, role, extra = {}) {
   const call = browser();
   const n = ++people;
-  const res = await call('/api/register', { role, name: `${role} ${n}`, email: `p${n}@example.com`, password: 'correct horse', workshop: role === 'maker' ? `Workshop ${n}` : '', ...extra });
+  const res = await call('/api/register', { role, name: `${role} ${n}`, email: `p${n}@example.com`, password: 'correct horse', workshop: role === 'maker' ? `Workshop ${n}` : '', ...(role === 'maker' && { country: 'CH' }), ...extra });
   assert.equal(res.status, 201);
   call.user = res.data.user;
   return call;
@@ -449,7 +450,7 @@ test('api.js in server mode', async (t) => {
   const client = as('client', await createBackend()), maker = as('maker', await createBackend());
   assert.equal(client.mode, 'server');
   assert.equal(client.ai, false);
-  const identity = (role, name, workshop) => ({ role, name, workshop, email: `${name.toLowerCase()}@example.com`, password: 'correct horse' });
+  const identity = (role, name, workshop) => ({ role, name, workshop, country: 'CH', email: `${name.toLowerCase()}@example.com`, password: 'correct horse' });
   await story(t, { client, maker, identity });
   assert.equal((await client.login({ email: 'noa@example.com', password: 'correct horse' })).name, 'Noa');
   await assert.rejects(client.login({ email: 'noa@example.com', password: 'bad password' }), /incorrect/);
@@ -472,7 +473,7 @@ test('api.js in demo mode behaves the same and keeps no credentials', async (t) 
       typeof v === 'function' ? (...args) => { globalThis.sessionStorage = tabs[i]; return v(...args); } : v && typeof v === 'object' ? wrap(v) : v]));
     return wrap(api);
   };
-  const identity = (role, name, workshop) => ({ role, name, workshop, email: 'secret@example.com', password: 'super secret' });
+  const identity = (role, name, workshop) => ({ role, name, workshop, country: 'CH', email: 'secret@example.com', password: 'super secret' });
   const a = await inOwnTab(0), b = await inOwnTab(1);
   tabs[0].setItem('atelier.demo.user', ''); // each tab starts signed out
   await story(t, { client: a, maker: b, identity });
@@ -705,7 +706,7 @@ test('api.js: the Claude designer is offered only to a signed-in user; demo make
 
   stubGlobals(t, { fetch: async () => { throw new TypeError('offline'); }, localStorage: fakeStorage(), sessionStorage: fakeStorage() });
   const demo = await createBackend();
-  assert.equal((await demo.register({ role: 'maker', name: 'A', workshop: 'W' })).verified, true);
+  assert.equal((await demo.register({ role: 'maker', name: 'A', workshop: 'W', country: 'JP' })).verified, true);
   assert.deepEqual(await demo.commissions.list(), []);
 });
 
@@ -816,7 +817,7 @@ test('Google sign-in: role at first sign-up, matched by sub afterwards, makers u
   const ask = await call('/api/google', { credential });
   assert.deepEqual([ask.status, ask.data.code], [409, 'role_required']);
   assert.equal((await call('/api/google', { credential, role: 'admin' })).status, 400);
-  const made = await call('/api/google', { credential, role: 'maker', workshop: 'Bench', verified: true, email: 'other@example.com' });
+  const made = await call('/api/google', { credential, role: 'maker', workshop: 'Bench', country: 'Italy', verified: true, email: 'other@example.com' });
   assert.equal(made.status, 200);
   const { user } = made.data;
   assert.deepEqual([user.role, user.name, user.email, user.verified], ['maker', 'Gil Google', 'gil@gmail.com', false]);
@@ -877,8 +878,11 @@ test('profile updates change only one’s own name and workshop details', async 
   assert.equal(res.status, 200);
   assert.deepEqual(res.data, { ...maker.user, workshop: 'New Bench', bio: 'Forty years' });
   assert.equal((await maker('/api/profile', { name: '  ' })).status, 400);
-  assert.equal((await maker('/api/profile', { country: '' })).data.country, '');
-  assert.deepEqual((await maker('/api/me')).data.user, { ...maker.user, workshop: 'New Bench', bio: 'Forty years', country: '' });
+  // A watchmaker's country is one from the list and cannot be emptied; a name is kept as its code.
+  assert.equal((await maker('/api/profile', { country: '' })).status, 400);
+  assert.equal((await maker('/api/profile', { country: 'Atlantis' })).status, 400);
+  assert.equal((await maker('/api/profile', { country: 'japan' })).data.country, 'JP');
+  assert.deepEqual((await maker('/api/me')).data.user, { ...maker.user, workshop: 'New Bench', bio: 'Forty years', country: 'JP' });
 });
 
 test('api.js: Google and profile calls, in server and demo mode', async (t) => {
@@ -908,7 +912,7 @@ test('api.js: Google and profile calls, in server and demo mode', async (t) => {
   await assert.rejects(demo.googleNonce(), /not available/);
   assert.equal(await demo.me(), null);
   await assert.rejects(demo.updateProfile({ name: 'X' }), /sign in/);
-  await demo.register({ role: 'maker', name: 'A', workshop: 'W' });
+  await demo.register({ role: 'maker', name: 'A', workshop: 'W', country: 'DE' });
   assert.equal((await demo.updateProfile({ workshop: 'W2' })).workshop, 'W2');
   assert.equal((await demo.me()).workshop, 'W2');
 });
@@ -1007,4 +1011,126 @@ test('designs saved before watches existed are still listed, grouped by name and
   assert.equal(market.watches(market.listDesigns(market.prepare({ designs: stored }), { id: client.user.id })).length, 4);
   // Lists that never met prepare() (an older copy of the page) still make one card each.
   assert.deepEqual(market.watches([{ id: 'x', name: 'A', updatedAt: '1' }, { id: 'y', name: 'A', updatedAt: '2' }]).map((w) => [w.id, w.versions.length]), [['x', 1], ['y', 1]]);
+});
+
+// ---------- watchmakers: country, verified, and where the client asks for offers from ----------
+test('a watchmaker’s country is required and comes from the list; clients may leave it out', async (t) => {
+  const { app, browser } = await start();
+  t.after(() => app.close());
+  const base = { role: 'maker', name: 'M', workshop: 'W', password: 'correct horse' };
+  for (const country of [undefined, '', 'Atlantis', 'XX', 42, ['CH']]) {
+    const res = await browser()('/api/register', { ...base, email: `no${String(country)}@example.com`, country });
+    assert.equal(res.status, 400, String(country));
+    assert.match(res.data.error, /country/i);
+  }
+  assert.equal((await join_(browser, 'maker', { country: 'ch' })).user.country, 'CH');
+  assert.equal((await join_(browser, 'maker', { country: ' United Kingdom ' })).user.country, 'GB');
+  assert.equal((await join_(browser, 'client')).user.country, '');
+  assert.equal((await join_(browser, 'client', { country: 'Atlantis' })).user.country, '', 'a client’s unknown country is dropped, not refused');
+
+  assert.equal(COUNTRIES.length, new Set(COUNTRIES.map(([code]) => code)).size);
+  assert.ok(COUNTRIES.every(([code, name]) => /^[A-Z]{2}$/.test(code) && name && countryCode(name) === code));
+  assert.ok(REGIONS.every((code) => countryCode(code) === code));
+  assert.deepEqual([countryCode('usa'), countryCode('Mars'), countryCode(null)], ['US', '', '']);
+});
+
+test('offers come only from the countries the client chose; widening opens it at once', async (t) => {
+  const { app, dir, browser } = await start({ openMakers: false });
+  t.after(() => app.close());
+  const client = await join_(browser, 'client');
+  const swiss = await join_(browser, 'maker', { country: 'CH' }), japanese = await join_(browser, 'maker', { country: 'JP' });
+  const waiting = await join_(browser, 'maker', { country: 'CH' }); // never approved
+  await verifyMaker(dir, swiss.user.email);
+  await verifyMaker(dir, japanese.user.email);
+  // Counts are of approved watchmakers only, and never name anyone.
+  assert.deepEqual((await browser()('/api/makers')).data, { total: 2, countries: { CH: 1, JP: 1 } });
+
+  for (const offersFrom of ['CH', ['Atlantis'], [null], { CH: true }, Array.from({ length: 13 }, (_, i) => COUNTRIES[i][0])]) {
+    assert.equal((await client('/api/commissions', { design: {}, offersFrom })).status, 400, JSON.stringify(offersFrom));
+  }
+  const { data: c } = await client('/api/commissions', { design: {}, offersFrom: ['CH', 'switzerland'] });
+  assert.deepEqual(c.offersFrom, ['CH']);
+  const at = `/api/commissions/${c.id}`;
+
+  // The Swiss watchmaker sees it and quotes. The Japanese one cannot see, open or quote it.
+  assert.deepEqual((await swiss('/api/commissions')).data.map((x) => x.id), [c.id]);
+  assert.deepEqual((await swiss(at)).data.offersFrom, ['CH']);
+  assert.deepEqual((await japanese('/api/commissions')).data, []);
+  assert.equal((await japanese(at)).status, 404);
+  assert.equal((await japanese(`${at}/quotes`, OFFER)).status, 404);
+  assert.equal((await japanese(`${at}/messages`, { text: 'hello' })).status, 404);
+  assert.equal((await swiss(`${at}/quotes`, OFFER)).status, 201);
+  // An unapproved watchmaker in the right country still cannot quote.
+  const refused = await waiting(`${at}/quotes`, OFFER);
+  assert.equal(refused.status, 403);
+  assert.match(refused.data.error, /waiting to be verified/);
+
+  // The client is told who made the offer: name, country, verified.
+  const [offer] = (await client(at)).data.quotes;
+  assert.deepEqual([offer.maker, offer.makerCountry, offer.makerVerified], [swiss.user.workshop, 'CH', true]);
+  assert.equal('openMakers' in (await client(at)).data, false);
+
+  // Only the client changes the choice, and only with countries from the list.
+  assert.equal((await swiss(`${at}/region`, { offersFrom: [] })).status, 403);
+  assert.equal((await client(`${at}/region`, { offersFrom: ['Atlantis'] })).status, 400);
+  assert.deepEqual((await client(at)).data.offersFrom, ['CH']);
+  const wide = await client(`${at}/region`, { offersFrom: [] });
+  assert.deepEqual([wide.status, wide.data.offersFrom], [200, []]);
+  assert.deepEqual((await japanese('/api/commissions')).data.map((x) => x.id), [c.id]);
+  assert.equal((await japanese(`${at}/quotes`, OFFER)).status, 201);
+
+  // Narrowing keeps the offers already made; a watchmaker now outside cannot revise theirs.
+  assert.deepEqual((await client(`${at}/region`, { offersFrom: ['JP', 'IT'] })).data.offersFrom, ['JP', 'IT']);
+  assert.equal((await client(at)).data.quotes.length, 2);
+  assert.equal((await swiss(at)).status, 200);
+  const late = await swiss(`${at}/quotes`, OFFER);
+  assert.equal(late.status, 403);
+  assert.match(late.data.error, /other countries/);
+  assert.equal((await japanese(`${at}/quotes`, { ...OFFER, price: 4000 })).status, 201);
+
+  // Withdrawn approval shows at once; once an offer is accepted the choice is fixed.
+  await verifyMaker(dir, swiss.user.email, false);
+  const quotes = (await client(at)).data.quotes;
+  assert.equal(quotes.find((q) => q.makerId === swiss.user.id).makerVerified, false);
+  assert.equal((await client(`${at}/accept`, { quoteId: quotes.find((q) => q.makerId === japanese.user.id).id })).status, 200);
+  assert.equal((await client(`${at}/region`, { offersFrom: [] })).status, 409);
+});
+
+test('with the testing switch on, nobody is shown as verified', () => {
+  const db = market.prepare({});
+  Object.defineProperty(db, 'openMakers', { value: true });
+  const client = { id: 'c', role: 'client', name: 'C' }, maker = { id: 'm', role: 'maker', name: 'M', country: 'DE', verified: true, bio: 'Enamel dials' };
+  db.users.push(client, maker);
+  const c = market.createCommission(db, client, { design: {}, offersFrom: ['DE'] });
+  market.quoteCommission(db, maker, c.id, OFFER);
+  const seen = market.getCommission(db, client, c.id);
+  assert.deepEqual([seen.openMakers, seen.quotes[0].makerVerified, seen.quotes[0].makerCountry, seen.quotes[0].makerAbout], [true, false, 'DE', 'Enamel dials']);
+  assert.deepEqual(market.makerCounts(db), { total: 1, countries: { DE: 1 }, open: true });
+});
+
+test('data from before countries and regions still loads', () => {
+  const db = market.prepare({
+    users: [{ id: 'c', role: 'client', name: 'C', country: 'somewhere' }, { id: 'old', role: 'maker', name: 'Old', verified: true },
+      { id: 'typed', role: 'maker', name: 'Typed', country: 'Switzerland', verified: true }, { id: 'odd', role: 'maker', name: 'Odd', country: 'Jura mountains', verified: true }],
+    commissions: [{ id: 'k1', clientId: 'c', createdAt: '2026-01-01T00:00:00.000Z', status: 'open', title: 'Old order', notes: '', design: {}, referenceId: null, acceptedQuoteId: null, threads: {},
+      quotes: [{ id: 'q1', makerId: 'old', maker: 'Old', price: 1, weeks: 1, currency: 'USD', quality: 'fine', notes: '', createdAt: '2026-01-02T00:00:00.000Z' }] }],
+  });
+  const [client, old, typed, odd] = db.users;
+  // No choice was stored: the commission is open to every verified watchmaker, with or without a country.
+  for (const maker of [old, typed, odd]) assert.equal(market.listCommissions(db, maker).length, 1);
+  const seen = market.getCommission(db, client, 'k1');
+  assert.deepEqual([seen.offersFrom, seen.quotes[0].makerCountry, seen.quotes[0].makerVerified], [[], '', true]);
+  assert.deepEqual([market.publicUser(old).country, market.publicUser(typed).country, market.publicUser(odd).country, market.publicUser(client).country], ['', 'CH', '', '']);
+  assert.deepEqual(market.makerCounts(db), { total: 3, countries: { CH: 1 } });
+  // A country typed by hand before the list counts; no country means only "anywhere" commissions are shown.
+  market.setOffersFrom(db, client, 'k1', ['CH']);
+  assert.equal(market.listCommissions(db, typed).length, 1);
+  assert.equal(market.listCommissions(db, odd).length, 0);
+  assert.equal(market.listCommissions(db, old).length, 1, 'their earlier offer keeps the commission in their list');
+  assert.throws(() => market.quoteCommission(db, old, 'k1', OFFER), /other countries/);
+  // A legacy watchmaker is asked for a country when they next save their details.
+  assert.throws(() => market.updateProfile(db, old, { name: 'Old B' }), /country/i);
+  assert.equal(market.updateProfile(db, old, { name: 'Old B', country: 'CH' }).country, 'CH');
+  assert.equal(market.quoteCommission(db, old, 'k1', OFFER).makerId, 'old');
+  assert.equal(market.updateProfile(db, client, { name: 'C2' }).country, '');
 });

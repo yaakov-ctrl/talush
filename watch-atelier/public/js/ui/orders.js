@@ -7,6 +7,8 @@ import { backend, selection } from './session.js';
 import { specList, specLine, referenceFigure, sectionView, techSheet } from './spec.js';
 import { milestones, stageName } from './timeline.js';
 import { thread } from './thread.js';
+import { countryName, countryList } from '../countries.js';
+import { makerLine, regionPicker } from './makers.js';
 
 // ---------- offer terms ----------
 // The offer record has one free-text field. The terms a client needs to compare are written on its first line
@@ -62,7 +64,7 @@ function beforeYouAccept(design) {
 }
 
 export async function drawCommissions(ctx) {
-  const head = pageHead('Your commissions', 'Offers from watchmakers', 'Only you see these offers. No payment is taken here.').filter(Boolean);
+  const head = pageHead('Your commissions', 'Offers from verified watchmakers', 'Only you see these offers. No payment is taken here.').filter(Boolean);
   ctx.root.replaceChildren(...head, loading('Fetching your commissions…'));
   try {
     const list = await (await backend()).commissions.list();
@@ -88,6 +90,7 @@ export async function drawOrder(ctx) {
   const back = () => el('p', { class: 'back-links' }, el('a', { href: '#commissions' }, '← All commissions'));
   ctx.root.replaceChildren(back(), loading('Opening your order…'));
   let open = null; // the visible conversation
+  let only = ''; // offers shown: every country, or one
   async function load(problem = '') {
     try {
       const r = await (await backend()).commissions.get(id);
@@ -109,7 +112,7 @@ export async function drawOrder(ctx) {
     const talkTo = (quote) => {
       open?.stop();
       selection.set({ makerId: quote.makerId });
-      open = thread(ctx, { id: r.id, makerId: quote.makerId, role: 'client', title: `Conversation with ${quote.maker}` });
+      open = thread(ctx, { id: r.id, makerId: quote.makerId, role: 'client', title: `Conversation with ${quote.maker}`, who: makerLine(quote, r.openMakers) });
       talk.replaceChildren(open.node);
       for (const b of ctx.root.querySelectorAll('.offer-message')) b.setAttribute('aria-pressed', String(b.dataset.maker === quote.makerId));
     };
@@ -123,9 +126,10 @@ export async function drawOrder(ctx) {
     const offer = (q) => {
       const accepted = r.acceptedQuoteId === q.id;
       return el('article', { class: `offer${accepted ? ' offer--accepted' : ''}${awarded && !accepted ? ' offer--closed' : ''}` },
-        el('div', { class: 'offer-head' }, el('h4', {}, q.maker),
+        el('div', { class: 'offer-head' }, el('div', { class: 'offer-who' }, el('h4', {}, q.maker), makerLine(q, r.openMakers)),
           accepted ? el('span', { class: 'badge badge--verified offer-chosen' }, '✓ Your watchmaker') : awarded ? el('span', { class: 'badge' }, 'Not chosen') : ''),
         offerFacts(q),
+        q.makerAbout && el('details', { class: 'offer-about' }, el('summary', {}, 'About this workshop'), el('p', {}, q.makerAbout)),
         (!awarded || accepted) && el('div', { class: 'offer-actions' },
           el('button', { type: 'button', class: 'chip lock offer-message', 'data-maker': q.makerId, 'aria-pressed': 'false', onclick: () => talkTo(q) }, accepted ? 'Open the conversation' : 'Message'),
           !awarded && confirmButton('Accept this offer', `Confirm ${q.maker} at ${money(q.price, q.currency)}`, () => act((c) => c.accept(r.id, q.id)))));
@@ -140,6 +144,23 @@ export async function drawOrder(ctx) {
     const offersTitle = awarded ? 'Your accepted offer' : quotes.length ? `${quotes.length} ${quotes.length === 1 ? 'offer' : 'offers'} to compare` : 'Awaiting offers';
     const shown = awarded ? [...quotes.filter((q) => q === chosen), ...quotes.filter((q) => q !== chosen)] : quotes;
 
+    // Offers from several countries can be looked at one country at a time.
+    const place = (q) => q.makerCountry || '-'; // '-': no country on file
+    const places = [...new Set(quotes.map(place))].sort((x, y) => countryName(x).localeCompare(countryName(y)));
+    if (!places.includes(only)) only = '';
+    const offerList = el('div', { class: 'offer-list' });
+    const byCountry = !awarded && places.length > 1 && el('div', { class: 'chips offer-countries', role: 'group', 'aria-label': 'Show offers from' });
+    const listOffers = () => {
+      offerList.replaceChildren(...shown.filter((q) => !byCountry || !only || place(q) === only).map(offer));
+      if (byCountry) byCountry.replaceChildren(...[['', 'All countries'], ...places.map((p) => [p, countryName(p) || 'Country not given'])].map(([value, label]) =>
+        el('button', { type: 'button', class: 'chip lock', 'aria-pressed': String(only === value), onclick: () => { only = value; listOffers(); } }, label)));
+      if (open) for (const b of offerList.querySelectorAll('.offer-message')) b.setAttribute('aria-pressed', String(b.dataset.maker === selection.get().makerId));
+    };
+    listOffers();
+    // Where offers may come from. Changing it takes effect at once; offers already here stay.
+    const from = !awarded ? regionPicker({ value: r.offersFrom ?? [], onchange: async (codes) => { r.offersFrom = (await (await backend()).commissions.setOffersFrom(r.id, codes)).offersFrom; } })
+      : r.offersFrom?.length ? el('p', { class: 'meta' }, `You asked for offers from ${countryList(r.offersFrom)}.`) : '';
+
     ctx.root.replaceChildren(back(),
       ...pageHead('Your order', r.title, r.notes ? `Your note to the watchmaker: ${r.notes}` : null).filter(Boolean),
       milestones(r.status, 'client'),
@@ -149,7 +170,9 @@ export async function drawOrder(ctx) {
         el('div', { class: 'order-main' },
           el('section', { class: 'offers' }, el('h3', {}, offersTitle),
             el('p', { class: 'meta no-payment' }, awarded ? 'No payment is taken here. Agree payment in writing with your watchmaker.' : 'No payment is taken here. Accepting an offer chooses your watchmaker.'),
-            shown.length ? shown.map(offer) : empty('No offers yet. They will appear here as watchmakers reply.', el('button', { type: 'button', class: 'btn small', onclick: () => load() }, 'Check again')),
+            byCountry || '',
+            shown.length ? offerList : empty('No offers yet. They will appear here as verified watchmakers reply.', el('button', { type: 'button', class: 'btn small', onclick: () => load() }, 'Check again')),
+            from,
             !awarded && beforeYouAccept(design)),
           talk,
           el('section', { class: 'frozen' }, el('h3', {}, 'Frozen specification'),
