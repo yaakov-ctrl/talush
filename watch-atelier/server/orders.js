@@ -96,17 +96,22 @@ export function createOrders({ db, save, dataDir, payments, limiter, limits, own
   }
 
   /** Trait's own account exists only when the server is given its address and a password; nobody can register it. */
+  /** In a word, for the health check: whether Trait's own account can sign in, and if not, why. Never the address or the password. */
+  let ownerState = 'no-email';
   async function ensureOwner() {
     if (!owner) return;
     const existing = db.users.find((u) => u.email === owner);
     if (existing && existing.role !== 'owner') {
       console.error(`OWNER_EMAIL ${owner} already belongs to a ${existing.role} account, so the owner page stays off. Remove that account first.`);
+      ownerState = 'address-taken';
       return;
     }
     if (typeof ownerPassword !== 'string' || ownerPassword.length < 12) {
       console.error(existing ? 'OWNER_PASSWORD is missing or shorter than 12 characters: the owner keeps the password set before.' : 'Set OWNER_PASSWORD (12 characters or more) to create the owner account.');
+      ownerState = existing ? 'ready-old-password' : 'password-too-short';
       return;
     }
+    ownerState = 'ready';
     // The password in the environment is the owner's password, every time the server starts. Unchanged, nothing is touched.
     // Changed, the new one replaces the old and every device signed in with the old one is signed out.
     if (existing?.salt && existing.hash === await hashPassword(ownerPassword, existing.salt)) return;
@@ -262,5 +267,5 @@ export function createOrders({ db, save, dataDir, payments, limiter, limits, own
     return false;
   }
 
-  return { handle, webhook, after, tick, ensureOwner, messageLimit, uploadLimit, isOwnerEmail: (email) => Boolean(owner) && email === owner };
+  return { handle, webhook, after, tick, ensureOwner, ownerState: () => ownerState, messageLimit, uploadLimit, isOwnerEmail: (email) => Boolean(owner) && email === owner };
 }

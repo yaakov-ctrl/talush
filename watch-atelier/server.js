@@ -627,7 +627,7 @@ export async function createApp({
     let match;
 
     if (path === '/api/health' && m === 'GET') {
-      return send(200, { ai: Boolean(designer), ...(aiIssue && { aiIssue }), ...(visualiser && { visualise: true }), ...(clientId && { google: clientId }) });
+      return send(200, { ai: Boolean(designer), ...(orders.ownerState() !== 'no-email' && { owner: orders.ownerState() }), ...(aiIssue && { aiIssue }), ...(visualiser && { visualise: true }), ...(clientId && { google: clientId }) });
     }
     if (path === '/api/google/nonce' && m === 'GET' && clientId) {
       nonceLimit(clientIp(req));
