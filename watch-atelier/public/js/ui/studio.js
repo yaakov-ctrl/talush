@@ -10,6 +10,9 @@ import { preparePhoto, isPhoto, toBlob, PHOTO_TYPES } from './photos.js';
 import { facts, checks } from './spec.js';
 import { mountPhotoView } from './photoview.js';
 import { zoomView, zoomState, resetZoom, refreshFull, closeFull, zoomToBox } from './zoom.js';
+import { ground, flatPhoto } from './tint.js';
+import { mountHero } from './hero.js';
+import { watches } from '../market.js';
 import { partPanel, whichPanel, choiceButtons, priceRange, partName, partNoun, partLabels, lockNames, isKept, lockIcon } from './parts.js';
 
 const MAX_PHOTOS = 2;
@@ -19,6 +22,8 @@ const NEXT = ['Make it slimmer', 'A warmer metal', 'More vintage'];
 const blankMark = '<svg viewBox="-60 -60 120 120" aria-hidden="true" fill="none" stroke="currentColor" stroke-width=".5"><circle r="55"/><circle r="49" stroke-dasharray="1 4"/><circle r="34" opacity=".5"/><path d="M-60 0H60M0 -60V60" opacity=".35"/></svg>';
 /** A small picture of a design, for every grid and list. */
 const thumb = (design) => svg(renderTop(design, { crop: true, detail: 'thumb' }));
+/** The same small drawing on the watch's own ground. */
+const tile = (design) => ground(el('span', { class: 'tile', 'aria-hidden': 'true' }, thumb(design)), design);
 
 /**
  * One journey: the conversation, every watch that was on screen, and what the designer must be told again with each message.
@@ -26,6 +31,7 @@ const thumb = (design) => svg(renderTop(design, { crop: true, detail: 'thumb' })
  */
 const fresh = () => ({ log: [], versions: [], at: -1, ideas: null, trail: [], suggestions: [], locks: [], locksAt: 2, reference: null, state: {}, component: null, shades: null, estimate: null, scope: null, walk: null });
 const newId = () => `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
+const isWatch = (v) => typeof v === 'string' && /^[\w-]{1,40}$/.test(v);
 /** Journeys stored by earlier editions: proposals become ideas, every version gets an id. */
 function upgrade(stored) {
   const { options, ...rest } = stored ?? {};
@@ -40,6 +46,8 @@ function upgrade(stored) {
   out.walk = null; // a walk-through does not outlive the visit
   if (!Array.isArray(out.suggestions)) out.suggestions = [];
   for (const v of out.versions) v.id ??= newId();
+  // Versions kept before a watch had an id: a run under one name was one watch.
+  out.versions.forEach((v, i, all) => { if (!isWatch(v.watch)) v.watch = (all[i - 1]?.name === v.name && all[i - 1].watch) || newId(); });
   if (!Array.isArray(out.ideas)) out.ideas = Array.isArray(options) && options.length ? options : null;
   if (!(out.at >= -1 && out.at < out.versions.length)) out.at = out.versions.length - 1;
   return out;
@@ -94,14 +102,15 @@ function goTo(index) {
 }
 function addVersion(version) {
   const from = currentVersion();
-  journey.versions = [...journey.versions.slice(-(MAX_VERSIONS - 1)), { id: newId(), ...(session.user && { owner: session.user.id }), ...version }];
+  journey.versions = [...journey.versions.slice(-(MAX_VERSIONS - 1)), { id: newId(), watch: from?.watch ?? newId(), ...(session.user && { owner: session.user.id }), ...version }]; // `watch`: a change to the watch on screen is a version of that watch; from a blank page it is a new one
   journey.at = from ? journey.versions.indexOf(from) : -1; // the list may have shifted
   goTo(journey.versions.length - 1);
   autoSave(currentVersion()); // every version joins the client's own catalogue
 }
 /** Put an idea on the screen as a version (the same drawing is never listed twice). */
 function show(idea) {
-  const at = journey.versions.findIndex((v) => same(v.design, idea.design));
+  const watch = currentVersion()?.watch;
+  const at = journey.versions.findIndex((v) => v.watch === watch && same(v.design, idea.design));
   if (at >= 0) goTo(at);
   else {
     const { design, concept, why, adjusted, changes, applied, tier, fit } = idea;
@@ -119,8 +128,8 @@ function undo() {
 }
 
 /** Start from a finished design: a signature, an inspiration, or one of the client's own. */
-export function keep(name, design, saved, concept) {
-  addVersion({ name, design, ...(concept && { concept }), ...(saved && { saved: { ...saved, at: fingerprint({ name, design }) } }) });
+export function keep(name, design, saved, concept, watch) {
+  addVersion({ name, design, ...(concept && { concept }), ...(isWatch(watch) && { watch }), ...(saved && { saved: { ...saved, at: fingerprint({ name, design }) } }) });
   journey.ideas = null;
   say('house', `${name} is on the page. Tell me what to change, or click any part of the watch.`);
   save();
@@ -236,7 +245,8 @@ function present(reply, { fresh = false, part = false } = {}) {
   const differs = ideas.findIndex((o) => !same(o.design, current()));
   const chosen = (fresh || !revised) && differs > 0 ? differs : 0;
   const proposed = ideas.length && `Ideas drawn: ${ideas.map((o, i) => `${i + 1}. ${o.name}`).join(', ')}. The watch on screen is now ${chosen + 1}${ideas.length > 1 ? '; the others wait at the side' : ''}.`;
-  say('house', String(reply.message ?? ''), { proposed, applied, feasibility: verdictsOf(reply), note: reply.note, signin: reply.signin });
+  const detail = typeof reply.detail === 'string' && reply.detail.trim() !== String(reply.message ?? '').trim() ? reply.detail.trim().slice(0, 4000) : ''; // the long text, folded under the short one
+  say('house', String(reply.message ?? ''), { proposed, applied, feasibility: verdictsOf(reply), note: reply.note, signin: reply.signin, detail });
   if (!ideas.length) return;
   journey.ideas = ideas;
   show(ideas[chosen]);
@@ -279,13 +289,15 @@ async function ask(brief, photos = [], options = {}) {
 }
 
 // ---------- saving to an account ----------
-const queue = new WeakMap(); // one save at a time per version, so it is never created twice
+const queue = new WeakMap(); // the save each version is waiting on
+let saving = Promise.resolve(); // one save at a time, in the order the versions were made
 const fingerprint = (d) => `${d.name}\n${JSON.stringify(normalize(d.design))}`;
 const isSaved = (version) => version.saved?.by === session.user?.id && version.saved.at === fingerprint(version);
 
 export function saveDesign(version) {
   const user = session.user?.id;
-  const run = (queue.get(version) ?? Promise.resolve()).catch(() => {}).then(() => store(version, user));
+  const run = saving.catch(() => {}).then(() => store(version, user));
+  saving = run;
   queue.set(version, run);
   return run;
 }
@@ -294,21 +306,41 @@ async function store(version, user) {
   const api = await backend();
   if (!user || session.user?.id !== user || isSaved(version)) return; // signed out meanwhile, or nothing new
   const at = fingerprint(version);
-  const body = { name: version.name, design: version.design };
+  const note = noteOf(version);
+  const body = () => ({ name: version.name, design: version.design, watchId: version.watch, ...(note && { note }) });
   let id = version.saved?.by === user ? version.saved.id : undefined;
-  // The same drawing kept twice (a signature, say) is one catalogue entry.
-  if (!id) id = (await api.designs.list()).find((item) => fingerprint(item) === at)?.id;
+  if (!id) {
+    const list = await api.designs.list();
+    const last = watches(list).find((w) => w.id === version.watch)?.versions[0];
+    // Unchanged since the last saved version of this watch: there is nothing new to keep.
+    let found = last && fingerprint(last) === at ? last : null;
+    // A watch that begins as a drawing already in the catalogue (the same signature opened twice, say) carries on as that watch.
+    if (!found && !last) {
+      found = list.find((item) => fingerprint(item) === at);
+      if (found) rehome(version.watch, found.watchId);
+    }
+    id = found?.id;
+  }
   if (!id || version.saved) {
     let out;
-    try { out = await api.designs.save({ ...(id && { id }), ...body }); } catch (e) {
+    try { out = await api.designs.save({ ...(id && { id }), ...body() }); } catch (e) {
       if (!id) throw e;
-      out = await api.designs.save(body); // the saved copy was removed elsewhere
+      out = await api.designs.save(body()); // the saved copy was removed elsewhere
     }
     id = out?.id ?? id;
+    rehome(version.watch, out?.watchId); // the catalogue decides which watch a saved version belongs to
   }
   version.owner = user;
   version.saved = { id, by: user, at };
   save();
+}
+
+/** The short "what changed" line kept with a saved version. */
+const noteOf = (v) => String(v.applied || (v.changes ?? []).filter((c) => c.label).slice(0, 2).map((c) => `${c.label}: ${c.to}`).join(', ')).slice(0, 140);
+/** Move this browser's versions of one watch to the id the catalogue knows it by. */
+function rehome(from, to) {
+  if (!isWatch(to) || from === to) return;
+  for (const v of journey.versions) if (v.watch === from) v.watch = to;
 }
 
 export function autoSave(version) {
@@ -319,6 +351,13 @@ export function autoSave(version) {
 /** Versions this browser holds that never reached the account, say kept before signing in. Another person's are left alone. */
 export async function syncDesigns() {
   const mine = journey.versions.filter((v) => !v.saved && (!v.owner || v.owner === session.user?.id));
+  const kept = journey.versions.filter((v) => v.saved?.by === session.user?.id);
+  if (session.user && kept.length) {
+    // Saved versions take their watch from the catalogue, so that what is made from them next joins the right card.
+    const known = new Map((await (await backend()).designs.list()).map((item) => [item.id, item.watchId]));
+    for (const v of kept) rehome(v.watch, known.get(v.saved.id));
+    save();
+  }
   for (const version of mine) await saveDesign(version);
 }
 
@@ -649,7 +688,7 @@ function zoomBar3d(api) {
 /** The large watch, as the front drawing or a 3D model to turn. The choice is remembered. */
 function watchView(d) {
   const wants3d = view3d();
-  const box = el('div', { class: 'viewer' });
+  const box = ground(el('div', { class: 'viewer' }), d);
   const hint = el('p', { class: 'view-hint', role: 'status' });
   const drawing = (parts = false) => svg(renderTop(d, parts ? { parts: true } : undefined), 'portrait');
   const pick = (on) => { if (on !== wants3d) { storage.set('atelier.view3d', on); drawStudio(); } };
@@ -723,7 +762,7 @@ function ideasColumn() {
     el('div', { class: 'ideas-list' }, cards.map((o) => {
       const on = same(o.design, current()), facts = ideaFacts(o);
       return el('button', { type: 'button', class: 'idea', 'aria-pressed': String(on), title: o.concept || o.story || o.name, onclick: () => { if (!on) { show(o); save(); drawStudio(); } } },
-        thumb(o.design), el('span', { class: 'idea-text' }, el('strong', {}, o.name), o.story && el('span', { class: 'idea-story' }, o.story),
+        tile(o.design), el('span', { class: 'idea-text' }, el('strong', {}, o.name), o.story && el('span', { class: 'idea-story' }, o.story),
           facts.map((t) => el('span', { class: 'idea-facts' }, t)), el('span', { class: 'idea-state' }, on ? 'On screen' : 'Try it')));
     })));
 }
@@ -788,6 +827,7 @@ function bubble(m, last) {
   return el('div', { class: `say ${m.who}` },
     m.photos?.length && el('div', { class: 'say-photos' }, m.photos.map((src) => el('img', { src, alt: 'Attached reference photo', width: 72 }))),
     paragraphs.map((t) => el('p', {}, t)),
+    m.detail && el('details', { class: 'say-more' }, el('summary', {}, 'Details'), String(m.detail).split(/\n{2,}/).filter((t) => t.trim()).map((t) => el('p', {}, t))),
     m.feasibility?.length && verdicts(m.feasibility),
     offer && choiceButtons(offer, { onChoose: choose, disabled: Boolean(busy) }),
     m.note && el('p', { class: 'say-note' }, m.note),
@@ -937,6 +977,7 @@ export function drawStudio() {
   else if (busy) body = el('div', { class: 'blank thinking', role: 'status' }, svg(blankMark), el('p', {}, 'Drawing…'));
   else body = blankPage();
   if (!version) { dropViewer(); closeFull('studio'); resetZoom(stageZoom); sel = null; }
+  if (version && drawn.kind && drawn.id !== version.id) body.classList.add('bench--new'); // a new watch settles in
   canvas.replaceChildren(body);
   // The page stays where the client left it; only a different kind of page starts from the top.
   canvas.scrollTop = kind === drawn.kind ? top : 0;
@@ -966,26 +1007,28 @@ const startFrom = (entry) => {
 // Until one arrives, and wherever one is missing or fails to load, the drawing is shown.
 let photoIndex = null;
 const photosReady = fetch('img/watches/index.json').then((r) => (r.ok ? r.json() : {})).then((index) => { photoIndex = index && typeof index === 'object' ? index : {}; }).catch(() => { photoIndex = {}; });
+const SMALL = '(max-width: 610px) 50vw, (max-width: 1199px) 34vw, 420px', BIG = '(max-width: 610px) 100vw, 50vw'; // how wide a card's photograph is shown
 function cardArt(id, design) {
-  const art = el('span', { class: 'watch-card-art' }, thumb(design));
+  const art = ground(el('span', { class: 'watch-card-art' }, thumb(design)), design);
   photosReady.then(() => {
     const entry = Object.hasOwn(photoIndex, id) ? photoIndex[id] : null;
     const file = typeof entry === 'string' ? entry : entry?.file;
     if (typeof file !== 'string' || !/^[\w][\w.-]*\.(png|jpe?g|webp|avif)$/i.test(file)) return;
     const drawing = art.firstElementChild;
-    const image = el('img', { alt: String(entry?.alt ?? ''), decoding: 'async' });
-    image.addEventListener('load', () => { art.classList.add('watch-card-art--photo'); art.replaceChildren(image); });
-    image.addEventListener('error', () => { art.classList.remove('watch-card-art--photo'); art.replaceChildren(drawing); });
+    const flat = flatPhoto(id); // the same photograph on a white backdrop, so it takes the card's ground
+    const image = el('img', { alt: String(entry?.alt ?? ''), decoding: 'async', ...(flat && { width: flat.width, height: flat.height }) });
+    image.addEventListener('load', () => { art.classList.add('watch-card-art--photo'); art.classList.toggle('watch-card-art--flat', Boolean(flat)); art.replaceChildren(image); });
+    image.addEventListener('error', () => { art.classList.remove('watch-card-art--photo', 'watch-card-art--flat'); art.replaceChildren(drawing); });
     // Fetched only when the card comes near the screen; the drawing holds its place meanwhile.
-    const fetchIt = () => { image.src = `img/watches/${file}`; };
+    const fetchIt = () => { if (flat) { image.sizes = art.closest('.watch-card--featured') ? BIG : SMALL; image.srcset = flat.srcset; image.src = flat.src; } else image.src = `img/watches/${file}`; };
     if (typeof IntersectionObserver !== 'function') return fetchIt();
     const near = new IntersectionObserver((seen) => { if (seen.some((x) => x.isIntersecting)) { near.disconnect(); fetchIt(); } }, { rootMargin: '377px' });
     near.observe(art);
   });
   return art;
 }
-/** One card for every list of starting watches: the same modest size on the home page and in the gallery. */
-const watchCard = ({ id, kind, name, story, design, start }) => el('button', { type: 'button', class: 'watch-card', onclick: start },
+/** One card for every list of starting watches: the picture fills it, the name sits under it. A featured card is larger where there is room. */
+const watchCard = ({ id, kind, name, story, design, start, featured = false }) => el('button', { type: 'button', class: `watch-card${featured ? ' watch-card--featured' : ''}`, onclick: start },
   cardArt(id, design), el('strong', {}, name), el('span', { class: 'watch-card-story' }, story));
 
 const cards = new Map(); // drawn once, reused by every filter
@@ -1011,7 +1054,7 @@ const FILTERS = [
 let galleryFilter = {};
 
 export function drawInspiration(ctx) {
-  const grid = el('div', { class: 'watch-grid' });
+  const grid = el('div', { class: 'watch-grid watch-grid--gallery' });
   const count = el('p', { class: 'meta gallery-count', role: 'status' });
   const search = el('input', { type: 'search', class: 'gallery-search', placeholder: 'Search', 'aria-label': 'Search the gallery', value: galleryFilter.query ?? '', oninput: (e) => set({ query: e.target.value }) });
   const moods = el('div', { class: 'chips gallery-moods', role: 'group', 'aria-label': 'Kind of watch' });
@@ -1028,7 +1071,8 @@ export function drawInspiration(ctx) {
       el('button', { type: 'button', class: 'chip', 'aria-pressed': String((galleryFilter.mood ?? '') === v), onclick: () => set({ mood: v }) }, t)));
     clear.hidden = !Object.values(galleryFilter).some(Boolean);
     count.textContent = found.length === INSPIRATION.length ? `All ${INSPIRATION.length} watches` : `${found.length} of ${INSPIRATION.length} watches`;
-    grid.replaceChildren(...(found.length ? found.map((e) => inspirationCard(e, ctx.go))
+    let pictured = 0; // every other photographed watch is shown large, for rhythm
+    grid.replaceChildren(...(found.length ? found.map((e) => { const card = inspirationCard(e, ctx.go); const big = card.classList.toggle('watch-card--featured', Boolean(flatPhoto(e.id)) && pictured++ % 2 === 0); card.querySelector('img')?.setAttribute('sizes', big ? BIG : SMALL); return card; })
       : [el('div', { class: 'state state--empty' }, el('p', {}, 'Nothing matches. Try fewer filters.'),
         el('a', { class: 'btn small', href: '#studio' }, 'Describe it instead'))]));
   }
@@ -1054,10 +1098,11 @@ export function initStudio() {
     ...INSPIRATION.map((entry) => ({ id: entry.id, name: entry.name, story: entry.story, design: inspirationDesign(entry), start: () => { startFrom(entry); openStudio('studio'); } }))];
   const row = () => {
     const pictured = (e) => Boolean(photoIndex && Object.hasOwn(photoIndex, e.id));
-    $('templates').replaceChildren(...[...starts.filter(pictured), ...starts.filter((e) => !pictured(e))].slice(0, 6).map(watchCard));
+    $('templates').replaceChildren(...[...starts.filter(pictured), ...starts.filter((e) => !pictured(e))].slice(0, 9).map((e, i) => watchCard({ ...e, featured: i === 0 })));
   };
   row();
   photosReady.then(row);
+  mountHero((id) => starts.find((e) => e.id === id));
   $('inspiration-all').textContent = `See all ${INSPIRATION.length}`;
 
   $('restart').addEventListener('click', () => { resetJourney(); drawStudio(); $('brief').focus(); });

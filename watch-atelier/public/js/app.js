@@ -4,7 +4,7 @@ import { session, ready, refreshUser, selection, signIn, afterSignIn } from './u
 import { initStudio, drawStudio, drawInspiration, leaveStudio, forgetPhotos, resetJourney, syncDesigns, journey, save } from './ui/studio.js';
 import { drawDossier } from './ui/dossier.js';
 import { drawAuth } from './ui/auth.js';
-import { drawDesigns } from './ui/designs.js';
+import { drawDesigns, drawWatch } from './ui/designs.js';
 import { drawCommissions, drawOrder } from './ui/orders.js';
 import { drawMakerWelcome, drawOpen, drawOrders, drawJob, drawWorkshop } from './ui/maker.js';
 
@@ -15,6 +15,7 @@ const PAGES = {
   signin: { draw: (ctx) => drawAuth(ctx, 'signin') },
   join: { draw: (ctx) => drawAuth(ctx, 'join') },
   designs: { role: 'client', draw: drawDesigns },
+  watch: { role: 'client', draw: drawWatch },
   commissions: { role: 'client', draw: drawCommissions },
   order: { role: 'client', draw: drawOrder },
   makers: { draw: (ctx) => (session.user?.role === 'maker' ? drawOpen(ctx) : drawMakerWelcome(ctx)) },
@@ -22,7 +23,7 @@ const PAGES = {
   orders: { role: 'maker', draw: drawOrders },
   workshop: { role: 'maker', draw: drawWorkshop },
 };
-const PARENT = { order: 'commissions', job: 'makers', join: 'signin' };
+const PARENT = { watch: 'designs', order: 'commissions', job: 'makers', join: 'signin' };
 
 let visit = 0, leaving = [], synced = null;
 

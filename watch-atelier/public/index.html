@@ -8,6 +8,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#FAFAF8">
   <link rel="preload" href="fonts/hanken-normal-100-900.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" as="image" type="image/webp" href="img/watches/flat/lagoon-noon-900.webp" imagesrcset="img/watches/flat/lagoon-noon-480.webp 480w, img/watches/flat/lagoon-noon-900.webp 896w" imagesizes="(max-width: 900px) 78vw, 560px" fetchpriority="high">
   <script src="js/theme.js"></script>
   <link rel="stylesheet" href="fonts/fonts.css">
   <link rel="stylesheet" href="styles.css">
@@ -29,21 +30,39 @@
   <main>
     <section id="view-home" class="home">
       <div class="hero" id="hero">
-        <h1>Design a watch that can really be made.</h1>
-        <p class="lead">Describe it. We check every part works. Watchmakers send you offers.</p>
-        <form class="sentence" id="hero-form">
-          <input id="hero-brief" class="sentence-input" type="text" maxlength="600" autocomplete="off" enterkeyhint="go" aria-label="Describe your watch" placeholder="A slim gold watch with a green dial">
-          <button class="btn primary" id="hero-draw">Draw it</button>
-        </form>
+        <div class="hero-copy">
+          <h1>Design a watch that can really be made.</h1>
+          <p class="lead">Describe it. We check every part works. Watchmakers send you offers.</p>
+          <form class="sentence" id="hero-form">
+            <input id="hero-brief" class="sentence-input" type="text" maxlength="600" autocomplete="off" enterkeyhint="go" aria-label="Describe your watch" placeholder="A steel diver with an aqua dial">
+            <button class="btn primary" id="hero-draw">Draw it</button>
+          </form>
+        </div>
+        <div class="hero-show" id="hero-show">
+          <button type="button" class="hero-watch" id="hero-watch" aria-label="Open Lagoon at Noon in the studio">
+            <img class="hero-photo is-on" src="img/watches/flat/lagoon-noon-900.webp" srcset="img/watches/flat/lagoon-noon-480.webp 480w, img/watches/flat/lagoon-noon-900.webp 896w" sizes="(max-width: 900px) 78vw, 560px" width="896" height="1200" alt="" fetchpriority="high">
+          </button>
+          <p class="hero-tag" aria-hidden="true"><span id="hero-name">Lagoon at Noon</span></p>
+          <div class="hero-dots" id="hero-dots" role="group" aria-label="Example watches"></div>
+        </div>
       </div>
       <ul class="points">
-        <li><h3>Describe it</h3><p>Say what you want, see it drawn, change anything.</p></li>
-        <li class="point--key"><h3>Checked to be buildable</h3><p>Every part, size and material is checked to fit and work together. If something cannot be made, you are told why.</p></li>
-        <li><h3>Real offers from watchmakers</h3><p>Independent watchmakers send prices and timelines. You choose.</p></li>
+        <li>
+          <svg class="point-art point-art--say" viewBox="0 0 64 64" aria-hidden="true"><rect class="pa-field" x="3" y="14" width="58" height="36" rx="14"/><path class="pa-words" d="M14 32h22"/><path class="pa-caret" d="M42 24v16"/></svg>
+          <h3>Describe it</h3><p>Say what you want, see it drawn, change anything.</p>
+        </li>
+        <li class="point--key">
+          <svg class="point-art point-art--check" viewBox="0 0 64 64" aria-hidden="true"><path class="pa-strap" d="M24 6h16v9H24zM24 49h16v9H24z"/><circle class="pa-case" cx="32" cy="32" r="19"/><path class="pa-tick" d="M23 32.5l6.5 6.5L42 26"/></svg>
+          <h3>Checked to be buildable</h3><p>Every part, size and material is checked to fit and work together. If something cannot be made, you are told why.</p>
+        </li>
+        <li>
+          <svg class="point-art point-art--offers" viewBox="0 0 64 64" aria-hidden="true"><rect class="pa-offer" x="6" y="8" width="52" height="13" rx="6.5"/><rect class="pa-offer pa-offer--yes" x="6" y="25.5" width="52" height="13" rx="6.5"/><rect class="pa-offer" x="6" y="43" width="52" height="13" rx="6.5"/><circle class="pa-pick" cx="48" cy="32" r="3"/></svg>
+          <h3>Real offers from watchmakers</h3><p>Independent watchmakers send prices and timelines. You choose.</p>
+        </li>
       </ul>
       <div class="signatures" id="signatures">
         <h2>Or start from one of these</h2>
-        <div id="templates" class="watch-grid watch-grid--six"></div>
+        <div id="templates" class="watch-grid watch-grid--home"></div>
         <div class="actions"><a class="btn" href="#inspiration" id="inspiration-all">See the gallery</a></div>
       </div>
       <p class="home-foot"><a class="link" href="#makers">For watchmakers</a></p>

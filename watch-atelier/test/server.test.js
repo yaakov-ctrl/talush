@@ -912,3 +912,99 @@ test('api.js: Google and profile calls, in server and demo mode', async (t) => {
   assert.equal((await demo.updateProfile({ workshop: 'W2' })).workshop, 'W2');
   assert.equal((await demo.me()).workshop, 'W2');
 });
+
+test('saved versions are grouped into watches', async (t) => {
+  const { app, browser } = await start();
+  t.after(() => app.close());
+  const a = await join_(browser, 'client'), b = await join_(browser, 'client');
+
+  // Versions of one watch share its id and are numbered in the order they arrive.
+  const one = (await a('/api/designs', { name: 'Diver', design: {}, watchId: 'w-1', note: ' Strap colour: oxblood ' })).data;
+  assert.equal(one.watchId, 'w-1');
+  assert.equal(one.version, 1);
+  assert.equal(one.note, 'Strap colour: oxblood');
+  assert.ok(one.createdAt);
+  const two = (await a('/api/designs', { name: 'Diver', design: { caseDiameter: 40 }, watchId: 'w-1' })).data;
+  assert.equal(two.version, 2);
+  assert.equal('note' in two, false);
+  assert.equal((await a('/api/designs', { name: 'Diver', design: {}, watchId: 'w-1', version: 7 })).data.version, 7);
+  assert.equal((await a('/api/designs', { name: 'Diver', design: {}, watchId: 'w-1' })).data.version, 8);
+  // Left out, the design is a new watch of its own.
+  const lone = (await a('/api/designs', { name: 'Dress', design: {} })).data;
+  assert.match(lone.watchId, /^[\w-]{1,40}$/);
+  assert.notEqual(lone.watchId, 'w-1');
+  assert.equal(lone.version, 1);
+  // Changing a saved version keeps it where it is.
+  const changed = (await a('/api/designs', { id: one.id, name: 'Diver II', design: {}, watchId: 'elsewhere', version: 3 })).data;
+  assert.deepEqual([changed.watchId, changed.version, changed.createdAt, changed.name], ['w-1', 1, one.createdAt, 'Diver II']);
+
+  for (const bad of [{ watchId: '' }, { watchId: 'a b' }, { watchId: '<script>' }, { watchId: 'x'.repeat(41) }, { watchId: 7 }, { watchId: {} }, { watchId: ['w-1'] },
+    { version: 0 }, { version: -1 }, { version: 1.5 }, { version: '2' }, { version: 10000 }, { version: {} }]) {
+    assert.equal((await a('/api/designs', { name: 'Bad', design: {}, watchId: 'w-1', ...bad })).status, 400, JSON.stringify(bad));
+    assert.equal((await a('/api/designs', { id: one.id, name: 'Bad', design: {}, ...bad })).status, 400, JSON.stringify(bad));
+  }
+  assert.equal((await a('/api/designs', { name: 'Long', design: {}, note: 'n'.repeat(500) })).data.note.length, 140);
+  assert.equal((await a('/api/designs')).data.length, 6, 'a refused save stores nothing');
+
+  const mine = market.watches((await a('/api/designs')).data);
+  const diver = mine.find((w) => w.id === 'w-1');
+  assert.equal(mine.length, 3);
+  assert.deepEqual(diver.versions.map((v) => v.version), [8, 7, 2, 1], 'newest first');
+  assert.equal(diver.name, 'Diver');
+
+  // A watch id means something only among its owner's designs.
+  assert.equal((await b('/api/designs', { name: 'Other', design: {}, watchId: 'w-1' })).data.version, 1);
+  assert.equal((await b('/api/watches/w-1/rename', { name: 'Theirs' })).status, 200);
+  assert.equal((await a('/api/designs')).data.some((d) => d.name === 'Theirs'), false);
+
+  assert.equal((await browser()('/api/watches/w-1/remove', {})).status, 401);
+  assert.equal((await a('/api/watches/w-1/rename', { name: '  ' })).status, 400);
+  assert.equal((await a('/api/watches/nope/rename', { name: 'x' })).status, 404);
+  assert.equal((await a('/api/watches/w-1/rename', { name: 'Sea' })).data.name, 'Sea');
+  assert.deepEqual(market.watches((await a('/api/designs')).data).find((w) => w.id === 'w-1').versions.map((v) => v.name), ['Sea', 'Sea', 'Sea', 'Sea']);
+  assert.equal((await a('/api/watches/w-1/remove', {})).data.removed, 4);
+  assert.equal((await a('/api/watches/w-1/remove', {})).status, 404);
+  assert.deepEqual((await a('/api/designs')).data.map((d) => d.name).sort(), ['Dress', 'Long']);
+  assert.equal((await b('/api/designs')).data.length, 1, 'another person’s watch of the same id is untouched');
+});
+
+test('designs saved before watches existed are still listed, grouped by name and sitting', async (t) => {
+  const { app, dataFile, browser } = await start();
+  const client = await join_(browser, 'client');
+  await new Promise((r) => app.close(r));
+  const db = JSON.parse(await readFile(dataFile, 'utf8'));
+  const old = (id, name, updatedAt, ownerId = client.user.id) => ({ id, ownerId, name, design: normalize({}), updatedAt });
+  db.designs = [
+    old('d3', 'Diver', '2026-01-01T10:20:00.000Z'), old('d1', 'Diver', '2026-01-01T10:00:00.000Z'), old('d2', 'diver ', '2026-01-01T10:10:00.000Z'),
+    old('d4', 'Diver', '2026-01-03T09:00:00.000Z'), // the same name on another day: a watch of its own
+    old('d5', 'Dress', '2026-01-01T10:05:00.000Z'),
+    old('d6', 'Diver', '2026-01-01T10:15:00.000Z', 'someone-else'),
+    { ...old('d7', 'Kept', '2026-02-01T10:00:00.000Z'), watchId: 'mine', version: 4, createdAt: '2026-02-01T09:00:00.000Z' },
+  ];
+  await writeFile(dataFile, JSON.stringify(db));
+
+  const again = await createApp({ dataFile, limits: { write: 1000 } });
+  await new Promise((r) => again.listen(0, '127.0.0.1', r));
+  t.after(() => again.close());
+  const call = (path, body) => fetch(`http://127.0.0.1:${again.address().port}${path}`, {
+    method: body ? 'POST' : 'GET', headers: { cookie: client.cookie(), ...(body && { 'content-type': 'application/json' }) }, body: body && JSON.stringify(body),
+  }).then((r) => r.json());
+
+  const list = await call('/api/designs');
+  assert.deepEqual(list.map((d) => d.id).sort(), ['d1', 'd2', 'd3', 'd4', 'd5', 'd7'], 'nothing is lost');
+  const cards = market.watches(list);
+  assert.deepEqual(cards.map((w) => w.versions.map((v) => v.id).join()).sort(), ['d3,d2,d1', 'd4', 'd5', 'd7']);
+  assert.ok(list.every((d) => /^[\w-]{1,40}$/.test(d.watchId) && Number.isInteger(d.version) && d.createdAt));
+  assert.deepEqual(list.find((d) => d.id === 'd7').watchId, 'mine');
+  assert.equal(list.find((d) => d.id === 'd7').version, 4);
+
+  // A new version joins the old watch, and the grouping survives being stored and loaded again.
+  const watchId = list.find((d) => d.id === 'd1').watchId;
+  assert.equal((await call('/api/designs', { name: 'Diver', design: {}, watchId })).version, 4);
+  const stored = JSON.parse(await readFile(dataFile, 'utf8')).designs;
+  assert.equal(stored.length, 8);
+  assert.deepEqual(stored.filter((d) => d.watchId === watchId).map((d) => d.version).sort(), [1, 2, 3, 4]);
+  assert.equal(market.watches(market.listDesigns(market.prepare({ designs: stored }), { id: client.user.id })).length, 4);
+  // Lists that never met prepare() (an older copy of the page) still make one card each.
+  assert.deepEqual(market.watches([{ id: 'x', name: 'A', updatedAt: '1' }, { id: 'y', name: 'A', updatedAt: '2' }]).map((w) => [w.id, w.versions.length]), [['x', 1], ['y', 1]]);
+});

@@ -59,9 +59,11 @@ textarea.plain-text { font: 400 16px/1.5 var(--sans); resize: vertical; min-heig
 .design-grid { grid-template-columns: repeat(auto-fill, minmax(var(--card-min), 1fr)); gap: var(--s4); align-items: stretch; }
 .design-card { max-width: var(--card-max); width: 100%; }
 .design-grid > .state { grid-column: 1 / -1; margin: 0; }
-.design-card { padding: 0; transition: border-color var(--slide); }
-.design-card:hover, .design-card:focus-within { border-color: var(--main); }
-.design-card-art { display: block; width: 100%; padding: var(--s3); border: 0; border-bottom: 1px solid var(--hair); background: var(--plate); cursor: pointer; }
+.design-card { padding: 0; border-radius: 22px; transition: border-color var(--slide), transform var(--slide) var(--ease), box-shadow var(--slide); }
+.design-card:hover, .design-card:focus-within { border-color: var(--edge); transform: translateY(-3px); box-shadow: var(--lift); }
+.design-card-art { display: block; width: 100%; padding: var(--s3); border: 0; cursor: pointer; overflow: hidden; }
+.design-card-art svg { transition: transform var(--slow) var(--ease); }
+.design-card-art:hover svg { transform: scale(1.05); }
 .design-card-art svg, .design-thumb svg { display: block; width: 100%; height: var(--card-art); filter: var(--shade-1); }
 .design-card .spec-line { min-height: 2.9em; line-height: 1.45; }
 .design-card .route { font-size: var(--t-label); }
@@ -312,3 +314,16 @@ textarea.plain-text { font: 400 16px/1.5 var(--sans); resize: vertical; min-heig
   .sheet-foot { break-inside: avoid; }
   * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
 }
+
+/* ---------- my designs: one card per watch, and the watch's own page of versions (grouping) ---------- */
+.watch-group-name { margin: 0 0 var(--s1); font: 600 var(--t-lead) var(--sans); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.watch-back { display: inline-flex; align-items: center; padding-inline: 0; color: var(--soft); }
+.watch-head { max-width: 610px; margin: var(--s2) 0 var(--s5); }
+.watch-head .watch-rename { margin: 0; }
+.watch-head .design-name { font-size: var(--t-title) !important; font-weight: 600; }
+.watch-tools { display: flex; gap: var(--s4); margin-top: var(--s1); }
+.watch-tools .quiet { padding-inline: 0; }
+.version-title { display: flex; align-items: center; gap: var(--s2); margin: 0 0 var(--s1); font: 600 var(--t-lead) var(--sans); }
+.version-tag { padding: 2px var(--s2); border: 1px solid var(--hair); border-radius: 999px; font: var(--label); color: var(--soft); }
+.version-note { color: var(--ink); overflow-wrap: anywhere; }
+/* ---------- end of grouping ---------- */

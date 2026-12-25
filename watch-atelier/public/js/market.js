@@ -16,7 +16,7 @@ export const STAGE_ACTOR = { drawing_sent: 'maker', drawing_approved: 'client', 
 export const CURRENCIES = ['ILS', 'USD', 'EUR', 'CHF'];
 export const QUALITIES = ['standard', 'fine', 'haute'];
 export const MAX_IMAGE_BYTES = 2 * 1024 * 1024;
-const LIMITS = { designs: 100, commissions: 100, messages: 500, messagesPerSender: 250, uploads: 100 };
+const LIMITS = { designs: 400, commissions: 100, messages: 500, messagesPerSender: 250, uploads: 100 };
 export const PENDING = 'Your workshop is waiting to be verified. You can see and quote commissions once it has been approved.';
 
 const text = (v, max) => (typeof v === 'string' || typeof v === 'number' ? String(v).trim().slice(0, max) : '');
@@ -30,6 +30,7 @@ const copy = (v) => JSON.parse(JSON.stringify(v));
 export function prepare(db) {
   const out = db && typeof db === 'object' ? db : {};
   for (const key of ['users', 'sessions', 'designs', 'commissions', 'uploads']) if (!Array.isArray(out[key])) out[key] = [];
+  groupLegacy(out.designs);
   return out;
 }
 
@@ -74,6 +75,53 @@ const assertVerified = (db, user) => {
 // ---------- saved designs ----------
 const designView = ({ ownerId, ...d }) => copy(d);
 
+// Every saved version is a record of its own. Versions of one watch share a `watchId` and are numbered by `version`.
+const WATCH_ID = /^[\w-]{1,40}$/;
+const MAX_VERSION = 9999;
+const SITTING = 6 * 60 * 60 * 1000; // designs kept before watches existed: this close together, with one name, is one watch
+const isWatchId = (v) => typeof v === 'string' && WATCH_ID.test(v);
+const isVersion = (v) => Number.isInteger(v) && v >= 1 && v <= MAX_VERSION;
+const stamp = (d) => Date.parse(d.createdAt ?? d.updatedAt) || 0;
+
+/**
+ * Designs saved before watches existed get a watch: the same name kept in one sitting is one watch, anything else
+ * a watch of its own. The answer depends only on the records, so it is the same on every load until it is stored.
+ * Nothing is ever dropped.
+ */
+function groupLegacy(designs) {
+  const legacy = designs.filter((d) => d && typeof d === 'object' && !isWatchId(d.watchId));
+  const last = new Map(); // owner and name -> the latest of that run
+  for (const d of legacy.sort((a, b) => stamp(a) - stamp(b))) {
+    const key = `${d.ownerId}\n${String(d.name ?? '').trim().toLowerCase()}`, before = last.get(key);
+    const joins = before && stamp(d) - stamp(before) <= SITTING;
+    d.watchId = joins ? before.watchId : `w${String(d.id).replace(/[^\w-]/g, '')}`.slice(0, 40);
+    d.version = joins ? before.version + 1 : 1;
+    last.set(key, d);
+  }
+  for (const d of designs) {
+    if (!d || typeof d !== 'object') continue;
+    if (!isVersion(d.version)) d.version = 1;
+    d.createdAt ??= d.updatedAt;
+  }
+}
+
+/**
+ * Saved designs as watches, for the page that lists them: one entry per watch, its versions newest first.
+ * @returns {{id:string, name:string, updatedAt:string, versions:object[]}[]} `name` is the latest version's.
+ */
+export function watches(list) {
+  const byId = new Map();
+  for (const item of list) {
+    const id = item.watchId ?? item.id;
+    if (!byId.has(id)) byId.set(id, []);
+    byId.get(id).push(item);
+  }
+  return [...byId].map(([id, versions]) => {
+    versions.sort((a, b) => (b.version ?? 1) - (a.version ?? 1) || String(b.createdAt ?? b.updatedAt).localeCompare(String(a.createdAt ?? a.updatedAt)));
+    return { id, name: versions[0].name, updatedAt: versions.map((v) => v.updatedAt).sort().at(-1), versions };
+  });
+}
+
 export function listDesigns(db, user) {
   signedIn(user);
   return db.designs.filter((d) => d.ownerId === user.id).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)).map(designView);
@@ -85,11 +133,19 @@ export function saveDesign(db, user, body) {
   signedIn(user);
   if (!body?.design || typeof body.design !== 'object') fail(400, 'A design is required');
   const existing = body.id ? ownDesign(db, user, body.id) : null;
-  if (!existing && db.designs.filter((d) => d.ownerId === user.id).length >= LIMITS.designs) fail(409, 'You have reached the limit of saved designs');
+  const mine = db.designs.filter((d) => d.ownerId === user.id);
+  if (!existing && mine.length >= LIMITS.designs) fail(409, 'You have reached the limit of saved designs');
+  // Which watch this is a version of. Left out, it is a new watch; the version number follows the watch's last.
+  const given = (v) => v !== undefined && v !== null;
+  if (given(body.watchId) && !isWatchId(body.watchId)) fail(400, 'Invalid watch');
+  if (given(body.version) && !isVersion(body.version)) fail(400, 'Invalid version');
   // Built in full before anything stored is touched.
-  const fields = { name: text(body.name, 60) || 'Untitled piece', design: normalize(body.design), updatedAt: now() };
-  if (existing) return designView(Object.assign(existing, fields));
-  const record = { id: uid(), ownerId: user.id, ...fields };
+  const at = now(), note = text(body.note, 140);
+  const fields = { name: text(body.name, 60) || 'Untitled piece', design: normalize(body.design), updatedAt: at, ...((note || given(body.note)) && { note }) };
+  if (existing) return designView(Object.assign(existing, fields)); // a saved version stays in its watch
+  const watchId = body.watchId ?? uid();
+  const version = body.version ?? Math.min(MAX_VERSION, 1 + Math.max(0, ...mine.filter((d) => d.watchId === watchId).map((d) => d.version ?? 1)));
+  const record = { id: uid(), ownerId: user.id, watchId, version, createdAt: at, ...fields };
   db.designs.unshift(record);
   return designView(record);
 }
@@ -98,6 +154,28 @@ export function removeDesign(db, user, id) {
   signedIn(user);
   db.designs.splice(db.designs.indexOf(ownDesign(db, user, id)), 1);
   return { ok: true };
+}
+
+const ownWatch = (db, user, watchId) => {
+  const versions = isWatchId(watchId) ? db.designs.filter((d) => d.ownerId === user.id && d.watchId === watchId) : [];
+  return versions.length ? versions : fail(404, 'Design not found');
+};
+
+/** One name for every version of a watch. */
+export function renameWatch(db, user, watchId, name) {
+  signedIn(user);
+  const versions = ownWatch(db, user, watchId), next = text(name, 60);
+  if (!next) fail(400, 'Name is required');
+  for (const d of versions) d.name = next;
+  return { ok: true, name: next };
+}
+
+/** Remove a watch with all its versions. */
+export function removeWatch(db, user, watchId) {
+  signedIn(user);
+  const gone = new Set(ownWatch(db, user, watchId));
+  db.designs = db.designs.filter((d) => !gone.has(d));
+  return { ok: true, removed: gone.size };
 }
 
 // ---------- images ----------

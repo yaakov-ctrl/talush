@@ -535,6 +535,11 @@ export async function createApp({
     if ((match = path.match(/^\/api\/designs\/([\w-]+)\/remove$/)) && m === 'POST') {
       return change(200, market.removeDesign, match[1]);
     }
+    // A watch is all the saved versions that share a watchId.
+    if ((match = path.match(/^\/api\/watches\/([\w-]+)\/(rename|remove)$/)) && m === 'POST') {
+      if (match[2] === 'remove') return change(200, market.removeWatch, match[1]);
+      return change(200, market.renameWatch, match[1], (await body())?.name);
+    }
     if (path === '/api/commissions') {
       if (m === 'GET') return send(200, market.listCommissions(db, user));
       return change(201, market.createCommission, await body());

@@ -65,6 +65,8 @@ function serverBackend(serverAi, googleClientId, canVisualise) {
       list: async () => http('api/designs'),
       save: async (body) => http('api/designs', body),
       remove: async (id) => { await http(`api/designs/${encodeURIComponent(id)}/remove`, {}); },
+      renameWatch: async (watchId, name) => http(`api/watches/${encodeURIComponent(watchId)}/rename`, { name }),
+      removeWatch: async (watchId) => { await http(`api/watches/${encodeURIComponent(watchId)}/remove`, {}); },
     },
     commissions: {
       create: async (body) => http('api/commissions', body),
@@ -160,6 +162,8 @@ function demoBackend() {
       list: async () => read(market.listDesigns),
       save: async (body) => write(market.saveDesign, body),
       remove: async (id) => { await write(market.removeDesign, id); },
+      renameWatch: async (watchId, name) => write(market.renameWatch, watchId, name),
+      removeWatch: async (watchId) => { await write(market.removeWatch, watchId); },
     },
     commissions: {
       create: async (body) => write(market.createCommission, body),
