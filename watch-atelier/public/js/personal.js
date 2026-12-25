@@ -741,7 +741,10 @@ export function noteToMark(sentence) {
   let text = null, symbol = null, place = null;
   clauses.forEach((c, i) => {
     const lc = c.toLowerCase();
-    const t = quoted(c) ?? c.match(/\b(?:[Ll]etters?|[Ii]nitials?|[Mm]onogram|[Ww]ord|[Nn]ame)\s+(?:of\s+)?([A-Z][\w.&\u2019-]{0,19})\b/)?.[1];
+    const t = quoted(c) ?? c.match(/\b(?:[Ll]etters?|[Ii]nitials?|[Mm]onogram|[Ww]ord|[Nn]ame)\s+(?:of\s+)?([A-Z][\w.&\u2019-]{0,19})\b/)?.[1]
+      // bare initials: "engrave a small W on the bridge", "a small W engraved on a bridge"
+      ?? c.match(/\b(?:[Ee]ngraved?|[Cc]ut|[Cc]arved?|[Ee]tch(?:ed)?|[Pp]ut|[Aa]dd)\s+(?:(?:an?|the|my)\s+)?(?:(?:small|little|tiny|large|big|bold|discreet|fine)\s+)?([A-Z][A-Z.&]{0,4})(?=\s+(?:on|onto|at|in|into|under|above|below|across|around)\b|$)/)?.[1]
+      ?? c.match(/^(?:(?:[Aa]n?|[Tt]he|[Mm]y)\s+)?(?:(?:small|little|tiny|large|big|bold|discreet|fine)\s+)?([A-Z][A-Z.&]{0,4})\s+(?:engraved|cut|carved|etched|applied|printed)\b/)?.[1];
     if (t && !text && !symbol) { text = t; used.add(i); }
     const sym = !text && !symbol ? first(SYMBOL_WORDS, lc) : null;
     if (sym && NOTE_MARK.test(c)) { symbol = sym; used.add(i); }
@@ -882,6 +885,8 @@ export function readPersonal(brief, design, x, { about = null } = {}) {
   if (marks.length && about !== 'new' && !fresh && !wantsLogo) {
     const p = placed(design, last), attrs = markAttrs(words, f, p);
     if (place && /\b(move|put|place|shift|relocate|on|to)\b/.test(words) && !attrs.at) attrs.place = place;
+    // "no plate" or "on the front" said of a mark that sits on a bridge or a plaque (both are plates): it leaves the plate and stands on its own
+    if (!attrs.place && !attrs.at && ['bridge', 'plaque'].includes(marks[last].place) && /\b(no|without (a|any)) (plate|plaque|backing|bridge)\b|\bon the front\b/.test(words)) { attrs.place = 'free'; attrs.backing = 'none'; }
     const refers = box || again || plateTalk || /\b(it|mark|letters?|lettering|logo|monogram|initials?|symbol|instead|outlined?|stencil)\b/.test(words) || attrs.technique === 'glass';
     const relative = /\b(bigger|larger|bolder|smaller|more discreet|more subtle)\b/.test(words);
     const keys = Object.keys(attrs).filter((k) => !(relative && (k === 'size' || k === 'mm')));

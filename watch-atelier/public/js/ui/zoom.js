@@ -67,6 +67,7 @@ export function zoomView(content, { state, label, key = label, again = null, inF
       picture.style.transform = k === 1 ? '' : `translate(${px.toFixed(1)}px, ${py.toFixed(1)}px) scale(${k.toFixed(4)})`;
       picture.style.setProperty('--zoom', k.toFixed(3)); // captions inside a drawing keep their size on screen (.art-caption)
     }
+    if (picture) picture.style.setProperty('--zoom', k.toFixed(3)); // a drawing zoomed by its viewBox, too
     const zoomed = k > 1.001;
     box.classList.toggle('zoom--in', zoomed);
     pane.style.touchAction = zoomed || inFull ? 'none' : 'pan-y';

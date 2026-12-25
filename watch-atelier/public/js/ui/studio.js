@@ -744,7 +744,7 @@ function placePanel() {
   // The panel stands where the Ideas column was, beside the watch and below its name and buttons: the watch, Save and Finalise stay in view,
   // and the ideas move under the watch. Where the page is too narrow for that, it stands over the right of the stage and the watch moves over.
   const bench = box.closest('.workbench');
-  const column = Boolean(bench) && !isFull() && canvas.width - 40 - W - gap >= 420;
+  const column = Boolean(bench) && !isFull() && canvas.width - 40 - W - gap >= 320;
   bench?.classList.toggle('workbench--panel', column);
   bench?.style.setProperty('--panel', `${W}px`);
   box.classList.toggle('viewer--docked', !column && !isFull());
@@ -1231,7 +1231,7 @@ function setChat(patch, remember = true) {
   chat.tall = Math.max(0, Math.round(Number(chat.tall) || 0)) && Math.min(Math.round(innerHeight * 0.6), Math.max(96, Math.round(Number(chat.tall))));
   // Until the client drags it, the chat is about a quarter of the window, so the watch keeps most of the screen at every width.
   studio.style.setProperty('--chat', chat.sized ? `${chat.width}px` : 'clamp(284px, 23vw, 320px)');
-  if (chat.tall) studio.style.setProperty('--sheet', `${chat.tall}px`); else studio.style.removeProperty('--sheet');
+  if (chat.tall) studio.style.setProperty('--sheet-tall', `${chat.tall}px`); else studio.style.removeProperty('--sheet-tall');
   studio.classList.toggle('chat-closed', closed);
   $('chat-open').hidden = phone || !chat.closed;
   $('chat-close').textContent = phone ? (chat.sheet ? 'Close' : 'Chat') : 'Hide';

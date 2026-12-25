@@ -389,10 +389,13 @@ export function personalisePanel(ctx) {
     // what was drawn, in the engine's own words: where it is, how it is made, how big
     const now = r.focus >= 0 && Object.keys(r.patch).length ? derive(normalize({ ...d, ...r.patch })).personal.marks[r.focus] : null;
     const drawn = now?.ok ? markSentence(now).replace(/ Look at the front view\.$/, '') : '';
-    ui.said = { lead: [drawn, r.lead && !drawn.includes(r.lead) ? r.lead : ''].filter(Boolean).join(' ') || 'Nothing changed.', alts: r.alts ?? [], no: Boolean(r.needsLogo) };
+    // words for the back: said from what the engine fitted (every run, its height, whether it had to be continued on another line)
+    const backNow = r.focus === 'back' && Object.keys(r.patch).length ? derive(normalize({ ...d, ...r.patch })).personal.back : null;
+    const backSaid = backNow?.on ? backSentence(backNow) : '';
+    ui.said = { lead: [drawn || backSaid, r.lead && !drawn.includes(r.lead) ? r.lead : ''].filter(Boolean).join(' ') || 'Nothing changed.', alts: r.alts ?? [], no: Boolean(r.needsLogo) };
     if (!Object.keys(r.patch).length) return ctx.onRedraw();
     if (r.focus >= 0) { ui.open = r.focus; ui.draft = null; }
-    ctx.onApply(r.patch, `Mark described: \u201c${t}\u201d`, { show: r.focus >= 0 ? r.focus : null });
+    ctx.onApply(r.patch, `${r.focus === 'back' ? 'Words for the back' : 'Mark'} described: \u201c${t}\u201d`, { show: r.focus === 'back' ? 'back' : r.focus >= 0 ? r.focus : null });
   };
   const wish = el('input', { type: 'text', class: 'own-input', maxlength: 240, placeholder: 'A big W in the middle, no plate, blued steel', 'aria-label': 'Describe your mark in your own words', autocomplete: 'off', 'data-focus': 'own:describe' });
   wish.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); describe(wish.value); } });

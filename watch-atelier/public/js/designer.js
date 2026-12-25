@@ -1619,7 +1619,7 @@ function read({ brief, current, imageCount = 0, locks = [] }, ctx) {
   const flex = isQuestion(words) ? null : flexWish({ brief, words, base, current: Boolean(current), last: st.flex ?? null });
   if (flex) words = flex.rest;
   const shownIdeas = st.flex?.shown ?? [];
-  st.flex = flex?.ask ? { pending: flex.ask.pending, shown: shownIdeas } : shownIdeas.length ? { shown: shownIdeas } : null;
+  st.flex = flex?.ask ? { pending: flex.ask.pending, shown: shownIdeas } : shownIdeas.length || flex?.last ? { shown: shownIdeas, ...(flex?.last && { field: flex.last.field, up: flex.last.up }) } : null;
   const checked = analyse(brief, known, locks);
   const say = (message) => close(withFeasibility({ message, options: [], suggestions: SUGGESTIONS.slice(0, 3) }, checked.items), ctx);
   const held = locks.filter((part) => Object.hasOwn(LOCKS, part));
@@ -1654,6 +1654,7 @@ function read({ brief, current, imageCount = 0, locks = [] }, ctx) {
     const first = optionFor('Your watch, as it is', 'Nothing has changed yet.', base, base);
     return close(withFeasibility({ message: flex.ask.message, short: flex.ask.short, options: [first, ...flex.ask.options.map((o) => optionFor(o.name, o.concept, { ...base, ...o.patch }, base))], suggestions: flex.ask.suggestions, inPlace: true, applied: 'Nothing changed yet: choose where they go.', sized: true, tiered: true }, checked.items), ctx);
   }
+  if (flex?.did && current && !flex.ask && !flex.dislike && !Object.keys(flex.patch).length && !flex.rest) return say(`${flex.did} Nothing on your watch has changed.`); // a true answer with nothing to change
   // free design: a dislike gets a human answer and real alternatives, never a note to the watchmaker
   if (flex?.dislike && current && !Object.keys(flex.patch).length) {
     const part = flex.dislike.part, alts = part ? alternatives(part, base).options.map((o) => optionFor(o.name, `Your watch with another ${part.toLowerCase()}: ${o.name}.`, o.design, base)) : ideasFor(base, { words: `${brief}${base.dialColor}`, n: 3, skip: shownIdeas }).map((o) => optionFor(o.name, o.concept, { ...base, ...o.patch }, base));
@@ -1934,7 +1935,8 @@ function read({ brief, current, imageCount = 0, locks = [] }, ctx) {
     let left = ` ${words} `;
     for (const [re] of [...RULES, ...MOODS, ...KINDS.map(([, re]) => [re])]) left = left.replace(new RegExp(re.source, re.flags.includes('g') ? re.flags : `${re.flags}g`), ' ');
     for (const c of colours) left = left.replace(c.name, ' ');
-    UNREAD = true ? unreadWords(left.replace(/\b\d+(\.\d+)?\s*(mm|cm|m|k|usd|eur|dollars?)?\b/g, ' ')).filter((t) => !PART_WORDS.test(t) && !/^(colou?rs?|sized?|budget|under|about|gold(en)?|rose|silver|black|white|blue|green|brown)$/.test(t)) : [];
+    const usedNames = new Set(Object.entries({ ...mood, ...wanted }).flatMap(([k, v]) => { try { return String(valueName(k, v)).toLowerCase().split(/[^a-z]+/); } catch { return []; } })); // "forged" of forged carbon was used
+    UNREAD = true ? unreadWords(left.replace(/\b\d+(\.\d+)?\s*(mm|cm|m|k|usd|eur|dollars?)?\b/g, ' ')).filter((t) => !usedNames.has(t) && !PART_WORDS.test(t) && !/^(colou?rs?|sized?|budget|under|about|gold(en)?|rose|silver|black|white|blue|green|brown)$/.test(t)) : [];
   }
   const ideas = directions(words, mood, wanted, base, current, sizes.thickness != null, kind).map((o) => ({ ...o, design: fitted(o.design) }));
   const chips = wanted.dialFinish === 'skeleton' ? ['Hand-wound, with gilt bridges', 'Automatic, in rhodium', 'No chapter ring'] : SUGGESTIONS.slice(0, 3);

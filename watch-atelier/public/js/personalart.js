@@ -282,7 +282,7 @@ export function renderBack(design, { inline = false } = {}) {
   let defs = metalDefs(u, metal, d) + `<radialGradient id="${u}q" cx=".38" cy=".32" r=".9">${stops([[0, mix(backMetal, '#ffffff', 0.45)], [0.5, backMetal], [1, mix(backMetal, '#000000', 0.32)]])}</radialGradient>`;
   let s = '';
   // strap, seen from its lining
-  const lining = mix(d.strapColor, '#000000', 0.35), metalBand = ['bracelet', 'milanese'].includes(d.strap);
+  const lining = d.liningTint || mix(d.strapColor, '#000000', 0.35), metalBand = ['bracelet', 'milanese'].includes(d.strap);
   for (const up of [-1, 1]) s += `<rect x="${f(-lw)}" y="${f(up < 0 ? -48 : B - 4)}" width="${f(2 * lw)}" height="${f(48 - B + 4)}" fill="${metalBand ? `url(#${u}m)` : lining}" stroke="#000" stroke-opacity=".4" stroke-width=".15"/>`;
   // lugs
   for (const sx of [-1, 1]) for (const sy of [-1, 1]) s += `<path d="M ${f(sx * (lw + 0.2))} ${f(sy * B * 0.55)} L ${f(sx * (lw + 0.2))} ${f(sy * lug)} Q ${f(sx * (lw + 1.4))} ${f(sy * (lug + 0.7))} ${f(sx * (lw + 2.5))} ${f(sy * lug)} L ${f(sx * Math.min(A * 0.86, lw + 4.2))} ${f(sy * B * 0.5)} Z" fill="url(#${u}m)" stroke="#000" stroke-opacity=".45" stroke-width=".12"/>`;
@@ -319,7 +319,7 @@ export function renderBack(design, { inline = false } = {}) {
       s += `<circle cx="${f(w * 0.36)}" cy="${f(-w * 0.34)}" r="${f(w * 0.3)}" fill="${gold}" stroke="#7d6229" stroke-width=".1"/><circle cx="${f(-w * 0.42)}" cy="${f(-w * 0.3)}" r="${f(w * 0.24)}" fill="none" stroke="${gold}" stroke-width=".35"/><path d="M ${f(-w * 0.66)} ${f(-w * 0.3)} H ${f(-w * 0.18)} M ${f(-w * 0.42)} ${f(-w * 0.54)} V ${f(-w * 0.06)}" stroke="${gold}" stroke-width=".22"/>`;
       for (const [jx, jy] of [[0, 0], [0.36, -0.34], [-0.42, -0.3], [-0.1, -0.62], [0.55, 0.1]]) s += `<circle cx="${f(w * jx)}" cy="${f(w * jy)}" r="${f(Math.max(0.28, w * 0.04))}" fill="#c4294c" stroke="#f0d596" stroke-width=".1"/>`;
       if (auto) {
-        defs += `<linearGradient id="${u}r" x1="0" y1="0" x2="1" y2="1">${stops([[0, '#f4f5f8'], [0.5, '#c2c5cc'], [1, '#8e9199']])}</linearGradient>`;
+        defs += `<linearGradient id="${u}r" x1="0" y1="0" x2="1" y2="1">${stops(d.rotorTint ? [[0, mix(d.rotorTint, '#ffffff', 0.45)], [0.5, d.rotorTint], [1, mix(d.rotorTint, '#000000', 0.35)]] : [[0, '#f4f5f8'], [0.5, '#c2c5cc'], [1, '#8e9199']])}</linearGradient>`;
         s += `<path d="M ${f(-w * 0.95)} 0 A ${f(w * 0.95)} ${f(w * 0.95)} 0 0 0 ${f(w * 0.95)} 0 L ${f(w * 0.2)} 0 A ${f(w * 0.2)} ${f(w * 0.2)} 0 0 0 ${f(-w * 0.2)} 0 Z" fill="url(#${u}r)" stroke="#5c5e66" stroke-width=".1"/><path d="M ${f(-w * 0.95)} 0 A ${f(w * 0.95)} ${f(w * 0.95)} 0 0 0 ${f(w * 0.95)} 0 L ${f(w * 0.78)} 0 A ${f(w * 0.78)} ${f(w * 0.78)} 0 0 1 ${f(-w * 0.78)} 0 Z" fill="#d7b46a" opacity=".85"/><circle r="${f(w * 0.2)}" fill="url(#${u}r)" stroke="#5c5e66" stroke-width=".1"/><circle r="${f(w * 0.07)}" fill="#44464d"/>`;
       }
     }

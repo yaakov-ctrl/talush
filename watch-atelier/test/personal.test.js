@@ -659,7 +659,7 @@ test('the owner’s back: "Yoav & Noam 2026" and "Love Israel" in script on an a
   assert.match(out.message, /Yoav & Noam 2026/); assert.match(out.message, /Love Israel/); assert.match(out.message, /every letter inside/);
   // asked in plain words, the answer comes from the same measurement
   const asked = rp('is the text cut off?', d);
-  assert.equal(asked.answer, true); assert.match(asked.lead, /Nothing is cut off: all 24 characters are drawn/);
+  assert.equal(asked.answer, true); assert.match(asked.lead, /Nothing is cut off: all 23 characters are drawn/);
   // a long line is kept whole (60 characters), made smaller and continued on the next line
   const long = 'To my dear son Yoav on the day of his wedding with love';
   const L = autofix({ caseback: 'solid', engraving: long }).design;
@@ -724,4 +724,19 @@ test('the rotor carries a mark on its heavy rim, following the curve', () => {
 });
 test('captions inside the Side view keep their size when the drawing is zoomed', () => {
   assert.match(renderSides(normalize(DEFAULT_DESIGN)), /class="art-caption"/);
+});
+test('an old note with bare initials ("Engrave a small W on the bridge") becomes the drawn mark; other notes stay notes', () => {
+  const d = autofix({ dialFinish: 'skeleton', customWork: 'Engrave a small W on the bridge. Polish the lugs by hand.' }).design, up = upgradeNotes(d, derive(d));
+  const list = readMarks(up.marks);
+  assert.equal(list.length, 1); assert.equal(list[0].text, 'W'); assert.equal(list[0].place, 'bridge');
+  assert.equal(up.customWork, 'Polish the lugs by hand.');
+  for (const note of ['Engrave the lugs with a wave pattern', 'Engrave A fine line on the bezel', 'Add a GMT hand']) assert.equal(noteToMark(note), null, note);
+});
+test('"put a W on the front with no plate" said of a W that sits on a bridge takes it off the bridge: never "it is already so"', () => {
+  const d = withMarks(SKELETON, M({ place: 'bridge' })), r = rp('put a W on the front with no plate', d, { about: 0 });
+  assert.doesNotMatch(r.lead ?? '', /already/i);
+  const list = readMarks(r.patch.marks);
+  assert.equal(list.length, 1); assert.equal(list[0].place, 'free');
+  const p = marksOf({ ...d, ...r.patch })[0];
+  assert.equal(p.ok, true); assert.equal(Boolean(p.plate), false, 'no plate');
 });

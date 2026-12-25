@@ -355,7 +355,7 @@ export function buckleOf(d) {
   const color = tint || ({ 'dlc-black': '#1b1c1f', 'pvd-gold': '#d9b45b', 'pvd-rose': '#d39c82' }[tone] ?? material.color);
   const name = tint ? `coloured coating over ${material.name}` : tone === 'none' ? material.name : `${OPTIONS.coating[tone].toLowerCase()} over ${material.name}`;
   const finish = d.buckleFinish && d.buckleFinish !== 'auto' ? d.buckleFinish : 'auto';
-  return { type, metal, material, coating: tone, color, name, own: Boolean(own), finish, grams: Math.max(1, Math.round((BUCKLE_CC[type] ?? 0.4) * material.density)) };
+  return { type, metal, material, coating: tone, color, name, tint, own: Boolean(own), finish, grams: Math.max(1, Math.round((BUCKLE_CC[type] ?? 0.4) * material.density)) };
 }
 /** The strap's width where it meets the buckle, in millimetres: the buckle is made to this width. */
 export function buckleWidthOf(d) {

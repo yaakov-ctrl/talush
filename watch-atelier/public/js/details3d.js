@@ -55,9 +55,10 @@ function paintDial(g, list, ctx) {
   for (const p of [...under, ...over]) {
     if (p.host === 'dial' && p.kind === 'sector') { g.fillStyle = p.colour; g.fill(new Path2D(sectorPath(p, Math.hypot(ctx.a, ctx.b) + 1)), 'evenodd'); }
     else if (p.host === 'dial' && p.kind === 'stripe') { const far = Math.hypot(ctx.a, ctx.b) + 2, w = p.sizeMm, gap = w * 1.6; g.save(); g.rotate(rad(p.angle)); g.fillStyle = p.colour; for (let i = 0; i < p.n; i++) g.fillRect((p.x ?? 0) + (i - (p.n - 1) / 2) * gap - w / 2, -far, w, 2 * far); g.restore(); }
-    else if (p.kind === 'figure' && (p.host === 'dial' || p.host === 'markers')) for (const it of p.items) figure(p, it, inkOf(p));
+    else if (p.kind === 'sector' && p.host === 'bezel') { g.globalAlpha = 0.94; g.fillStyle = p.colour; g.fill(new Path2D(sectorPath(p, ctx.bA, ctx.a + 0.32)), 'evenodd'); g.globalAlpha = 1; }
+    else if (p.kind === 'figure') for (const it of p.items) figure(p, it, inkOf(p));
     else if (p.kind === 'text') { const it = p.items[0]; g.save(); g.translate(it.x, it.y); g.rotate(rad(it.rot)); g.fillStyle = p.colour || ctx.ink; g.font = `500 ${p.sizeMm / 0.7}px 'Hanken Grotesk', Futura, sans-serif`; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(p.text, 0, 0); g.restore(); }
-    else if (p.kind === 'custom' && ['dial', 'markers'].includes(p.host)) { const it = p.items[0]; g.save(); g.strokeStyle = '#f2c81e'; g.lineWidth = 0.22; g.setLineDash([0.6, 0.4]); g.beginPath(); g.arc(it.x, it.y, 1.5, 0, Math.PI * 2); g.stroke(); g.fillStyle = '#f2c81e'; g.font = "1.3px 'Hanken Grotesk', sans-serif"; g.textAlign = 'center'; g.fillText(`Custom: ${p.text}`.slice(0, 40), it.x, it.y + 3.2); g.restore(); }
+    else if (p.kind === 'custom') { const it = p.items[0]; g.save(); g.strokeStyle = '#f2c81e'; g.lineWidth = 0.22; g.setLineDash([0.6, 0.4]); g.beginPath(); g.arc(it.x, it.y, 1.5, 0, Math.PI * 2); g.stroke(); g.fillStyle = '#f2c81e'; g.font = "1.3px 'Hanken Grotesk', sans-serif"; g.textAlign = 'center'; g.fillText(`Custom: ${p.text}`.slice(0, 40), it.x, it.y + 3.2); g.restore(); }
   }
 }
 
@@ -84,6 +85,23 @@ export function addDetails(o) {
     skin.position.z = o.zDial + 0.028; skin.renderOrder = 2; skin.userData.detail = 'dial';
     root.add(skin);
   }
+  // ----- painted on the bezel (colour sections, figures) and labelled elements anywhere on the front: a clear skin level with the top of the bezel -----
+  // ----- and what the back carries (a figure, a word, a labelled element): a clear skin just under the back, read from behind -----
+  const skinOf = (items, R, z, back, tag) => {
+    const size = Math.min(o.texSize ?? 2048, 2048), cv = document.createElement('canvas');
+    cv.width = cv.height = size;
+    const g = cv.getContext('2d'), k = size / (2 * R);
+    g.setTransform(k, 0, 0, k, size / 2, size / 2);
+    paintDial(g, items, { ...o, bA: Math.min(o.a + (x.bezelWidth ?? 0), o.A - 0.4), ink: back ? '#2a2a2e' : o.ink });
+    const map = keep(new THREE.CanvasTexture(cv)); map.colorSpace = THREE.SRGBColorSpace; map.anisotropy = 8;
+    const skin = new THREE.Mesh(keep(new THREE.PlaneGeometry(2 * R, 2 * R)), keep(new THREE.MeshPhysicalMaterial({ map, transparent: true, alphaTest: 0.02, roughness: 0.4, metalness: 0.15, clearcoat: 0.4, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 })));
+    skin.position.z = z; if (back) skin.rotation.y = Math.PI; skin.renderOrder = 3; skin.userData.detail = tag;
+    root.add(skin);
+  };
+  const onTop = list.filter((p) => p.items?.length && ((p.host === 'bezel' && ['sector', 'figure', 'text'].includes(p.kind)) || (p.kind === 'custom' && !['dial', 'markers', 'back', 'rotor', 'movement'].includes(p.host))));
+  if (onTop.length || list.some((p) => p.host === 'bezel' && p.kind === 'sector')) skinOf(list.filter((p) => onTop.includes(p) || (p.host === 'bezel' && p.kind === 'sector')), Math.max(o.A, o.B, ...onTop.flatMap((p) => p.items.map((it) => Math.hypot(it.x, it.y)))) + 3, o.zBezel + 0.03, false, 'top');
+  const onBack = list.filter((p) => ['back', 'rotor', 'movement'].includes(p.host) && ['figure', 'text', 'custom'].includes(p.kind) && p.items?.length);
+  if (onBack.length && o.zBack != null) skinOf(onBack, Math.max(o.A, o.B), o.zBack - 0.06, true, 'back');
   // ----- set into the watch: one small body per stone or inlay -----
   const dummy = new THREE.Object3D();
   for (const p of list) {
@@ -135,15 +153,15 @@ export function strapDetails({ x, root, bag, sweep, point, length, base }) {
     if (p.host !== 'strap') continue;
     if (p.kind === 'stripe') {
       // n stripes as nested bands: the widest in the stripe's colour, the gap in the strap's own colour over it, and so on inward
-      const w = p.sizeMm, gap = w * 0.7, paint = keep(new THREE.MeshPhysicalMaterial({ color: p.colour, roughness: 0.6, metalness: 0, side: THREE.DoubleSide }));
+      const w = p.sizeMm, gap = w * 0.7, paint = keep(new THREE.MeshPhysicalMaterial({ color: p.colour, roughness: 0.6, metalness: 0, side: THREE.DoubleSide })); paint.userData.detail = p.index; // the strap is merged by material later, so the tag rides on the material
       let k = 0;
       for (let width = p.n * w + (p.n - 1) * gap; width > 0.05; k++) { root.add(new THREE.Mesh(keep(sweep(width, 0.03 + k * 0.03)), k % 2 ? base : paint)); width -= k % 2 ? 2 * gap : 2 * w; if (p.n % 2 === 0 && width <= gap + 0.01 && k % 2 === 0) { root.add(new THREE.Mesh(keep(sweep(gap, 0.03 + (k + 1) * 0.03)), base)); break; } }
     } else if (p.kind === 'stones' || p.kind === 'inlay') {
       const half = p.items.filter((it) => it.y > 0), geo = keep(new THREE.SphereGeometry(0.5, 14, 10));
       half.forEach((it, i) => {
         const s = ((i + 0.5) / half.length) * Math.min(length - 6, 34) + 3, q = point(s, 0, 0.12);
-        const m = new THREE.Mesh(geo, keep(new THREE.MeshPhysicalMaterial({ color: it.colour, roughness: p.kind === 'stones' ? 0.05 : 0.4, clearcoat: 1, envMapIntensity: 2 })));
-        m.position.copy(q); m.scale.setScalar(it.w); root.add(m);
+        const m = new THREE.Mesh(geo, keep(new THREE.MeshPhysicalMaterial({ color: it.colour, roughness: p.kind === 'stones' ? 0.05 : 0.4, clearcoat: 1, envMapIntensity: 2 }))); m.material.userData.detail = p.index;
+        m.position.copy(q); m.scale.setScalar(it.w); m.userData.detail = p.index; root.add(m);
       });
     }
   }

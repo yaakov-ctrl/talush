@@ -1124,7 +1124,7 @@ body:has(> main > .studio:not([hidden])) > .foot { display: none; }
 }
 @media (max-width: 987px) {
   /* open, the conversation is a sheet that leaves the watch in view; its top edge is dragged to size it */
-  .log { height: var(--sheet, 26dvh); }
+  .log { height: var(--sheet-tall, 28dvh); max-height: 46dvh; }
   .studio:not(.chat-closed) .dialogue { box-shadow: 0 -14px 28px -18px color-mix(in srgb, var(--shadow) 40%, transparent); border-radius: var(--r3) var(--r3) 0 0; }
   .studio:not(.chat-closed) .sheet-grip { display: block; position: absolute; left: 25%; right: 25%; top: -6px; height: 30px; z-index: 6; cursor: ns-resize; touch-action: none; }
   .sheet-grip::after { content: ''; position: absolute; left: 50%; top: 12px; width: 44px; height: 5px; margin-left: -22px; border-radius: var(--r-pill); background: var(--edge); }
@@ -1193,6 +1193,7 @@ button.build { cursor: pointer; }
 .workbench--panel .ideas-list { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(208px, 1fr); overflow-x: auto; padding: 2px 2px var(--s2); scrollbar-width: thin; scrollbar-color: var(--hair) transparent; }
 .workbench--panel .idea { grid-template-columns: 72px minmax(0, 1fr); }
 .workbench--panel .idea .tile { width: 72px; height: 92px; }
+.workbench--panel .viewer .build { top: calc(var(--s2) + 52px); }
 
 @container canvas (max-width: 760px) {
   /* the name on its own line, the buttons under it: nothing is cut */
@@ -1210,6 +1211,7 @@ button.build { cursor: pointer; }
   .ideas-list { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(208px, 1fr); scrollbar-width: thin; scrollbar-color: var(--hair) transparent; scroll-snap-type: x proximity; }
   .idea { width: auto; grid-template-columns: 72px minmax(0, 1fr); scroll-snap-align: start; }
   .idea .tile { width: 72px; height: 92px; }
+  .part-hint { top: auto; bottom: 58px; } /* clear of the Look and Change switch on a narrow stage */
 }
 @container canvas (max-width: 640px) {
   .glance .facts { grid-template-columns: repeat(3, minmax(0, 1fr)); }

@@ -15,7 +15,7 @@ import { claspOf, buckleOf, buckleWidthOf, strapHolesOf, strapTailOf } from './c
 import { renderTop } from './render.js';
 import { addPersonal, whenLogo } from './personal3d.js';
 import { addDetails, strapDetails, detailHours } from './details3d.js'; // free design: placed details, built
-import { drawnView, openTones } from './details.js'; // free design: any colour on any part
+import { drawnView, openTones, textOf } from './details.js'; // free design: any colour on any part
 import { inlineUserText } from './personalart.js';
 import { lightStudio, TONE, LAMPS, PHOTO_VIEWS, finishStill, GLOW as STUDIO_GLOW } from './studio3d.js'; // studio light: the hooks are marked "studio light" below
 
@@ -1115,6 +1115,18 @@ export function partCensus(design, options = { texSize: 1024, motion: false }) {
   watch.dispose();
   return count;
 }
+/** Free design, counted on the built model: which placed details have a body or a painted skin, and every colour a material carries (details.js, details3d.js). */
+export function freeCensus(design, options = { texSize: 1024, motion: false }) {
+  const watch = buildWatch(design, options), details = [], colours = new Set();
+  watch.root.traverse((o) => {
+    if (!o.isMesh) return;
+    if (o.userData.detail !== undefined) details.push(o.userData.detail);
+    else for (const m of [].concat(o.material)) if (m?.userData?.detail !== undefined && !details.includes(m.userData.detail)) details.push(m.userData.detail);
+    for (const m of [].concat(o.material)) { if (m?.color) colours.add(`#${m.color.getHexString()}`); if (m?.emissive && m.emissiveIntensity > 0) colours.add(`#${m.emissive.getHexString()}`); }
+  });
+  watch.dispose();
+  return { details, colours: [...colours] };
+}
 // ---------- picking (end) ----------
 
 /** Joins still meshes that share a material, so a few hundred parts cost a few dozen draw calls. */
@@ -1263,7 +1275,7 @@ function palletFork(kit, parent, escape, balance, z, size, jewels) {
 /**
  * The finished back of a mechanical movement, seen through a display back. Face at z = 0.
  */
-function backMovement(kit, bag, { R, depth, gilt, auto, vph, engraved }) {
+function backMovement(kit, bag, { R, depth, gilt, auto, vph, engraved, rotorTint = '' }) {
   const g = new THREE.Group();
   const geneva = texture(bag, stripesCanvas(), { repeat: 0.85 });
   geneva.rotation = 0.62;
@@ -1305,7 +1317,7 @@ function backMovement(kit, bag, { R, depth, gilt, auto, vph, engraved }) {
     const sector = (r1, r0) => { const s = new THREE.Shape(); s.absarc(0, 0, r1, Math.PI * 1.03, Math.PI * 1.97, false); s.absarc(0, 0, r0, Math.PI * 1.97, Math.PI * 1.03, true); s.closePath(); return s; };
     const half = sector(R * 0.96, R * 0.17);
     for (let k = 0; k < 3; k++) { const t0 = Math.PI * (1.12 + k * 0.265), t1 = t0 + Math.PI * 0.21, h = new THREE.Path(); h.absarc(0, 0, R * 0.66, t0, t1, false); h.absarc(0, 0, R * 0.32, t1, t0, true); h.closePath(); half.holes.push(h); }
-    mesh(rotor, slab(half, 0.55, 0.16, 64), [bridge, anglage]);
+    mesh(rotor, slab(half, 0.55, 0.16, 64), [rotorTint ? kit.physical({ color: rotorTint, metalness: 0.85, roughness: 0.35 }) : bridge, anglage]); // free design: the rotor in any colour
     mesh(rotor, slab(sector(R * 0.96, R * 0.77), 0.55, 0.2, 64), [kit.metal(tone, 'brushed-round'), anglage], { position: [0, 0, 0.35] });
     mesh(rotor, slab(circleShape(0, 0, R * 0.19), 0.6, 0.18), [bridge, anglage], { position: [0, 0, 0.15] });
     jewels.screw(rotor, 0, 0, 0.8, R * 0.075, 0.9);
@@ -1641,8 +1653,11 @@ function dialTextures(info, bag, size) {
     const ownAt6 = derive(d).personal.marks.some((p) => p.ok && p.view === 'front' && p.y > 0 && p.place !== 'bezel'); // the client's mark takes the place of the house print
     if (!occupiedPrint && !ownAt6 && word && d.quality !== 'standard' && !/cloisonne|champleve/.test(d.dialFinish === 'enamel' ? d.dialArt : '')) {
       const y = (shaped ? b : a) * 0.39;
-      print(y, word, Math.max(0.95, a * 0.068));
-      if (d.waterResistance >= 100) print(y + a * 0.11, `${d.waterResistance} m`, Math.max(0.95, a * 0.072), 0.08, 400);
+      // free design: each printed line can be removed or reworded (details.js texts), exactly as in the flat drawing
+      const mv = textOf(d, 'dialMovement', c), wr = textOf(d, 'dialWater', c);
+      const line1 = mv.standard ? mv.text : word, line2 = wr.standard ? wr.text : (d.waterResistance >= 100 ? `${d.waterResistance} m` : '');
+      if (line1) print(y, line1, Math.max(0.95, a * 0.068));
+      if (line2) print(y + a * 0.11, line2, Math.max(0.95, a * 0.072), 0.08, 400);
     }
   });
   const out = { map: texture(bag, color, { srgb: true, wrap: false }), mask: texture(bag, mask, { wrap: false }) };
@@ -1865,9 +1880,10 @@ function handMaterial(d, kit) {
 }
 
 /** A hand pointing at 12, pivot at the origin: two polished facets meeting on a ridge. */
-function makeHand({ kit, mats, style, length: L, width: w, hour, lume, tail }) {
+function makeHand({ kit, mats, style, length: L, width: w, hour, lume, tail, lumeHex = '', tipHex = '' }) {
   const g = new THREE.Group(); g.userData.moving = true;
-  const lumeMat = lume && lume !== 'none' ? kit.physical({ color: glowOf(lume)[0], roughness: 0.55, emissive: glowOf(lume)[1] }) : null;
+  const lumeMat = lume && lume !== 'none' ? kit.physical({ color: lumeHex || glowOf(lume)[0], roughness: 0.55, emissive: lumeHex || glowOf(lume)[1] }) : null; // free design: the luminous fill in any colour
+  if (tipHex) mesh(g, new THREE.BoxGeometry(Math.max(0.22, w * 0.34), L * 0.2, 0.06), kit.physical({ color: tipHex, metalness: 0.05, roughness: 0.4, clearcoat: 0.6 }), { position: [0, L * 0.87, 0.5] }); // free design: the lacquered tip
   const ring = (cy, rr, tube) => mesh(g, new THREE.TorusGeometry(rr, tube, 14, 64), mats.base, { position: [0, cy, 0.2] });
   const flat = (pts, holes = [], h = 0.32) => { const s = shapeFrom(pts); for (const q of holes) s.holes.push(new THREE.Path(q.map((p) => new Vector2(...p)))); mesh(g, slab(s, h, 0.12, 32, 2), mats.base); };
   if (style === 'breguet') {
@@ -2262,7 +2278,7 @@ function buildWatch(design, { texSize = 2048, motion = true } = {}) {
   // Values the catalogue may not list yet are still honoured.
   const skeleton = [raw.dialFinish, d.dialFinish, raw.dialStyle].includes('skeleton') || raw.skeleton === true;
   if (skeleton) d.dialFinish = 'skeleton';
-  if (typeof raw.chapterColor === 'string' && (RING_TONES[raw.chapterColor] || /^#[0-9a-f]{6}$/i.test(raw.chapterColor))) d.chapterColor = raw.chapterColor;
+  if (!d.chapterTint && typeof raw.chapterColor === 'string' && (RING_TONES[raw.chapterColor] || /^#[0-9a-f]{6}$/i.test(raw.chapterColor))) d.chapterColor = raw.chapterColor;
   const bag = [], root = new THREE.Group(), tickers = [], uniforms = { sun: { value: 0.9 } };
   const part = partMarker(root); // picking: each section below names the part it builds
   const kit = materialKit(d, bag);
@@ -2481,7 +2497,7 @@ function buildWatch(design, { texSize = 2048, motion = true } = {}) {
     const g = along(deg, flankR(deg) - 0.4);
     mesh(g, lathe([[1.25, 0], [1.25, 1.3], [1.05, 1.45], [0.7, 1.5]], 48), kit.side);
     mesh(g, lathe([[0.72, 1.3], [0.72, 2.4]], 32), kit.polished);
-    mesh(g, lathe([[1.35, 2.35], [1.75, 2.55], [1.75, 3.9], [1.45, 4.3], [0.01, 4.38]], 64), kit.polished);
+    mesh(g, lathe([[1.35, 2.35], [1.75, 2.55], [1.75, 3.9], [1.45, 4.3], [0.01, 4.38]], 64), d.pusherTint ? kit.physical({ color: d.pusherTint, metalness: 0.05, roughness: 0.4, clearcoat: 0.6 }) : kit.polished); // free design: pushers in any colour
   }
 
   part('case');
@@ -2497,7 +2513,7 @@ function buildWatch(design, { texSize = 2048, motion = true } = {}) {
     mesh(root, new THREE.ShapeGeometry(flat, 64), kit.top, { position: [0, 0, zBack] });
     mesh(root, lathe([[window_ + 0.5, zBack], [window_ + 0.15, zBack - 0.12], [window_, zBack + 0.2], [window_, zBack + 0.8]], 128), kit.polished);
     if (mech && !skeleton) {
-      const back = backMovement(kit, bag, { R: Math.min(mR, br - 1), depth: Math.min(2.2, c.height * 0.5), gilt, auto: c.type === 'automatic', vph: c.vph, engraved: carveOn.movement ? engraved : null });
+      const back = backMovement(kit, bag, { R: Math.min(mR, br - 1), depth: Math.min(2.2, c.height * 0.5), gilt, auto: c.type === 'automatic', vph: c.vph, engraved: carveOn.movement ? engraved : null, rotorTint: d.rotorTint });
       back.rotation.y = Math.PI;
       back.position.z = zBack + 1.75;
       back.userData.moving = true;
@@ -2517,7 +2533,7 @@ function buildWatch(design, { texSize = 2048, motion = true } = {}) {
     const rr = Math.min(A, B) - 3.6;
     for (const q of [rr, rr * 0.7]) { g2.beginPath(); g2.arc(0, 0, q, 0, TAU); g2.stroke(); }
     g2.font = `500 ${Math.min(1.25, rr * 0.11)}px ${SANS}`; g2.textAlign = 'center'; g2.textBaseline = 'middle';
-    [...`${x.material.name.toUpperCase()}  •  WATER RESISTANT ${d.waterResistance} M  •  ${c.name.toUpperCase()}  •  `].forEach((ch, i, all) => { g2.save(); g2.rotate((TAU * (i + 0.5)) / all.length); g2.fillText(ch, 0, -rr * 0.85); g2.restore(); });
+    [...((t) => (t.length ? t.join('  •  ') + '  •  ' : ''))([textOf(d, 'backMetal', c).text || '', textOf(d, 'backWater', c).text || '', d.caseback === 'display' ? c.name.toUpperCase() : textOf(d, 'backCalibre', c).text || ''].filter(Boolean))].forEach((ch, i, all) => { g2.save(); g2.rotate((TAU * (i + 0.5)) / all.length); g2.fillText(ch, 0, -rr * 0.85); g2.restore(); });
     if (x.personal.back.on || x.personal.marks.some((p) => p.ok && p.place === 'back')) {
       // the client's own words and marks are laid on by personal3d.js, exactly as the Back view draws them
     } else { g2.lineWidth = 0.09; for (let i = 0; i < 48; i++) { g2.beginPath(); g2.moveTo(0, 0); g2.lineTo(...clock(rr * 0.66, i * 7.5)); g2.stroke(); } }
@@ -2722,9 +2738,9 @@ function buildWatch(design, { texSize = 2048, motion = true } = {}) {
   const place = (h, deg, z) => { h.position.z = z; h.rotation.z = -rad(deg); root.add(h); return h; };
   const top = mm.hands - 0.3;
   const zHour = skeleton ? Math.max(0.75, top * 0.42) : top * 0.34, zMin = Math.max(zHour + 0.42, top * 0.62), zSec = zMin + 0.42;
-  place(makeHand({ kit, mats: handMat, style: d.handStyle, length: reach * (ring && !ring.arc ? 0.56 : 0.57), width: Math.max(0.95, reach * 0.078), hour: true, lume: d.handLume === 'plain' ? 'none' : d.lume }), -55, zHour);
+  place(makeHand({ kit, mats: handMat, style: d.handStyle, length: reach * (ring && !ring.arc ? 0.56 : 0.57), width: Math.max(0.95, reach * 0.078), hour: true, lume: d.handLume === 'plain' ? 'none' : d.lume, lumeHex: d.handLumeTint, tipHex: d.handTipTint }), -55, zHour);
   hub(zHour + 0.25, 1.45, handMat.base);
-  place(makeHand({ kit, mats: handMat, style: d.handStyle, length: reach * 0.86, width: Math.max(0.72, reach * 0.058), hour: false, lume: d.handLume === 'plain' ? 'none' : d.lume }), 60, zMin);
+  place(makeHand({ kit, mats: handMat, style: d.handStyle, length: reach * 0.86, width: Math.max(0.72, reach * 0.058), hour: false, lume: d.handLume === 'plain' ? 'none' : d.lume, lumeHex: d.handLumeTint, tipHex: d.handTipTint }), 60, zMin);
   hub(zMin + 0.25, 1.15, handMat.base);
   if (c.complications.includes('gmt')) {
     const orange = kit.physical({ color: '#e2571f', metalness: 0.4, roughness: 0.25, clearcoat: 1 });
@@ -2835,7 +2851,7 @@ function buildWatch(design, { texSize = 2048, motion = true } = {}) {
 
   part(null);
   mergeStill(root);
-  addDetails({ d, x, root, bag, a, b, A, B, shaped, zDial: 0, zCase, zBezel, zFlank: (zLow + 0.9 + flankTop) / 2, flankTall: flankTop - (zLow + 0.9), lugTop, lug, zCrown, crownTip: clock(flankR(crownDeg) - 0.3 - G.sink + crownLen + 0.05, crownDeg), applied: `#${handMat.applied.color.getHexString()}`, ink, dialBase: dialBaseColor(d), texSize }); // free design: stones, inlays and what is painted in the dial (details3d.js)
+  addDetails({ d, x, root, bag, a, b, A, B, shaped, zDial: 0, zCase, zBezel, zBack, zFlank: (zLow + 0.9 + flankTop) / 2, flankTall: flankTop - (zLow + 0.9), lugTop, lug, zCrown, crownTip: clock(flankR(crownDeg) - 0.3 - G.sink + crownLen + 0.05, crownDeg), applied: `#${handMat.applied.color.getHexString()}`, ink, dialBase: dialBaseColor(d), texSize }); // free design: stones, inlays and what is painted in the dial (details3d.js)
   // the client's own words and marks, on the surfaces just built
   addPersonal({ d, x, root, bag, texture, texSize, zBack, zCrown, zFlank: (zLow + 0.9 + flankTop) / 2, crownDeg, crown: { group: crownGroup, length: crownLen, r: crownR, style: crownMarked && G.style === 'cabochon' ? 'knurled' : G.style, metal: kit.polished }, buckle: strapPoints?.clasp?.frame ? { frame: strapPoints.clasp.frame, side: strapSide } : null, partAt: partAtHit, ctx: { ink, printInk: ring ? (ring.light ? '#17171c' : '#efece2') : ink, applied: gilt ? '#e0ad4c' : '#d5d8de', dialBase: dialBaseColor(d), metal: kit.color } });
 
@@ -2922,6 +2938,7 @@ const basis = (obj, f, p) => { obj.position.copy(p); obj.quaternion.setFromRotat
 /** The buckle's metal as the model shows it: the case's own surfaces when it is matched, else the chosen metal in the chosen finish. */
 function buckleMetal3d(d, kit, usual) {
   const b = buckleOf(d);
+  if (b.tint) return kit.physical({ color: b.tint, metalness: 0.25, roughness: 0.38, clearcoat: 0.6 }); // free design: a coloured buckle (its own colour, or the coloured case's)
   if (!b.own && b.finish === 'auto') return usual;
   const hex = b.own ? caseColor({ caseMaterial: b.metal, coating: b.coating }) : kit.color;
   if (!b.own && (kit.ceramic || kit.carbon)) return usual;

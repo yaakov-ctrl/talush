@@ -192,7 +192,8 @@ export function photoPanel(design, { name = 'Watch', watch = '', returnTo = 'stu
   const showStill = () => {
     if (house && angle === 'three-quarter') return showPicture(house.url, house.alt || `Photograph of ${name}`, { photo: true, ours: true });
     frame.replaceChildren(el('p', { class: 'photo-wait', role: 'status' }, 'Preparing a studio still…'));
-    previewStill(d, angle).then((url) => { if (alive() && !photoOf(d, watch, angle) && !jobs.has(photoFingerprint(d, angle))) showPicture(url, `Studio still of ${name}`); })
+    const asked = angle;
+    previewStill(d, angle).then((url) => { if (alive() && asked === angle && !(house && angle === 'three-quarter') && !photoOf(d, watch, angle) && !jobs.has(photoFingerprint(d, angle))) showPicture(url, `Studio still of ${name}`); })
       .catch((e) => { if (alive()) frame.replaceChildren(el('p', { class: 'photo-wait' }, e.message)); });
   };
   const button = (label, onclick, cls = 'btn small', more = {}) => el('button', { type: 'button', class: cls, onclick, ...more }, label);

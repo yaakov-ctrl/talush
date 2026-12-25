@@ -51,7 +51,7 @@ function textRow(t, d, ctx) {
 /** The free-design block of one part's panel, or null when the part has nothing of the kind. */
 export function freeEntries(key, d, ctx) {
   if (!ctx.onApply || ctx.walk) return null;
-  const fields = TINT_FIELDS.filter((f) => partFields(key).includes(f) && !(f === 'pusherTint' && !derive(d).caliber.complications?.includes('chronograph')) && !(f === 'bridgeTint' && d.dialFinish !== 'skeleton'));
+  const fields = TINT_FIELDS.filter((f) => partFields(key).includes(f) && !(f === 'pusherTint' && !derive(d).caliber.complications?.includes('chrono')) && !(['bridgeTint', 'chapterTint'].includes(f) && d.dialFinish !== 'skeleton') && !(f === 'rotorTint' && (d.caseback !== 'display' || derive(d).caliber.type !== 'automatic')));
   const texts = textsOf(d).filter((t) => TEXT_PART[t.id] === key);
   const placed = (derive(d).details?.list ?? derive(d).details ?? []).map((p, i) => [p, i]).filter(([p]) => HOST_PART[p.host] === key);
   if (!fields.length && !texts.length && !placed.length) return null;

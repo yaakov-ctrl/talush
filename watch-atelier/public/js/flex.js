@@ -2,7 +2,7 @@
 // designer.js calls flexWish() before its own rules; what is read here is taken out of the words, so a colour meant
 // for the hands never falls through to the dial, and "remove the quartz" never changes the movement.
 // Everything said back is taken from the engine's own result for the watch, never from the request.
-import { CALIBERS, GEMS, OPTIONS } from './catalog.js';
+import { CALIBERS, GEMS, OPTIONS, LUG_WIDTHS as OPTIONS_LUG } from './catalog.js';
 import { normalize, derive, autofix } from './engine.js';
 import { coloursIn, ACCENTS, nameOf, lighter, darker, hexOf, rainbow } from './colours.js';
 import { readDetails, writeDetails, readTexts, textsOf, standardTexts, describeDetail, TEXT_LABEL, TINTS, TINT_FIELDS, stoneOf } from './details.js';
@@ -17,8 +17,10 @@ const list = (items) => (items.length < 2 ? items.join('') : `${items.slice(0, -
 // ---------- spelling, dictation and Hebrew ----------
 const VOCAB = ('skeleton titanium sapphire bracelet leather automatic chronograph chronometer ceramic platinum bronze silver yellow purple orange turquoise burgundy diamond diamonds crystal crystals numerals numbers markers '
   + 'indices engrave engraving engraved caseback moonphase tourbillon mechanical quartz rubber alligator sunburst guilloche enamel meteorite cushion tonneau rectangle square watch hands strap bezel crown dial steel gold rose green white black '
-  + 'brown lugs buckle clasp stitching movement rotor bridges display domed diver sporty elegant vintage classic minimal carbon forged copper winding wound thicker thinner slimmer bigger smaller lighter darker colour colours color colors').split(' ');
-const NOT_TYPOS = new Set('market marked maker cooper carton stores stoned violent sports quarts handle bridle squire bolder golden facing purely crowns watches handy dials straps steal stole goal cold told sold bold hold rosy role grey great greet while whole write block slack brow brawn bezels hand strip scrap crowd brown diner river maker stone store'.split(' '));
+  + 'brown lugs buckle clasp stitching movement rotor bridges display domed diver sporty elegant vintage classic minimal carbon forged copper winding wound thicker thinner slimmer bigger smaller lighter darker colour colours color colors remove delete erase change replace engrave bezel crown strap hands dial quartz manual lions teeth stones purple yellow orange white black green silver').split(' ');
+// verbs and part words are put right from five letters up ("renove", "bezle", "hnads"); longer words of the vocabulary from six
+const SHORT_FIX = new Set('remove delete erase change replace engrave bezel crown strap hands quartz manual lions teeth stones purple yellow orange white black green silver watch steel'.split(' '));
+const NOT_TYPOS = new Set('strip scrap bands lands sands hangs chance charge blank steep steed steer clown crowd crows sliver whine remote witch stoves hinds blacks greed whites strop strapped market marked maker cooper carton stores stoned violent sports quarts handle bridle squire bolder golden facing purely crowns watches handy dials straps steal stole goal cold told sold bold hold rosy role grey great greet while whole write block slack brow brawn bezels hand strip scrap crowd brown diner river maker stone store'.split(' '));
 const bones = (t) => t.replace(/[aeiouy]/g, '');
 function near(a, b) { // true when one edit (a change, a missing or extra letter, two letters swapped) turns a into b
   if (a === b) return true;
@@ -44,7 +46,9 @@ export function tidyWords(text) {
     if (VOCAB.includes(t) || NOT_TYPOS.has(t)) return tok;
     let hit = null;
     if (!/[aeiouy]/.test(t)) hit = VOCAB.find((v) => bones(v) === t && v.length <= t.length + 3) ?? null; // "gld", "slvr", "wtch"
-    else if (t.length >= 6) hit = VOCAB.find((v) => v[0] === t[0] && v.length >= 6 && near(t, v)) ?? null; // "skelaton", "titanum"
+    else if (t.length >= 6) hit = VOCAB.find((v) => v[0] === t[0] && v.length >= 6 && near(t, v)) ?? [...SHORT_FIX].find((v) => v[0] === t[0] && near(t, v)) ?? null; // "skelaton", "titanum", "renove"
+    else if (t.length === 5) hit = [...SHORT_FIX].find((v) => v[0] === t[0] && v.length >= 5 && near(t, v)) ?? null; // "bezle", "hnads", "crwn" is caught above
+
     else if (t === 'wach' || t === 'wacth' || t === 'watc') hit = 'watch';
     else if (t === 'wnat' || t === 'wnt') hit = 'want';
     if (hit && hit !== t) { fixed.push([tok, hit]); return hit; }
@@ -91,7 +95,7 @@ const SHAPES = [['teeth', /\b(teeth|tooth|fangs?|shark[- ]teeth)\b/], ['triangle
   ['dot', /\b(dots?|spots?|polka)\b/], ['bar', /\b(bars?|dashes|slots?)\b/], ['square', /\b(squares?|checker\w*|blocks)\b/], ['diamond', /\b(lozenges?|rhomb\w*|diamond[- ]shapes?)\b/]];
 const INLAY_WORD = /\b(inlays?|inlaid|insets?|applied shapes?|appliques?)\b/;
 const MATERIAL = /\b(enamel|ceramic|mother[- ]of[- ]pearl|pearl|gold|silver|steel|platinum|bronze|copper|brass|lume|luminous|lacquer|wood|carbon|rubber|onyx|turquoise|lapis|malachite|jade|coral|opal|marble|bone)\b/;
-const REMOVE = /\b(remove|delete|erase|drop|lose|hide|take (?:off|away|out)|get rid of|strip|clear|wipe)\b/;
+const REMOVE = /\b(re[mn]o[vb]e|remvoe|rmove|remov|romove|removw|delete|delet|erase|drop|lose|hide|take (?:off|away|out)|get rid of|strip|clear|wipe)\b/; // with the usual slips of the finger
 const ART_WORD = /\b(drawing|picture|image|illustration|figure|emblem|motif|symbol|engraving|silhouette|artwork|painting|sketch|icon|outline|relief|portrait)s?\b/;
 const SURE_FIGURES = ['lion', 'lion-head', 'lion-rampant', 'eagle', 'horse', 'wolf', 'bear', 'dragon', 'skull', 'anchor', 'hamsa', 'menorah', 'starofdavid', 'pomegranate', 'olive', 'crescent'];
 const NUM_WORDS = { 30: ['thirty'], 50: ['fifty'], 100: ['hundred', 'one hundred', 'a hundred'], 200: ['two hundred'], 300: ['three hundred'], 500: ['five hundred'], 600: ['six hundred'], 1000: ['thousand', 'one thousand', 'a thousand'] };
@@ -122,9 +126,14 @@ export function textMeant(piece, d) {
  */
 export function flexWish({ brief, words: given, base, current = true, last = null }) {
   let words = ` ${String(given ?? '').toLowerCase().replace(/[“”]/g, '"').replace(/[’]/g, "'")} `;
+  // a removal said with the verb split or at the end is the same removal: "take the quartz off", "get the 100 m off the dial", "quartz off", "no need for the quartz word"
+  words = words
+    .replace(/\b(?:take|get|pull|peel|rub|scrape) ((?:the |that |this |my )?[a-z0-9 .'-]{1,40}?) (?:off|away|out)(?: (?:of |from )?(?:the |my )?(dial|face|back|case ?back|watch))?(?=[\s.,;!]|$)/g, (m, x, where) => `remove ${x}${where && !/watch/.test(where) ? ` on the ${where}` : ''}`)
+    .replace(/\b(?:(?:there is |i have |i see |we have )?no need (?:for|of)|i (?:do not|don'?t) need|lose|ditch|kill|scrap|skip) ((?:the |that |this )?[a-z0-9 .'-]{1,40}?)(?=[.,;!]|\s*$)/g, (m, x) => `remove ${x}`)
+    .replace(/^(\s*(?:the |that )?[a-z0-9 .'-]{1,24}?) (?:off|away|gone|out)(?: please)?\s*$/, (m, x) => (/\b(turn|switch|power|day|far|go|went|come|far|log|sign)\b/.test(x) ? m : ` remove ${x} `));
   const original = words;
   const patch = {}, shorts = [], notes = [], dids = [];
-  let ask = null, dislike = null, figureSaid = null;
+  let ask = null, dislike = null, figureSaid = null, lastField = null;
   const take = (re) => { words = words.replace(re, (m) => ' '.repeat(m.length)); };
   const takeSpan = (i, n) => { words = `${words.slice(0, i)}${' '.repeat(n)}${words.slice(i + n)}`; };
   const details = readDetails(base.details);
@@ -261,7 +270,8 @@ export function flexWish({ brief, words: given, base, current = true, last = nul
     const stoneAt = details.findLastIndex((m) => m.kind === 'stones');
     const word = words.match(STONE_WORD);
     const pattern = /\bone ([a-z ]{2,20}?),? (?:and |then )?one [a-z]/.test(words) || /\b(alternat\w+|every other)\b/.test(words) ? 'alternate' : /\b(rainbow|multi[- ]?colou?r(ed)?|every colou?r|all (the )?colou?rs)\b/.test(words) ? 'rainbow' : /\b(gradient|fade|fading|ombre|graded|graduat\w+)\b/.test(words) ? 'gradient' : /\bevery (second|third|fourth|fifth|\d+)(st|nd|rd|th)?\b/.test(words) ? 'nth' : null;
-    const bare = !word && (stoneAt >= 0 || last?.pending === 'stones') && pattern && !/\b(hands?|dial|strap|markers?|numerals?|case)\b/.test(words) && !details.some((m) => m.kind === 'inlay' && SHAPES.some(([, re]) => re.test(words)));
+    const answered = !word && last?.pending === 'stones' && Boolean(hostIn(words, ['flank', 'bezel', 'lugs', 'crown', 'strap', 'markers', 'dial'])) && words.trim().split(/\s+/).length <= 8; // "around the bezel", said in answer to WHERE
+    const bare = answered || !word && (stoneAt >= 0 || last?.pending === 'stones') && pattern && !/\b(hands?|dial|strap|markers?|numerals?|case)\b/.test(words) && !details.some((m) => m.kind === 'inlay' && SHAPES.some(([, re]) => re.test(words)));
     const hostSaid = word || bare ? hostIn(words, ['flank', 'bezel', 'lugs', 'crown', 'strap', 'markers', 'dial']) : null;
     const cs = word || bare ? colours().filter((c) => { const p = partFor(c, 0, words); return !p || p === 'stones' || p === (hostSaid === 'bezel' ? 'bezelTint' : '') || /^\s*(one|ones|crystals?|stones?)?\b/.test(c.after) && (p === 'stones' || p == null); }) : [];
     const catalogueOn = base.gem !== 'none' && (base.bezel === 'gemset' || base.gemSetting !== 'bezel');
@@ -351,6 +361,16 @@ export function flexWish({ brief, words: given, base, current = true, last = nul
     const tint = (field, hex) => { patch[field] = hex; };
     const found = colours();
     const named = [];
+    // "take the purple off the hands", "remove the colour from the crown": the part goes back to its catalogue colour
+    if (REMOVE.test(words) && (found.length || /\b(colou?rs?|tint|paint|lacquer)\b/.test(words))) {
+      for (const [part, re] of PARTS) {
+        const field = TINT_FIELDS.includes(part) ? part : part === 'tips' ? 'handTipTint' : part === 'case' ? 'caseTint' : null;
+        if (!field || !base[field] || !re.test(words) || patch[field] !== undefined) continue;
+        patch[field] = ''; named.push(`the ${TINTS[field].part} ${/s$/.test(TINTS[field].part) ? 'are' : 'is'} back to the catalogue colour`);
+        take(new RegExp(REMOVE.source)); take(new RegExp(re.source)); take(/\b(colou?rs?|tint|paint|lacquer|from|off|on|the)\b/g); for (const c of found) takeSpan(c.index, c.len);
+        found.length = 0; break;
+      }
+    }
     for (const c of found) {
       const part = partFor(c, prevEnd, words);
       prevEnd = c.index + c.len;
@@ -427,6 +447,45 @@ export function flexWish({ brief, words: given, base, current = true, last = nul
     }
   }
 
+  // ----- 5c. plain wishes with one clear meaning -----
+  if (current) {
+    // "lighter", "darker", "more" with no part named go on with the part whose colour was changed last
+    const go = words.trim().match(/^(?:a (?:bit|little|touch) |even |much |make it |go )?(lighter|brighter|paler|darker|deeper|more|again|further)(?: still| please| again)?$/);
+    if (go && last?.field && base[last.field]) {
+      const up = /more|again|further/.test(go[1]) ? last.up : /light|bright|pale/.test(go[1]);
+      patch[last.field] = up ? lighter(base[last.field]) : darker(base[last.field]);
+      dids.push(`Done: the ${TINTS[last.field].part} ${/s$/.test(TINTS[last.field].part) ? 'are' : 'is'} now ${nameOf(patch[last.field])}, a step ${up ? 'lighter' : 'darker'}.`); take(/[a-z]+/g);
+      lastField = { field: last.field, up };
+    }
+    if (/\bno (numbers|numerals|markers|indices|hour markers)\b|\bwithout (any )?(numbers|numerals|markers|indices)\b/.test(words) && base.markers !== 'none') {
+      patch.markers = 'none'; dids.push('Done: the dial has no hour markers now.'); take(/\b(no|without)( any)? (numbers|numerals|markers|indices|hour markers)( at all)?\b/);
+    }
+    if (/\bglow(s|ing)? in the dark\b|\bglow at night\b/.test(words)) {
+      if (base.lume === 'none') patch.lume = 'c3';
+      patch.handLume = 'lumed'; if (!/\b(only|just) the hands\b/.test(words)) patch.lumeDial = 'full';
+      dids.push(`Done: it glows in the dark: luminous paint on the hands, the markers and the whole dial.`); take(/\bglow(s|ing)? in the dark\b|\bglow at night\b/);
+    }
+    const noDate = words.match(new RegExp(`(?:${REMOVE.source}|\\bwithout|\\bno)\\b (?:the |a |any )?date(?: window| display)?\\b`));
+    if (noDate && base.dateWindow) { patch.dateWindow = false; dids.push('Done: the date window is gone.'); take(new RegExp(esc(noDate[0]))); }
+    const wider = words.match(/\b(thicker|wider|broader|chunkier|thinner|narrower|slimmer) (strap|band|bracelet)\b|\b(strap|band|bracelet)\b[^.;]{0,12}\b(thicker|wider|broader|thinner|narrower|slimmer)\b/);
+    if (wider && !/\d\s*mm/.test(words)) {
+      const up = /thick|wide|broad|chunk/.test(wider[0]), widths = OPTIONS_LUG.filter((w) => (up ? w > base.lugWidth : w < base.lugWidth));
+      const tryW = (up ? widths : widths.reverse()).find((w) => autofix({ ...base, lugWidth: w }).design.lugWidth === w);
+      if (tryW) { patch.lugWidth = tryW; dids.push(`Done: the strap is now ${tryW} mm wide (it was ${base.lugWidth} mm).`); }
+      else dids.push(`The strap stays ${base.lugWidth} mm wide: the lugs of a ${base.caseDiameter} mm case leave no room for a ${up ? 'wider' : 'narrower'} one.`);
+      take(new RegExp(esc(wider[0])));
+    }
+    const match = words.match(/\bmatch(?:es|ing)? the (strap|dial)\b[^.;]{0,6}\b(?:to|with) the (dial|strap)\b|\b(strap|dial)\b[^.;]{0,10}\b(?:to match|same colou?r as|like) the (dial|strap)\b/);
+    if (match) {
+      const what = match[1] ?? match[3], from = match[2] ?? match[4];
+      if (what !== from) {
+        if (what === 'strap' && ['bracelet', 'milanese'].includes(base.strap)) dids.push('The bracelet is metal, so it takes the colour of its metal; on a leather or rubber strap I match it to the dial.');
+        else { const f = what === 'strap' ? 'strapColor' : 'dialColor'; patch[f] = base[from === 'dial' ? 'dialColor' : 'strapColor']; dids.push(`Done: the ${what} is now ${nameOf(patch[f])}, the colour of the ${from}.`); }
+        take(new RegExp(esc(match[0])));
+      }
+    }
+  }
+
   // ----- 6. the strap's own width: "make the strap 22 mm wide" is not the case -----
   {
     const m = words.match(/\b(?:strap|band|bracelet)\b[^.;]{0,24}?\b(\d{1,2})\s*mm\b(?: wide)?|\b(\d{1,2})\s*mm\b(?: wide)? (?:strap|band|bracelet)\b/);
@@ -480,11 +539,13 @@ export function flexWish({ brief, words: given, base, current = true, last = nul
     did = dids.join(' ').replace(/Done: (.*?)\. Done: /g, 'Done: $1; ').replace(/\s+/g, ' ').trim() || null;
     if (did) did = `${did.charAt(0).toUpperCase()}${did.slice(1)}`;
   }
+  if (!did && dids.length) did = dids.join(' ').replace(/\s+/g, ' ').trim(); // an answer with nothing to change ("the strap stays 20 mm wide")
   const rest = words.replace(/\s+/g, ' ').trim();
   // the same cuts made in the client's own text, for the reader of names and engravings
   let briefRest = String(brief ?? '');
   if (figureSaid) briefRest = briefRest.replace(new RegExp(`${ART_WORD.source}[^.;]{0,6}\\b(?:of|with)\\b[^.;]*`, 'i'), ' ').replace(figureSaid.fig ? new RegExp(esc(figureSaid.fig.said), 'ig') : /$^/, ' ');
-  return { patch, soft, rest, briefRest, did, shorts, notes, ask, dislike, touched, figure: figureSaid };
+  if (!lastField) { const f = TINT_FIELDS.filter((k) => patch[k]).at(-1); lastField = f ? { field: f, up: true } : last?.field && !Object.keys(patch).length ? null : last?.field ? { field: last.field, up: last.up } : null; }
+  return { patch, soft, rest, briefRest, did, shorts, notes, ask, dislike, touched, figure: figureSaid, last: lastField };
 }
 
 /** A question about the free design, answered from the measured drawing: "is the text cut off?". Null when it is not one. */
