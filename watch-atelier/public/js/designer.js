@@ -9,7 +9,8 @@ import * as G from './guide.js';
 import { askKnock, settleOthers, answerKnock, knockWish } from './knockon.js'; // knock-on effects: what a change does to the parts around it
 import { KNOWHOW } from './knowhow.js';
 import { flexWish, flexAnswer, tidyWords, unreadWords, customFor } from './flex.js'; // free design: any colour on any part, inlays, stones, figures, printed texts
-import { FLEX_LABELS, flexValue, detailsDiff } from './details.js';
+import { FLEX_LABELS, flexValue, detailsDiff, TINT_FIELDS, TEXT_IDS, FIGURE_IDS, readDetails, writeDetails, readTexts, writeTexts } from './details.js';
+import { cleanPath } from './figures.js';
 import { ideasFor, subtleIdeas, splash, flairOf, seedOf } from './ideas.js'; // ideas made from the client's own watch and words
 import { PART_KEYS as DRAWN_PARTS, partFields as drawnFields } from './render.js';
 // buckle and clasp: on screen the buckle is a part of its own; in the spoken build it is decided with the strap, so the build keeps its nine steps
@@ -31,6 +32,7 @@ export const LOCKS = {
 // everything buyers ask for: a kept part also keeps its newer visible choices
 for (const [part, fields] of Object.entries({ Bezel: ['bezelInsert'], Dial: ['datePosition', 'dateDisc'], Markers: ['markerMake', 'lumeDial'], Hands: ['handLume'], Crown: ['crownGuards'], Strap: ['braceletTaper'] })) LOCKS[part].push(...fields);
 LOCKS.Buckle = ['clasp', 'buckleShape', 'buckleMetal', 'buckleFinish']; // buckle and clasp: kept on its own
+LOCKS.Crystal = ['crystal', 'crystalShape', 'arCoating']; // the glass is kept like every other part
 LOCKS.Crown.push('crownTop', 'crownSize'); LOCKS.Dial.push('dialTurn'); // knock-on effects
 /** Locks saved before Markers and Crown were parts of their own: Dial then held the markers, and Case the crown. */
 export const upgradeLocks = (locks = []) => [...new Set(locks.flatMap((part) => (part === 'Dial' ? ['Dial', 'Markers'] : part === 'Case' ? ['Case', 'Crown'] : [part])))];
@@ -112,7 +114,7 @@ const catalogText = () => JSON.stringify({
   bezel: pickFields(BEZELS, ['name', 'width', 'height']), dialArtByFinish: DIAL_ART, gem: Object.keys(GEMS), gemSize: GEM_SIZES,
   lugWidth: LUG_WIDTHS, waterResistance: WR, shapes: SHAPES,
   caseDiameter: `case width in mm, any size from ${RANGES.caseDiameter[0]} to ${RANGES.caseDiameter[1]} in steps of 0.5 (the engine refuses only what the movement cannot fit)`,
-  dialColor: 'any colour at all, as #rrggbb', strapColor: 'any colour at all, as #rrggbb', dateWindow: 'boolean', engraving: 'string up to 60 chars', customWork: 'string up to 600 chars: anything the client asks for that no other choice expresses, kept for the watchmaker',
+  dialColor: 'any colour at all, as #rrggbb', strapColor: 'any colour at all, as #rrggbb', tints: `any colour at all as #rrggbb on: ${TINT_FIELDS.join(', ')}`, dateWindow: 'boolean', engraving: 'string up to 60 chars', customWork: 'string up to 600 chars: anything the client asks for that no other choice expresses, kept for the watchmaker',
   units: 'lengths in mm, density in g/cm3, reserve in hours, vph is beats per hour',
 });
 
@@ -145,8 +147,16 @@ export function instructions() {
 - The catalog is what the drawing can show, never the limit of what can be made. "Not in our list", "not offered", "unavailable" are never reasons and you never say them.
 - FIRST look for a real catalog value: the drawing shows every catalog value, so the client sees what they asked for. Skeleton, openworked, "see the movement" is dialFinish "skeleton" (with caseback "display" and dateWindow "no"), dressed with bridgeStyle, bridgeFinish, bridgeColor, chapterRing and chapterColor. Hebrew or Aleph-Bet numerals are markers "hebrew". Hand engraving is engravingMotif with engravingOn (case, bezel, case-bezel, or "movement" for engraved bridges). Guilloché, enamel techniques, hardstone, marquetry are dialFinish with dialArt. Stones are gem with gemSetting. Also crownStyle, crownPosition, lugStyle, dialLayout, markerColor, stitching, coating. When a catalog value exists you use it, and you NEVER say the picture cannot show it, that it is "noted for the watchmaker" instead, or that it needs to be confirmed before it can be drawn.
 - The client's own words, letters, symbols and logo are DRAWN, exactly, never only noted. Words for the back (a dedication, a date, up to three lines of 40 characters) are "engraving", "engraving2", "engraving3", with "engravingFont" (block, serif, script) and "engravingLayout" (straight, arc). A letter, monogram, word (up to 20 characters) or symbol placed anywhere else is a mark: set "marksAction" to "replace" and give the COMPLETE new list in "marks" (the current marks are in the design; keep the ones the client did not mention; at most 6). Each mark has kind (text, symbol, logo), text, symbol (star, heart, anchor, crown, circle = initials in a circle, starofdavid, cross, crescent, hamsa, infinity), place, font (block, serif, script, condensed, stencil, stacked = one letter above the other, ringed = in a circle), technique (printed, applied, engraved, cutout = cut through, enamel = enamel-filled, glass = on the underside of the glass), size (small, medium, bold), color (auto, silver, gilt, rose, blue = blued steel, black, white, contrast), backing (none, or a plate under it: rounded, oval, shield, round), turn (flat, curve = follows the edge, free = at "angle" degrees), relief (auto, flush, raised, sunk), outline (true for letters in outline only), tint ("#rrggbb" for any other colour, else ""), and x, y, mm, angle. A mark has NO plate unless the client asks for one: "backing" is "none". Places: free (anywhere on the front: x and y are millimetres from the centre, x to the right and y DOWN, 0 and 0 for the usual spot under 12; "mm" is the letter height, 0 to follow size); backFree (anywhere on a solid back, x and y likewise); dial12, dial6, dialCentre (a solid dial only); bridge, ring (an openworked watch: engraved straight into a real bridge, or the chapter ring at 12). On an openworked watch a mark on the front with no plate is place "free" with technique "applied" (a cut-out metal letter held on two fine arms across the movement), "glass" (printed under the glass, floating over the movement) or "cutout" (a bridge made in the shape of the letter); on a solid dial "free" takes every technique. "No plate" sets backing "none"; "bigger", "smaller", "a bit left", "higher", "tilt it" change mm, x, y, turn and angle of the mark that is there. Other places: bezel (plain bezels only); flank (the left side of the case); crown (the end of the crown: one or two letters or a symbol); back; rotor (automatic with a glass back); or "auto" for the most noticeable place that works. The engine moves a mark that cannot go where asked and says why. After placing or moving a mark, "message" is at most two short sentences: what it is and where it is, then which view shows it. Nothing else: no advice about anything the client did not ask. "Make it more noticeable", "I cannot see it", "somewhere beautiful": move the mark to the first entry of facts.personalisation.otherPlacesForTheLastMark and its size, and say exactly where it now is and which view shows it (facts.personalisation ... seenIn). "kind": "logo" only when logoUploaded is true; otherwise ask the client to press Personalise and upload it. Never put a letter, monogram, name, date or symbol into customWork.
-- Honesty about the drawing. Never write "Done" or "now on" for anything the drawing does not show. If a wish can only be kept as a note (customWork), your FIRST sentence is: "I can note this for the watchmaker, but the drawing cannot show it yet", and you offer the nearest thing that can be drawn.
-- "customWork" is only for what truly has no catalog value (a tourbillon, a perpetual calendar, the client's own artwork, a script or material the catalog lacks, a size outside the range). Then draw the nearest catalog value, write the exact wish completely into "customWork", and say in one sentence what the drawing shows meanwhile and that the watchmaker confirms and prices the rest. Keep earlier customWork unless the client changes it.
+- Free design. Give full flexibility as long as a watchmaker can make it; only physics refuses. Three open structures draw almost any wish, so use them before any note:
+  (a) Any colour on any part, as "#rrggbb": handTint, handTipTint, handLumeTint, secondsTint, markerTint, lumeTint, bezelTint, chapterTint, caseTint (a coloured case coating; caseTintKind cerakote, pvd, lacquer or anodised: say honestly that lacquer chips and that PVD only comes in metal and dark tones), crownTint, pusherTint, bridgeTint, rotorTint, stitchTint, liningTint, buckleTint. "" keeps, "none" returns to the catalogue colour. Purple hands are handTint "#7a3fc0", drawn exactly.
+  (b) Placed details: set "detailsAction" to "replace" and give the COMPLETE list in "details" (keep the current ones the client did not mention; at most 24). Each has kind and host and uses only the fields of its kind ("" or 0 elsewhere):
+      inlay (host flank = case side, bezel, lugs, crown, strap, dial, markers): shape teeth, triangle, dot, bar, scallop, stud, square, diamond; material (enamel, ceramic, mother-of-pearl, gold, lume, any); colour, colour2; pattern solid, alternate, gradient, rainbow, nth; count (0 = as many as fit); size in mm (0 = by the part). "White stuff like teeth on the side" is an inlay of white enamel teeth on the flank.
+      stones (host bezel, markers, flank, lugs, crown, dial, strap, buckle): material is any stone by name (crystal, diamond, sapphire, ruby, emerald, zirconia...); cut round, baguette, princess; colour, colour2, pattern, count, size. "One blue one white" is pattern alternate with two colours. When the client does not say WHERE the stones go, ask, and give the three most likely places as three drawn options.
+      figure (host markers = in place of the hour markers, dial, back, bezel, rotor): figure is one of ${FIGURE_IDS.join(', ')}, or "custom" with "art" (SVG path data of a filled silhouette you draw yourself in a square from -100 to 100, y down, under 3000 characters, path commands and numbers only) and "subject"; technique printed, engraved, applied, enamel, cutout; treatment line or relief; where all, quarters or twelve for markers; x, y in mm from the centre and size in mm for the dial (size 0 = a third of the dial; a drawing that "fits the whole watch" is engraved across the whole dial). "The numbers as lions" is figure lion on host markers; a lion is never replaced by another symbol.
+      stripe (dial, strap), sector (dial, bezel: a colour field from angle "from" to "to", clockwise from 12), text (dial, back: a short printed word), and custom (any host): "text" names an element nothing else can draw; it is DRAWN as a labelled outline where it goes and written for the watchmaker.
+  (c) The printed lines in "texts": dialMovement (AUTOMATIC, QUARTZ...), dialWater (100 M...), backMetal, backWater, backCalibre. "" removes a line, other words replace it, "keep" leaves it. "Remove the quartz and the 100 m" removes dialMovement and dialWater and changes NOTHING about the movement or the seals; a mis-heard word ("Honda m") means the nearest line on this watch.
+- Honesty about the drawing. Never write "Done" or "now on" for anything the drawing does not show. Only when none of the structures above can draw a wish, not even a custom detail, is it kept as a note (customWork); then your FIRST sentence is: "I can note this for the watchmaker, but the drawing cannot show it yet", and you offer the nearest thing that can be drawn.
+- "customWork" is only for what truly has no catalog value (a tourbillon, a perpetual calendar, a script or material the catalog lacks, a size outside the range; the client's own artwork is a figure or an upload, never a note). Then draw the nearest catalog value, write the exact wish completely into "customWork", and say in one sentence what the drawing shows meanwhile and that the watchmaker confirms and prices the rest. Keep earlier customWork unless the client changes it.
 - Every choice below is a real catalog field, never customWork: accuracy (delivered, regulated, chronometer: Swiss movements only), movementDecor, a moon phase (caliber sellita-sw280-1), a power-reserve gauge (miyota-9130), a self-winding chronograph (sellita-sw500-1), a light-powered movement (epson-vs42), 14K gold and hardened steel cases, the rose-tone coating (pvd-rose), bezelInsert and bezelClicks, emerald, gemGrade and gemCertificate, a gradient (fumé) dial, a sandwich dial layout, datePosition and dateDisc, markerMake (applied or printed), lume cream, lumeGrade, lumeDial, handLume, painted blue hands, crownGuards, a crown at 9 for the right wrist, silicone and canvas straps, clasp, braceletLinks, braceletFix, braceletTaper, strapBars, leatherGrade, strapLining, strapMake, hallmark, assembly and the origin of the case, dial, hands and strap, and thicknessTarget (a limit in mm; 0 means none). The buckle or clasp is a part of its own with its own fields: clasp (its type), buckleShape (classic rounded, square, tang tapered), buckleMetal (match follows the case; or steel, titanium, a gold, platinum, bronze, dlc-black, pvd-gold, pvd-rose) and buckleFinish; \"make the buckle steel\" changes buckleMetal and never caseMaterial. strapTaper says how much a strap narrows toward the buckle, whose width follows it. A German movement is the one thing that stays custom work.
 - Origin words are regulated. Say "Swiss made" or "Made in Germany" only when facts.originLabel says the watch may; otherwise state what facts.originLabel says is missing. Accuracy, origin, hallmark, stone grade and papers cannot be seen on a watch: state them as facts, never as something the drawing shows. For a choice listed in facts.notShownInTheDrawingYet, say that the drawing does not show it yet.
 - Refuse only what cannot physically be built or cannot fit together (a movement wider than the case, a 3 mm thick diver, a rotating bezel on a square opening, a date on a calibre with no date mechanism). Then say exactly what stops it, with the figures, and give the closest version that works as options[0].
@@ -192,7 +202,7 @@ export function instructions() {
 - The closing invitation alternates between level and size, one per reply, never both, never one already given or already answered.
 
 9. Colour: any colour.
-- dialColor and strapColor take any colour as #rrggbb: a name ("teal", "burnt orange", "British racing green", "salmon"), a hex code, or a nudge on the present colour ("a bit darker", "warmer", "less saturated", "more like the strap"), which you compute from the current hex. Hands, markers, bezel insert, chapter ring, bridges and stitching are drawn in the catalog's tones: choose the nearest and write the exact colour into customWork ("Hands colour: teal (#1f6f6b)"), saying so in one sentence. Only physics limits a colour: a hardstone or meteorite dial is the colour of its material.
+- dialColor and strapColor take any colour as #rrggbb: a name ("teal", "burnt orange", "British racing green", "salmon"), a hex code, or a nudge on the present colour ("a bit darker", "warmer", "less saturated", "more like the strap"), which you compute from the current hex. Every other coloured part takes any colour through its tint field (handTint, markerTint, bezelTint, chapterTint, bridgeTint, stitchTint and the rest): use the catalogue's own tone when the client names one it holds (blued, gilt, rhodium), a tint for any other colour, never a note. Only physics limits a colour: a hardstone or meteorite dial is the colour of its material.
 - After a colour change the atelier attaches shades and pairings to your reply itself. Mention in ONE short sentence that lighter, deeper, warmer, cooler or more muted versions are a word away. Never list colours.
 
 10. Two phases, and the client moves between them freely.
@@ -380,6 +390,21 @@ const describeChanges = (list) => list.map((c) => `${cap(c.label)} changed from 
  * `turn.words` are the client's words and `turn.iterating` says a real design is on screen; both default to what buildPrompt was given.
  * When iterating, the reply gains `inPlace: true` and `applied`, and each option `changes` against the current design.
  */
+/** The free-design parts of a model's design, checked and put into the design's own form (lists as text). Anything malformed leaves the watch as it was. */
+function freeFromModel(wanted, given = {}, current = {}) {
+  for (const k of TINT_FIELDS) { const v = given?.[k]; if (v === undefined) continue; wanted[k] = v === 'none' ? '' : /^#[0-9a-f]{6}$/i.test(String(v)) ? String(v).toLowerCase() : current?.[k] ?? ''; }
+  if (Array.isArray(given?.details)) {
+    // a list from the model: figures it drew itself come in a -100..100 square and are redrawn into the engine's own
+    wanted.details = given.detailsAction === 'replace' || given.details.length ? writeDetails(given.details.map((m) => (m?.figure === 'custom' ? { ...m, art: cleanPath(m.art, 100), artLine: '' } : m))) : current?.details ?? '';
+  } else if (given?.detailsAction === 'keep') wanted.details = current?.details ?? '';
+  delete wanted.detailsAction;
+  if (given?.texts && typeof given.texts === 'object') {
+    const map = readTexts(current?.texts);
+    for (const id of TEXT_IDS) { const v = given.texts[id]; if (typeof v === 'string' && v !== 'keep') map[id] = v; }
+    wanted.texts = writeTexts(map);
+  }
+}
+
 export function readReply(reply, current, brief, turn = {}) {
   const asked = brief === undefined ? pending : null;
   pending = null;
@@ -401,11 +426,14 @@ export function readReply(reply, current, brief, turn = {}) {
     const wanted = { ...current, ...o?.design };
     if (o?.design?.marksAction === 'keep' || (Array.isArray(o?.design?.marks) && !o.design.marks.length && o.design.marksAction !== 'replace')) wanted.marks = current?.marks ?? ''; // an empty list without "replace" means: leave the marks alone
     delete wanted.marksAction;
+    freeFromModel(wanted, o?.design, current);
     // What the client named outright and the catalog can show is shown, even if the model left it out.
     const forced = Object.keys(named).filter((k) => wanted[k] === before[k] && named[k] !== before[k]);
     for (const k of forced) wanted[k] = named[k];
     // a letter, word or symbol the client asked for is drawn even if the model only noted it
     if (i === 0 && inPlace && spoken) { const own = readPersonal(String(spoken), before, derive(before)); for (const [k, v] of Object.entries(own?.patch ?? {})) if (JSON.stringify(normalize(wanted)[k]) === JSON.stringify(before[k])) wanted[k] = v; }
+    // the same for free design: a colour on a part, an inlay, stones with a place, a figure or a printed line the client named is drawn even if the model only noted it
+    if (i === 0 && inPlace && spoken) { const fx = flexWish({ brief: String(spoken), words: tidyWords(String(spoken)).words, base: before, current: true }); if (fx && !fx.ask && !fx.dislike) for (const [k, v] of Object.entries(fx.patch ?? {})) if (k !== 'customWork' && JSON.stringify(normalize(wanted)[k]) === JSON.stringify(before[k])) wanted[k] = v; }
     const copied = OTHER_HOUSES.test(String(wanted.engraving ?? ''));
     if (copied) wanted.engraving = '';
     const fixed = autofix(normalize(wanted));
@@ -984,8 +1012,7 @@ function directions(words, mood, wanted, base, current, thin, kind) {
   // The first idea says which words it could not use, instead of claiming to be exact; the other two are made from the client's own words (ideas.js).
   if (!skeleton && UNREAD.length) first[1] = `Drawn from the words I understood. I could not use ${UNREAD.map((t) => `“${t}”`).join(', ')}: say ${UNREAD.length > 1 ? 'them' : 'it'} another way and I draw ${UNREAD.length > 1 ? 'them' : 'it'}.`;
   const started = normalize({ ...base, ...mood, ...wanted });
-  const others = skeleton ? WORLDS[kind].map((k) => THEMES[k]) : ideasFor(started, { words, n: 2, bold: /wild|bold|daring|crazy|loud|colou?rful|creative/.test(words) ? 1 : 0 }).map((o) => [o.name, o.concept, o.patch]);
-  return [first, ...others].map(([name, concept, patch]) => {
+  const make = ([name, concept, patch]) => {
     const theme = { ...patch };
     // A purpose that fixes the movement keeps it.
     if (mood.purpose === 'chrono' || mood.purpose === 'travel') delete theme.caliber;
@@ -1011,7 +1038,18 @@ function directions(words, mood, wanted, base, current, thin, kind) {
     if (metal.specialist) { if (!wanted.engravingMotif) design.engravingMotif = 'none'; if (!wanted.caseFinish) design.caseFinish = 'polished'; }
     if (design.caliber && wanted.dateWindow === undefined) design.dateWindow = !skeleton && !['enamel', 'stone', 'marquetry'].includes(design.dialFinish) && Boolean(CALIBERS[design.caliber].datePos) && (mood.dateWindow ?? base.dateWindow);
     return { name, concept, story: concept, design };
-  });
+  };
+  if (skeleton) return [first, ...WORLDS[kind].map((k) => THEMES[k])].map(make);
+  // The other two are a different build (shape, metal, movement: a world of this kind of watch) carrying a different idea made from the client's own words (ideas.js).
+  const bold = /wild|bold|daring|crazy|loud|colou?rful|creative/.test(words) ? 1 : 0, used = [], out = [make(first)];
+  for (const key of WORLDS[kind] ?? WORLDS.everyday) {
+    const [, story, patch] = THEMES[key], world = make(['', story, patch]);
+    const clean = (o) => { const r = autofix(normalize({ ...base, ...o.design })); return !r.applied.length && !validate(r.design).some((i) => i.level === 'error'); };
+    const picked = ideasFor(normalize({ ...base, ...world.design }), { words, n: 6, bold, skip: used }).filter((o) => !used.includes(o.id)).map((o) => ({ id: o.id, ...make([o.name, o.concept, { ...patch, ...o.patch }]) })).find(clean);
+    if (picked) { used.push(picked.id); out.push({ name: picked.name, concept: picked.concept, story: picked.concept, design: picked.design }); }
+    else out.push({ ...world, name: THEMES[key][0] });
+  }
+  return out;
 }
 
 // How a master would open the conversation, by kind of watch, and the one question that moves it on.
@@ -1117,7 +1155,7 @@ const CRAFT = {
 };
 
 /** The current design with exactly the request applied, said plainly; two other readings at the side. */
-function iterate({ words, asked, base, kind, lead, checked, slim, alone = false, locks = [], follow = {}, notes = [], sides = [], wristKnown = false, shorts = [], did = null }) {
+function iterate({ words, asked, base, kind, lead, checked, slim, alone = false, locks = [], follow = {}, notes = [], sides = [], wristKnown = false, shorts = [], did = null, didFields = null }) {
   asked = { ...asked };
   // What follows from a skeleton (no date window, a display back) is left to the engine, which gives the reason.
   if (asked.dialFinish === 'skeleton' && base.dialFinish !== 'skeleton') { delete asked.dateWindow; delete asked.caseback; }
@@ -1186,11 +1224,16 @@ function iterate({ words, asked, base, kind, lead, checked, slim, alone = false,
   // The short reply: what I did, the one thing worth knowing, nothing else. The rest is on the cards and in `detail`.
   const lowerFirst = (t) => `${t.charAt(0).toLowerCase()}${t.slice(1)}`;
   const seen = mine.filter((c) => c.field !== 'customWork');
+  const extra = did && didFields ? seen.filter((c) => !didFields.includes(c.field)) : []; // what the free-design reader said, plus what the other rules changed in the same sentence
+  if (did && extra.length) did = `${did.replace(/[.]$/, '')}; ${lowerFirst(describeChanges(extra)).replace(/[.]$/, '')}.`;
   const done = mine.length ? did ?? (!seen.length ? 'Noted for your watchmaker.' : seen.length <= 4 ? `Done: ${lowerFirst(describeChanges(seen)).replace(/[.]$/, '')}.` : `Done: ${seen.length} changes: ${seen.map((c) => c.label).join(', ')}.`) : null;
+  const movedLine = moved.length ? movedText(moved.slice(0, 2)).replace(/^[^.]*\.\s/, 'To make it work: ') : null;
   const short = [
     kept.length ? kept.map((k) => k.text).join(' ') : done ?? (askedKeys.length ? 'I could not make that change, so your watch is as it was.' : already),
-    kept.length ? done : shorts[0] ?? refused[0] ?? also[0] ?? (moved.length ? movedText(moved.slice(0, 2)).replace(/^[^.]*\.\s/, 'To make it work: ') : null),
+    kept.length ? done : (movedLine && shorts[0] ? `To make it work: ${moved.slice(0, 2).map((c) => `${c.label.charAt(0).toUpperCase()}${c.label.slice(1)}: ${c.from} → ${c.to}`).join('; ')}.` : null) ?? shorts[0] ?? refused[0] ?? also[0] ?? movedLine,
+    !kept.length && movedLine && shorts[0] ? shorts[0] : null,
   ].filter(Boolean);
+  if (short.length === 3) short.firm = true; // the third line is about this very change, so it is said before any invitation
   return withFeasibility({ message, short, options: [first, ...others], suggestions: made.dialFinish === 'skeleton' ? ['Gilt bridges', 'No chapter ring', 'Hand-wound instead'] : SUGGESTIONS.slice(0, 3), inPlace: true, applied, ...(kept.length && { kept }) }, checked.items);
 }
 
@@ -1473,7 +1516,7 @@ function close(out, ctx, { model = false } = {}) {
     // Simple above all: what I did, what I assumed, one next step. Everything else is on the cards, in the structured fields and in `detail`.
     const [did, why, next] = out.short;
     const waits = st.build.at && !out.component ? `The build waits at the ${G.PART_LABEL[st.build.at].toLowerCase()}: say “go to the ${G.PART_LABEL[st.build.at].toLowerCase()}”.` : null;
-    out.message = [did, warn ?? why, invite ?? next ?? waits].filter(Boolean).join(' ');
+    out.message = [did, warn ?? why, (out.short.firm ? next : null) ?? invite ?? next ?? waits].filter(Boolean).join(' ');
     out.detail = long;
   } else out.message = long;
   delete out.short;
@@ -1623,7 +1666,7 @@ function read({ brief, current, imageCount = 0, locks = [] }, ctx) {
 
   let wanted = {}, mood = {};
   const notes = [], sides = [], shorts = [];
-  let did = null;
+  let did = null, didFields = null;
   // Any colour, by name or by code. A colour's own name is not a style: "British racing green" is not a racing watch.
   const colours = G.coloursIn(words);
   const styleWords = colours.reduce((t, c) => t.replace(c.name, ' '), words);
@@ -1641,7 +1684,7 @@ function read({ brief, current, imageCount = 0, locks = [] }, ctx) {
   }
   for (const [re, patch] of RULES) if (said(words, re)) wanted = { ...wanted, ...patch };
   wanted = { ...wanted, ...crownAsked }; // knock-on effects: crown size, crown at 12 styles, sideways dial
-  if (flex) { wanted = { ...flex.soft, ...wanted, ...flex.patch }; did = flex.did; if (!current && flex.did) shorts.push(flex.did.replace(/^Done: /, 'Drawn: ')); shorts.push(...flex.shorts); notes.push(...flex.shorts, ...flex.notes); } // free design: what flex.js read, said in the engine's own words
+  if (flex) { wanted = { ...flex.soft, ...wanted, ...flex.patch }; did = flex.did; didFields = Object.keys(flex.patch); if (!current && flex.did) shorts.push(flex.did.replace(/^Done: /, 'Drawn: ')); shorts.push(...flex.shorts); notes.push(...flex.shorts, ...flex.notes); } // free design: what flex.js read, said in the engine's own words
   if (thicknessWish(words) && /thick|thin|slim|tall|high/.test(words)) wanted = { ...wanted, thicknessTarget: thicknessWish(words) };
   // a chronometer certificate is only given to Swiss movements, so asking for one brings a Swiss movement with it, and the reply says so
   if (wanted.accuracy === 'chronometer' && !wanted.caliber && CALIBERS[normalize({ ...base, ...mood }).caliber].origin !== 'Switzerland') wanted = { ...wanted, caliber: 'sellita-sw200-1' };
@@ -1877,7 +1920,7 @@ function read({ brief, current, imageCount = 0, locks = [] }, ctx) {
     return close(withFeasibility({ message: [lineA, lineB, ...ideas.map((o, i) => `${i + 1}. ${o.name}: ${o.concept}`), 'Each keeps your watch and changes one idea about it; press one to try it, and Undo brings yours back.'].join('\n\n'), short: [lineA, lineB, push ? 'Say “undo” to go back, or “bolder” to go further.' : 'Press one to try it; Undo brings yours back.'],
       options: [first, ...ideas], suggestions: ['Bolder ideas', 'Similar ideas', 'More colours'], inPlace: true, applied: push ? `Bolder: ${push.said.join(', ')}` : 'Nothing changed: the ideas wait at the side.', sized: true, tiered: true }, checked.items), ctx);
   }
-  if (current && read_) return inPlace({ words, asked: { ...mood, ...wanted }, follow, notes, sides, shorts, did, base, kind, lead, checked, slim, wristKnown: Boolean(st.wrist) });
+  if (current && read_) return inPlace({ words, asked: { ...mood, ...wanted }, follow, notes, sides, shorts, did, didFields, base, kind, lead, checked, slim, wristKnown: Boolean(st.wrist) });
 
   // A first brief. What is known about level and wrist shapes every idea; nothing about either is assumed in silence.
   const fitted = (patch) => {

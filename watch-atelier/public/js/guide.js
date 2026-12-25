@@ -1033,6 +1033,8 @@ export function weightWords(design) {
 const FACTS = ['accuracy', 'hallmark', 'assembly', 'caseOrigin', 'dialOrigin', 'handsOrigin', 'strapOrigin', 'thicknessTarget', 'bezelClicks', 'gemGrade', 'gemCertificate', 'lumeGrade', 'braceletLinks', 'leatherGrade'];
 const LATER = { strapBars: 'standard', braceletFix: 'pins', strapLining: 'leather', strapMake: 'workshop', patternMake: 'auto', movementDecor: 'plain' };
 export const NOT_SHOWN = 'Not shown in the drawing yet';
+/** The same tag as the client reads it: it is the picture that stops here, not the watch. */
+export const NOT_SHOWN_CLIENT = 'A limit of the drawing: the watchmaker makes it';
 /** The newer choices of a design, each with a default that leaves an older design as it was. */
 export const NEWER_FIELDS = ['accuracy', 'movementDecor', 'hallmark', 'assembly', 'caseOrigin', 'dialOrigin', 'handsOrigin', 'strapOrigin', 'thicknessTarget', 'bezelInsert', 'bezelClicks', 'gemGrade', 'gemCertificate', 'patternMake',
   'datePosition', 'dateDisc', 'markerMake', 'lumeGrade', 'lumeDial', 'handLume', 'crownGuards', 'clasp', 'braceletLinks', 'braceletFix', 'braceletTaper', 'strapBars', 'leatherGrade', 'strapLining', 'strapMake',

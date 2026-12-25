@@ -966,7 +966,7 @@ dd .not-drawn { display: inline-block; max-width: 100%; margin-left: 0; white-sp
 
 /* ---------- Photo tab, and Download and share (begin) ---------- */
 /* The Photo tab takes the place of the drawing: the picture, then one line, the angles and the buttons. */
-.viewer.viewer--photo { height: auto; display: block; }
+.viewer.viewer--photo { height: auto; display: block; position: relative; top: auto; box-shadow: none; } /* never sticky: it is taller than a phone screen and must scroll */
 .photo-tab { display: flex; flex-direction: column; }
 /* the light studio backdrop of the photographs, in both themes (the same wash as studio3d.js BACKDROP) */
 .photo-frame { position: relative; height: clamp(340px, calc(100cqh - 330px), 900px); padding-top: 54px; background: linear-gradient(#f6f3ed, #fbf9f5 55%, #efebe3); }
@@ -1224,3 +1224,41 @@ button.build { cursor: pointer; }
   .ideas-list { grid-auto-columns: 78%; }
 }
 /* ==================== Layout, home and studio polish (layout): end ==================== */
+
+/* ==================== Overall (the whole watch), clasp pictures, second pass: begin ==================== */
+.glance .overall { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2) var(--s4); flex-basis: 100%; }
+.glance .overall b { font-size: 14px; }
+.glance .overall label { display: inline-flex; align-items: center; gap: var(--s2); font-size: 14px; color: var(--soft); }
+.glance .overall select { font: inherit; font-weight: 650; color: var(--ink); background: var(--paper, transparent); border: 1px solid var(--hair); border-radius: 8px; padding: 6px 28px 6px 10px; min-height: 36px; max-width: 100%; }
+.strap-flat { margin: 0 0 var(--s3); }
+.strap-flat svg { display: block; width: 100%; height: auto; background: var(--paper); border: 1px solid var(--hair); border-radius: 10px; }
+.strap-flat figcaption { font-size: 13px; color: var(--soft); margin-top: var(--s1); }
+.viewer .strap-flat--inset { position: absolute; left: var(--s3); bottom: var(--s3); width: min(46%, 300px); margin: 0; z-index: 2; pointer-events: none; }
+.viewer .strap-flat--inset svg { background: color-mix(in srgb, var(--paper) 92%, transparent); }
+/* on a phone the sheet's own header and footer are kept small, so the choices get the room */
+@media (max-width: 600px) {
+  .part-panel .panel-head { padding: var(--s2) var(--s2) var(--s1) var(--s3); }
+  .part-panel .panel-head h3 { font-size: 17px; }
+  .part-panel .panel-now { font-size: 13px; display: -webkit-box; -webkit-line-clamp: 1; -webkit-box-orient: vertical; overflow: hidden; }
+  .part-panel .panel-body { padding: 0 var(--s3) var(--s2); }
+  .part-panel .panel-foot { padding: var(--s2) var(--s3) calc(var(--s2) + env(safe-area-inset-bottom, 0px)); gap: var(--s1); }
+  .part-panel .panel-foot .btn.small, .part-panel .panel-foot input { min-height: 36px; padding-block: 4px; }
+  .part-panel .walk { padding-top: var(--s1); }
+}
+/* ==================== Overall (the whole watch), clasp pictures, second pass: end ==================== */
+
+/* ==================== Free design (any colour on any part, printed lines, placed details): start ==================== */
+.free { margin-top: var(--s4); border-top: 1px solid var(--hair); padding-top: var(--s3); }
+.free > summary { cursor: pointer; min-height: 44px; display: flex; align-items: center; font-size: 15px; }
+.free .free-row { margin-top: var(--s3); }
+.free .free-now { font-weight: 500; color: var(--soft); }
+.free .free-dots { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2); }
+.free .free-dot { display: inline-grid; place-items: center; width: 44px; height: 44px; padding: 0; border: 1px solid transparent; border-radius: 50%; background: none; cursor: pointer; }
+.free .free-dot[aria-pressed="true"] { border-color: var(--ink); }
+.free .free-dot:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+.free .free-clear { min-height: 36px; font-size: 13px; }
+.free .any-colour { flex-wrap: wrap; }
+.free .free-detail { display: flex; align-items: center; justify-content: space-between; gap: var(--s3); font-size: 14px; }
+.free .free-hint { margin: var(--s3) 0 0; font-size: 13px; color: var(--soft); }
+.free .free-dot .opt-dot { width: 32px; height: 32px; }
+/* ==================== Free design: end ==================== */

@@ -5,7 +5,7 @@ import { DEFAULT_DESIGN, OPTIONS, CALIBERS, CASE_MATERIALS, BEZELS, GEMS, GEM_SI
 import { normalize, derive, validate, autofix, isBuildable } from '../public/js/engine.js';
 import { renderTop } from '../public/js/render.js';
 import { renderBack, renderSides, userTexts, inlineUserText } from '../public/js/personalart.js';
-import { fullMark, noteToMark, upgradeNotes, notesOf, withoutMarkNotes, waysFor, readMarks, writeMarks, choices, placeProblem, honestReply, NOT_DRAWN, readPersonal, personalRows, personalCosts, markSentence, MIN_LETTER } from '../public/js/personal.js';
+import { fullMark, noteToMark, upgradeNotes, notesOf, withoutMarkNotes, waysFor, readMarks, writeMarks, choices, placeProblem, honestReply, NOT_DRAWN, readPersonal, personalRows, personalCosts, markSentence, MIN_LETTER, backSentence } from '../public/js/personal.js';
 import { sketch, readReply, truthful } from '../public/js/designer.js';
 import { estimate } from '../public/js/guide.js';
 import { techPack } from '../public/js/techpack.js';
@@ -573,14 +573,21 @@ test('3D: every mark lies on its surface, centred where it belongs, and never st
     { crownStyle: 'onion', crownPosition: '12', crownTop: 'bullhead' }, { crownStyle: 'knurled', crownPosition: '12', crownTop: 'recessed' },
     { caseShape: 'cushion', crownStyle: 'onion' }, { caseShape: 'rectangular', crownStyle: 'knurled' }, { caseShape: 'tonneau' },
     { dialFinish: 'skeleton', crownStyle: 'onion' }, { coating: 'pvd-gold', crownStyle: 'onion' },
+    { crownStyle: 'cabochon' }, { crownStyle: 'cabochon', crownPosition: '4' },
+    { extra: [M({ place: 'buckle', text: 'YW' })] }, { strap: 'bracelet', extra: [M({ place: 'buckle', text: 'YW' })] }, { clasp: 'folding', extra: [M({ place: 'buckle', text: 'YW' })] },
+    { caseback: 'display', movement: 'automatic', only: [M({ place: 'rotor', text: 'YOAV' }), M({ place: 'crown' })] },
   ];
   let crowns = 0;
-  for (const base of watches) {
-    const d = autofix({ bezel: 'smooth', caseback: 'solid', ...base, marks: JSON.stringify(base.dialFinish === 'skeleton' ? open : front) }).design, x = derive(d), name = JSON.stringify(base);
+  const seen = new Set();
+  for (const { extra = [], only = null, ...base } of watches) {
+    const d = autofix({ bezel: 'smooth', caseback: 'solid', ...base, marks: JSON.stringify(only ?? [...(base.dialFinish === 'skeleton' ? open : front).slice(0, MARKS_MAX - extra.length), ...extra]) }).design, x = derive(d), name = JSON.stringify(base);
     partCensus(d);
     const placed = x.personal.marks.filter((p) => p.ok);
     assert.equal(laid.length, placed.length, `${name}: every placed mark is laid on the model`);
     for (const l of laid) {
+      seen.add(l.place);
+      if (l.place === 'buckle') assert.equal(l.host, 'buckle', `${name}: the mark lies on the buckle itself`);
+      if (l.place === 'rotor') assert.equal(l.host, 'movement', `${name}: the mark lies on the rotor`);
       for (const v of [...l.centre, ...l.normal]) assert.ok(Number.isFinite(v), name);
       // the gap between a mark and what carries it: a hair above the surface (so it is not buried), never standing off it
       if (l.gap != null) assert.ok(l.gap > -0.02 && l.gap < 0.12, `${name} ${l.place}: ${l.gap.toFixed(3)} mm off its surface`);
@@ -598,7 +605,122 @@ test('3D: every mark lies on its surface, centred where it belongs, and never st
       assert.ok(g.at === 0 ? l.up[2] > 0.99 : l.up[1] > 0.85, `${name}: upright when the watch is upright`);
     }
   }
-  assert.ok(crowns >= 10, `${crowns} crowns checked`);
-  // a cabochon crown has a stone on its end, and a pocket-watch bow passes over it: no mark there, and the reason is said
-  assert.match(marksOf(autofix({ crownStyle: 'cabochon', marks: JSON.stringify([M({ place: 'crown' })]) }).design)[0].note ?? placeProblem(autofix({ crownStyle: 'cabochon' }).design, derive(autofix({ crownStyle: 'cabochon' }).design), 0, 'crown') ?? '', /stone/);
+  assert.ok(crowns >= 12, `${crowns} crowns checked`);
+  for (const place of ['dial12', 'free', 'bezel', 'flank', 'crown', 'back', 'bridge', 'ring', 'buckle', 'rotor']) assert.ok(seen.has(place), `${place} was laid on a model`);
+  // a cabochon crown gives its stone up for a flat metal end when a mark is put there, and says so
+  const cab = marksOf(autofix({ crownStyle: 'cabochon', marks: JSON.stringify([M({ place: 'crown' })]) }).design)[0];
+  assert.equal(cab.ok, true);
+  assert.match(cab.notes.join(' '), /stone gives way to a flat polished metal end/);
+});
+
+// ---------- what the owner reported, and the audit of it ----------
+const rnd = (seed) => () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 2 ** 32; };
+test('words on the back are never cut off: many random texts all fit inside their field, on arcs and lines, solid and glass backs', () => {
+  const r = rnd(7), pick = (a) => a[Math.floor(r() * a.length)];
+  const WORDS = ['Yoav', '&', 'Noam', '2026', 'Love', 'Israel', 'For', 'my', 'father', 'W', 'MMXXVI', '12.06.2026', 'Forever', 'and', 'always', 'J.S.', 'To', 'the', 'moon', 'WWWWWWWW', 'iiii', 'Per aspera ad astra'];
+  const line = () => { let t = ''; const n = 1 + Math.floor(r() * 6); for (let i = 0; i < n; i++) t += (t ? ' ' : '') + pick(WORDS); return [...t].slice(0, TEXT_LIMITS.engraving).join('').trim(); };
+  let runs = 0, wrapped = 0;
+  for (let i = 0; i < 400; i++) {
+    const lines = [line(), r() < 0.6 ? line() : '', r() < 0.3 ? line() : ''];
+    const d = autofix({ caseback: pick(['solid', 'display']), caseDiameter: pick([34, 38, 40, 44]), engraving: lines[0], engraving2: lines[1], engraving3: lines[2], engravingFont: pick(['block', 'serif', 'script']), engravingLayout: pick(['straight', 'arc']), ...(r() < 0.3 && { marks: JSON.stringify([M({ place: 'back' })]) }) }).design;
+    const back = derive(d).personal.back, name = JSON.stringify(lines);
+    assert.equal(back.on, true, name);
+    assert.equal(back.ok, true, `${name}: physics allows it, so it is drawn`);
+    // every character the client wrote is in the runs that are drawn, in order
+    const squash = (t) => t.replace(/\s+/g, '');
+    assert.equal(squash(back.set.map((it) => it.text).join(' ')), squash([d.engraving, d.engraving2, d.engraving3].join(' ')), name);
+    for (const it of back.set) {
+      runs += 1;
+      assert.ok(it.width <= it.room + 1e-6, `${name}: "${it.text}" is ${it.width.toFixed(2)} mm wide in a field of ${it.room.toFixed(2)} mm`);
+      assert.ok(it.h >= MIN_LETTER, `${name}: letters of ${it.h} mm`);
+    }
+    if (back.wrapped) wrapped += 1;
+    // the drawing carries every run, each fitted to the engine's width
+    const svg = renderBack(d), drawn = userTexts(svg).join('');
+    for (const it of back.set) for (const ch of squash(it.text)) assert.ok(drawn.includes(ch), `${name}: "${ch}" is drawn`);
+    assert.doesNotMatch(svg, BAD);
+    // and the chat says what the engine found
+    const said = backSentence(back);
+    for (const it of back.set) assert.ok(said.includes(it.text), `${name}: the reply names "${it.text}"`);
+    assert.match(said, /every letter inside/);
+  }
+  assert.ok(runs > 600 && wrapped > 5, `${runs} runs, ${wrapped} wrapped`);
+});
+test('the owner’s back: "Yoav & Noam 2026" and "Love Israel" in script on an arc are whole, and the reply is the engine’s own', () => {
+  const d = autofix({ caseback: 'solid', engraving: 'Yoav & Noam 2026', engraving2: 'Love Israel', engravingFont: 'script', engravingLayout: 'arc' }).design, back = derive(d).personal.back;
+  assert.deepEqual(back.set.map((it) => it.text), ['Yoav & Noam 2026', 'Love Israel']);
+  for (const it of back.set) { assert.ok(it.arc, 'on an arc'); assert.ok(it.width / it.arc.r <= (150 * Math.PI) / 180 + 1e-6, 'no more than 150 degrees of the circle'); }
+  const svg = renderBack(d);
+  assert.equal(userTexts(svg).join('').replace(/\s/g, '').includes('Yoav&Noam2026'.replace(/\s/g, '')) || 'Yoav&Noam2026'.split('').every((c) => userTexts(svg).join('').includes(c)), true);
+  // an arc run is set letter by letter at the engine's widths, so the browser cannot squeeze or clip it
+  assert.match(svg, /data-run="[0-9a-f]+"/);
+  const out = truthful({ message: 'Done.', options: [{ name: 'x', design: d }], suggestions: [] }, normalize(DEFAULT_DESIGN));
+  assert.match(out.message, /Yoav & Noam 2026/); assert.match(out.message, /Love Israel/); assert.match(out.message, /every letter inside/);
+  // asked in plain words, the answer comes from the same measurement
+  const asked = readPersonal('is the text cut off?', d);
+  assert.equal(asked.answer, true); assert.match(asked.lead, /Nothing is cut off: all 24 characters are drawn/);
+  // a long line is kept whole (60 characters), made smaller and continued on the next line
+  const long = 'To my dear son Yoav on the day of his wedding with love';
+  const L = autofix({ caseback: 'solid', engraving: long }).design;
+  assert.equal(L.engraving, long);
+  const lb = derive(L).personal.back;
+  assert.equal(lb.ok, true); assert.equal(lb.set.map((it) => it.text).join(' '), long);
+});
+test('chat: words for the back are drawn from a plain sentence, and laid on an arc when asked', () => {
+  const base = autofix({ caseback: 'solid' }).design;
+  const a = readPersonal('Engrave Yoav & Noam 2026 on the caseback', base);
+  assert.equal(a.patch.engraving, 'Yoav & Noam 2026'); assert.equal(a.focus, 'back');
+  const withWords = autofix({ ...base, ...a.patch }).design;
+  const b = readPersonal('put it around the edge, on an arc', withWords);
+  assert.equal(b.patch.engravingLayout, 'arc');
+  const c = readPersonal('my wedding date 12.06.2026 engraved on the back', base);
+  assert.equal(c.patch.engraving, '12.06.2026');
+  const r = sketch({ brief: 'Engrave Yoav & Noam 2026 on the caseback', current: base });
+  assert.equal(r.options[0].design.engraving, 'Yoav & Noam 2026');
+  assert.doesNotMatch(r.message, /wrist|price level|budget/i, 'a request about the engraving is answered about the engraving');
+});
+test('chat: "can I describe it?" is answered yes, a new description is a new mark, and "my logo" asks for the picture', () => {
+  const one = withMarks(SKELETON, M({ place: 'free', technique: 'cutout' }));
+  const yes = readPersonal('Can I describe it?', one);
+  assert.equal(yes.answer, true); assert.match(yes.lead, /^Yes\. Say it here/); assert.deepEqual(yes.patch, {});
+  for (const [say, text, place] of [['my initials YW engraved on the end of the crown', 'YW', 'crown'], ['a small anchor engraved on the side of the case', null, 'flank']]) {
+    const r = readPersonal(say, one), list = readMarks(r.patch.marks);
+    assert.equal(list.length, 2, `${say}: a second mark, the first is left alone`);
+    assert.equal(list[0].text, 'W'); assert.equal(list[0].place, 'free');
+    assert.equal(list[1].place, place, say);
+    if (text) assert.equal(list[1].text, text); else assert.equal(list[1].symbol, 'anchor');
+  }
+  const logo = readPersonal('engrave my logo on the back', one);
+  assert.equal(logo.needsLogo, true); assert.doesNotMatch(logo.lead, /already/i);
+});
+test('a mark cut into the metal of the watch is that metal, whatever colour it had elsewhere; the crown end takes two letters', () => {
+  for (const place of ['crown', 'flank', 'bezel', 'buckle']) {
+    const d = autofix({ bezel: 'smooth', marks: JSON.stringify([M({ place, color: 'blue', technique: 'engraved' })]) }).design;
+    const svg = place === 'bezel' ? renderTop(d) : renderSides(d), g = group(svg, 0);
+    assert.ok(g, `${place} is drawn`);
+    assert.doesNotMatch(g[0], /#2b4aa0|#1f3a93|#27408b/i, `${place}: no blue left in a cut into bare metal`);
+  }
+  const p = marksOf(autofix({ marks: JSON.stringify([M({ place: 'crown', text: 'YW' })]) }).design)[0];
+  assert.equal(p.ok, true);
+  assert.ok(p.w <= p.across * 0.6 + 1e-6, 'two letters stay inside six tenths of the end disc');
+});
+test('the buckle is a place: on a pin buckle, a folding clasp and a bracelet clasp, drawn from above in the Side view; a strap butterfly has no room and says so', () => {
+  for (const base of [{}, { clasp: 'folding' }, { strap: 'bracelet' }]) {
+    const d = autofix({ ...base, marks: JSON.stringify([M({ place: 'buckle', text: 'YW' })]) }).design, p = marksOf(d)[0];
+    assert.equal(p.ok, true, JSON.stringify(base)); assert.equal(p.place, 'buckle'); assert.match(p.where, /buckle|clasp/);
+    const svg = renderSides(d);
+    assert.match(svg, /data-place="buckle"/); assert.match(svg, /(Buckle|Clasp), from above/); assert.doesNotMatch(svg, BAD);
+    assert.ok(techPack(d).personal.some((row) => /buckle|clasp/i.test(JSON.stringify(row))), 'the watchmaker’s sheet says where');
+  }
+  const said = readPersonal('engrave YW on the buckle', normalize(DEFAULT_DESIGN));
+  assert.equal(readMarks(said.patch.marks)[0].place, 'buckle');
+});
+test('the rotor carries a mark on its heavy rim, following the curve', () => {
+  const d = autofix({ caseback: 'display', movement: 'automatic', marks: JSON.stringify([M({ place: 'rotor', text: 'YOAV' })]) }).design, p = marksOf(d)[0];
+  if (!p.ok) return assert.match(p.why, /rotor|glass back|automatic/i); // a hand-wound movement has no rotor: the reason is said
+  assert.ok(p.arc && p.arc.r > 5); assert.match(p.where, /weight of the rotor/);
+  assert.match(renderBack(d), /data-place="rotor"/);
+});
+test('captions inside the Side view keep their size when the drawing is zoomed', () => {
+  assert.match(renderSides(normalize(DEFAULT_DESIGN)), /class="art-caption"/);
 });

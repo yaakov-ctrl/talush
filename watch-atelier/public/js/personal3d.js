@@ -175,7 +175,7 @@ export function addPersonal(env) {
    * A skin `wmm` by `hmm`: `draw(g, tone)` paints it twice with the same shapes, once in colour and once as heights
    * (tone(look) gives the colour to use: the real one, or how high the surface stands there).
    */
-  const skin = (wmm, hmm, draw, { metal = false, rough = 0.42 } = {}) => {
+  const skin = (wmm, hmm, draw, { metal = false, rough = 0.42, solid = false } = {}) => {
     const k = Math.min(Math.max(density, 900 / Math.max(wmm, hmm)), cap / Math.max(wmm, hmm)); // a small skin is still sharp when looked at closely
     const sheet = () => { const cv = document.createElement('canvas'); cv.width = Math.max(8, Math.ceil(wmm * k)); cv.height = Math.max(8, Math.ceil(hmm * k)); const g = cv.getContext('2d'); return [cv, g]; };
     const [cv, g] = sheet(); g.setTransform(k, 0, 0, k, cv.width / 2, cv.height / 2);
@@ -187,6 +187,9 @@ export function addPersonal(env) {
     draw(b, true);
     const map = texture(bag, cv, { wrap: false, srgb: true }), bumpMap = texture(bag, bv, { wrap: false, srgb: false });
     const mat = new THREE.MeshStandardMaterial({ map, bumpMap, bumpScale: 1.6, transparent: true, depthWrite: false, roughness: rough, metalness: metal ? 0.8 : 0.12, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 });
+    // under the glass a mark is a solid thing like the dial itself: drawn with the solid parts, so the glass shows it at full strength
+    // (a see-through skin there is left out of what the glass shows, and a plate looked like tracing paper)
+    if (solid) { mat.transparent = false; mat.alphaTest = 0.5; mat.depthWrite = true; }
     bag.push(mat);
     return mat;
   };
@@ -265,22 +268,29 @@ export function addPersonal(env) {
           const at = p.arc.top ? -Math.PI / 2 : Math.PI / 2, span = p.w / r / 2 + 0.09; g.arc(0, arc.cy, r, at - span, at + span); g.stroke();
         }
         cut(g, p, look, heights, { arc, image, outline: look.outline });
-      }, { metal: p.place === 'bezel' });
+      }, { metal: p.place === 'bezel', solid: p.place !== 'bezel' });
       const z0 = top(0, -sy * r, 0.4, 20);
-      drape(w, h, mat, [0, -sy * mid, z0], [[1, 0, 0], [0, 1, 0], [0, 0, 1]], { cols: 18, rows: 5, reach: 2 }, p.place === 'bezel' ? 'bezel' : 'dial');
+      drape(w, h, mat, [0, -sy * mid, z0], [[1, 0, 0], [0, 1, 0], [0, 0, 1]], p.place === 'bezel' ? { cols: 30, rows: 16, reach: 2, lift: 0.04 } : { cols: 18, rows: 5, reach: 2 }, p.place === 'bezel' ? 'bezel' : 'dial'); // a rounded bezel needs a fine net, or the flat facets of the skin sink under the curve and letters lose their tops
       note(p, [0, -sy * r, top(0, -sy * r, z0, 20) + 0.03], [0, 0, 1], { wrapped: true });
     } else if (p.place === 'bezel') {
       // a straight run on the bezel of a shaped case: wrapped over the metal under it
       const w = p.w + 1, h = p.h * 1.5 + 0.5, z0 = top(p.x, -p.y, 0.4, 20);
       const mat = skin(w, h, (g, heights) => cut(g, p, look, heights, { image, outline: look.outline }), { metal: true });
-      drape(w, h, mat, [p.x, -p.y, z0], [[1, 0, 0], [0, 1, 0], [0, 0, 1]], { cols: 12, rows: 4, reach: 1.2 }, 'bezel');
+      drape(w, h, mat, [p.x, -p.y, z0], [[1, 0, 0], [0, 1, 0], [0, 0, 1]], { cols: 24, rows: 14, reach: 1.2, lift: 0.04 }, 'bezel');
       note(p, [p.x, -p.y, z0 + 0.03], [0, 0, 1], { wrapped: true });
     } else if (p.view === 'front') {
       const glass = p.technique === 'glass';
       const cx = p.arms ? 0 : p.x, w = p.arms ? 2 * p.arms.R + 1 : Math.max(p.bw ?? p.w, look.plate?.w ?? 0) + 1.6, h = Math.max(p.bh ?? p.h * 1.5, look.plate?.h ?? 0, p.h * 1.5) + 1.4;
       // the highest point of the surface under the mark, so no part of it is buried
       const reach = [[p.x, p.y], [p.x - p.w / 2, p.y], [p.x + p.w / 2, p.y]];
-      let z = Math.max(...reach.map(([sx, sy]) => top(sx, -sy, 0.02, 0.22))) + (look.plate ? 0.05 : 0.03);
+      if (look.plate) for (const fx of [-0.45, -0.22, 0, 0.22, 0.45]) for (const fy of [-0.4, 0, 0.4]) reach.push([p.x + fx * look.plate.w, p.y + fy * look.plate.h]); // a plate rests on the highest thing under any part of it
+      let z = Math.max(...reach.map(([sx, sy]) => top(sx, -sy, 0.02, look.plate ? 0.9 : 0.22))) + (look.plate ? 0.05 : 0.03);
+      if (look.plate && fr.skel) {
+        // over the open movement a plate is a bridge: it stands over everything of the movement under it, turning wheels and jewels too
+        const ofMovement = (o, h) => { for (let n = o; n; n = n.parent) if (n.userData.personal) return false; return o.isMesh && o.material?.visible !== false && ['movement', 'dial'].includes(partTag(o) ?? env.partAt?.(h)); };
+        for (const [sx, sy] of reach) { const h = strike(root, [sx, -sy, 40], [0, 0, -1], ofMovement); if (h) z = Math.max(z, Math.min(h.point.z, 1.1) + 0.05); }
+        z += 0.42; // and clears the jewels and screw heads, which stand a little proud of the bridges
+      }
       if (glass) {
         // under the glass: just beneath the crystal, above the hands
         const lid = strike(root, [p.x, -p.y, 0.2], [0, 0, 1], (o) => partTag(o) === 'crystal');
@@ -290,7 +300,7 @@ export function addPersonal(env) {
         if (look.plate) { const outline = plate(g, look, p.x - cx, 0, p.rot); if (heights) { g.save(); if (p.rot) g.rotate((p.rot * Math.PI) / 180); g.fillStyle = '#b8b8b8'; g.fill(outline); g.restore(); } }
         if (p.arms) arms(g, p, heights ? '#e0e0e0' : look.fill, cx);
         cut(g, p, look, heights, { x: p.x - cx, y: 0, image, rot: p.rot, outline: look.outline, alpha: heights ? 1 : look.opacity ?? 1 });
-      }, { metal: look.metalHost || p.technique === 'applied', rough: glass ? 0.6 : 0.4 });
+      }, { metal: look.metalHost || p.technique === 'applied', rough: glass ? 0.6 : 0.4, solid: !glass && (look.opacity ?? 1) >= 1 });
       flat(w, h, mat, [cx, -p.y, z], null, glass ? 'crystal' : fr.skel ? 'movement' : 'dial');
       if (!glass) note(p, [p.x, -p.y, z], [0, 0, 1], { flat: true });
       else laid.push({ index: p.index, place: p.place, centre: [p.x, -p.y, z], normal: [0, 0, 1], gap: 0, tilt: 0, host: 'crystal' });
@@ -317,7 +327,7 @@ export function addPersonal(env) {
       root.traverse((o) => { if (o.userData.rotor) rotor = o; });
       if (rotor) {
         const R = rotor.userData.rotor, rm = R * 0.865, w = p.w + 1.2, h = Math.max(p.h * 1.7, 1.2) + 0.5;
-        const mat = skin(w, h, (g, heights) => cut(g, p, { ...look, relief: 'sunk' }, heights, { arc: p.kind === 'text' ? { r: rm, top: false, cx: 0, cy: -rm } : null, image, outline: look.outline }), { metal: true, rough: 0.45 });
+        const mat = skin(w, h, (g, heights) => cut(g, p, { ...look, relief: 'sunk' }, heights, { arc: p.kind === 'text' ? { r: rm, top: false, cx: 0, cy: -rm } : null, image, outline: look.outline }), { metal: true, rough: 0.45, solid: true });
         const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), mat);
         m.position.set(0, -rm, 0.9 + 0.02); m.castShadow = false; m.receiveShadow = false; m.renderOrder = 2; m.userData.personal = true;
         rotor.add(m); rotor.updateMatrixWorld(true);

@@ -6,13 +6,15 @@ import { readMarks } from '../personal.js';
 import { renderTop, PART_KEYS, partFields, partAnchor } from '../render.js';
 import { LOCKS, PARTS } from '../designer.js';
 import { estimate, deltaOf, deltaText } from '../guide.js';
-import { RUNS, EXTRAS, runOf, extraOf, movementWords, calibreFacts, buyerNotes, originLabel, shownAs, NOT_SHOWN } from '../guide.js';
+import { RUNS, EXTRAS, runOf, extraOf, movementWords, calibreFacts, buyerNotes, originLabel, shownAs, NOT_SHOWN_CLIENT } from '../guide.js';
 import { markerMakeOf, dateHour, isElectric, LEATHERS } from '../catalog.js';
 import { buckleOf, buckleWidthOf } from '../catalog.js';
+import { renderStrapFlat } from '../buckleart.js';
 import { buckleLabel } from '../render.js';
 import { KNOWHOW } from '../knowhow.js';
 export { movementWords };
 import { el, svg } from './dom.js';
+import { freeEntries } from './free.js';
 import { colourName } from './spec.js';
 
 export const PART_NAMES = { case: 'Case', bezel: 'Bezel', dial: 'Dial', markers: 'Markers', hands: 'Hands', crystal: 'Crystal', crown: 'Crown', strap: 'Strap', buckle: 'Buckle', movement: 'Movement' };
@@ -192,8 +194,7 @@ const DECISIONS = {
   ],
   movement: [
     { field: 'caliber', label: 'Movement', kind: 'engine', main: true },
-    { field: 'quality', label: 'Finish level', kind: 'text', options: hinted(opts('quality'), HINTS.quality) },
-    { field: 'purpose', label: 'Made for', kind: 'text', options: opts('purpose') },
+    // what the watch is made for and how finely it is finished are about the whole watch: they are asked under "Overall" on the facts strip (OVERALL below)
   ],
 };
 // ---------- everything buyers ask for (begin): the newer choices, each in the part where a client looks for it ----------
@@ -255,18 +256,24 @@ const MORE_ROWS = {
 /** The buckles and clasps this strap can physically take; the one it has is always listed. */
 const claspsFor = (d) => Object.entries(OPTIONS.clasp).filter(([value]) => value === d.clasp || value === 'auto' || !candidate(d, { clasp: value }).refused).map(([value, name]) => ({ value, name }));
 DECISIONS.buckle = [
-  { field: 'clasp', label: 'Type', kind: 'text', main: true, options: claspsFor },
+  { field: 'clasp', label: 'Type', kind: 'look', view: 'buckle', main: true, options: claspsFor }, // each type carries its own small picture
   { field: 'buckleMetal', label: 'Metal', kind: 'tone', main: true, options: (d) => Object.entries(OPTIONS.buckleMetal).map(([value, name]) => ({ value, name, color: buckleOf({ ...d, buckleMetal: value }).color })) },
   { field: 'buckleShape', label: 'Shape', kind: 'text', main: true, when: (d) => !METAL_BAND.includes(d.strap), options: opts('buckleShape') },
   { field: 'buckleFinish', label: 'Finish', kind: 'text', options: opts('buckleFinish') },
 ];
 /** Where the buckle can be seen, and the one thing about it that follows from the strap: its width. */
 function buckleEntries(key, d, ctx) {
+  const band = d.strap === 'bracelet' || d.strap === 'milanese';
+  // the flat drawing: the buckle, the loops, the holes and the tip are seen here without turning the watch in 3D
+  const flat = () => el('figure', { class: 'strap-flat', 'data-flat-for': key }, svg(renderStrapFlat(d)),
+    el('figcaption', {}, band ? 'Your bracelet and its clasp, laid flat.' : key === 'strap' ? 'Your strap laid flat: the loops, the holes and the tip as chosen.' : 'Your buckle on the strap, laid flat and open.'));
+  if (key === 'strap') return el('div', { class: 'pick buckle-see', 'data-field': 'strap-flat' }, flat());
   if (key !== 'buckle') return null;
   const b = buckleOf(d);
   return el('div', { class: 'pick buckle-see', 'data-field': 'buckle-see' },
+    flat(),
     el('p', { class: 'panel-fact', 'data-fact': 'buckle-width' }, el('b', {}, 'Width'), ` ${buckleWidthOf(d)} mm. It follows the strap, which is ${d.lugWidth} mm at the case. About ${b.grams} g of ${b.material.name}.`),
-    ctx.onSeeBuckle && el('p', { class: 'panel-fact' }, 'The buckle sits under the wrist, so the front drawing cannot show it. '),
+    ctx.onSeeBuckle && el('p', { class: 'panel-fact' }, 'The buckle sits under the wrist: it is drawn flat here and in the Back view, and on the wrist in 3D.'),
     ctx.onSeeBuckle && el('button', { type: 'button', class: 'btn small', 'data-focus': 'see-buckle', onclick: ctx.onSeeBuckle }, 'Show the buckle in 3D'));
 }
 // ---------- buckle and clasp (end) ----------
@@ -288,6 +295,44 @@ const PLAIN_ASK = {
   crownTop: ['Where should the crown sit?', 'A crown at 3 is the usual place; moved to 4 it clears the wrist, and on the left it suits a watch worn on the right hand.'],
   lugWidth: ['How wide should the strap be at the case?', 'About half the width of the case looks balanced; a narrower strap looks dressier, a wider one sportier.'],
 };
+// ---------- the "i" notes, written to the client (begin) ----------
+/**
+ * The small "i" note under a question. The know-how keeps a note per decision written for the workshop ("Give the exact alloy and grade");
+ * the client reads these instead: the same knowledge, said to the person buying, promising nothing the panel does not offer.
+ */
+export const CLIENT_NOTE = {
+  clasp: 'A good clasp is cut from solid metal, not folded from thin sheet: it closes with a firm click and lasts.',
+  buckleMetal: 'On a gold watch, a gold buckle with its hallmark is what people expect to see.',
+  caliber: 'A healthy wind-up or self-winding watch gains or loses 10 to 20 seconds a day; a well adjusted one, under 10.',
+  accuracy: 'A battery watch already keeps time within seconds a month; these steps matter for wind-up and self-winding watches.',
+  caseMaterial: 'Your papers name the exact metal, so you always know what you are wearing.',
+  caseDiameter: 'How far the watch reaches across your wrist, from tip to tip, matters even more than its width.',
+  waterResistance: 'Ask for the pressure test sheet with your watch: it is the proof behind the number.',
+  thicknessTarget: 'Set a limit and the slimmest movement, glass and back that fit are chosen for you.',
+  caseFinish: 'Sharp, even edges between the brushed and the polished faces are the sign of good work.',
+  coating: 'A thin gold-colour coating wears through first, at the edges; a hard black coating lasts longest.',
+  engraving: 'A serial number and the maker’s name on the back help if you ever sell the watch.',
+  engravingMotif: 'Engraving cut by hand looks livelier and costs more than engraving by machine; the finish level decides which you get.',
+  assembly: 'To be called Swiss made, 60% of the cost, the casing and the final check must be Swiss.',
+  bezelInsert: 'The ring material is one of the first things people look at on a diving watch.',
+  bezelClicks: 'Every diving ring also carries a glowing dot at zero.',
+  gem: 'Ask for a certificate with your stones: how many, their total weight, their colour and clarity.',
+  gemSetting: 'Even height, straight rows and smooth edges are how you tell stones set by hand.',
+  dialColor: 'A colour looks different in daylight and in shade, and photos mislead: ask for a sample if the exact tone matters.',
+  dialFinish: 'A pattern cut by hand costs about ten times one pressed by machine; from arm’s length both look fine.',
+  dateDisc: 'A date wheel in the colour of the dial is one of the details people ask for most.',
+  marks: 'Less writing on the dial is what most watch lovers prefer.',
+  lume: 'How thickly the glow paint is laid on matters more than its colour.',
+  handStyle: 'On a well-made watch the minute hand reaches the minute marks.',
+  handColor: 'Flame-blued steel shifts from black to bright blue as the light moves; paint stays one flat blue.',
+  arCoating: 'Some anti-glare coatings give the glass a faint blue tint; others are clear.',
+  crownStyle: 'A crown too small to grip is a common complaint on watches you wind by hand.',
+  strap: 'Many people own two: a bracelet for every day and a strap to change the look.',
+  wrist: 'Give your wrist size and the strap is cut to it, not to one standard length.',
+  braceletLinks: 'The shape of the links and how the bracelet narrows towards the clasp change how it wears.',
+  lugWidth: 'Odd widths such as 19 or 21 mm make a replacement strap harder to find later.',
+};
+// ---------- the "i" notes, written to the client (end) ----------
 export function questionsFor(key, d) {
   const have = decisionsFor(key, d), byField = new Map(have.map((r) => [r.field, r])), used = new Set(), out = [];
   for (const dec of KNOWHOW[key]?.decisions ?? []) {
@@ -296,7 +341,7 @@ export function questionsFor(key, d) {
     if (!row) continue;
     if (dec.key === 'caliber' && dec.attr !== 'type') continue; // the movement's steps carry origin and extras themselves
     used.add(dec.key);
-    out.push({ ...row, question: dec.question, why: dec.why, expert: dec.enthusiastNote ?? '', main: Boolean(dec.askFirst), group: dec.group ?? 'Look and feel',
+    out.push({ ...row, question: dec.question, why: dec.why, expert: CLIENT_NOTE[dec.key] ?? '', main: Boolean(dec.askFirst), group: dec.group ?? 'Look and feel',
       words: dec.free || dec.attr ? null : new Map(dec.options.map((o) => [String(o.value), o])) });
   }
   for (const row of have) if (!used.has(row.field)) out.push({ ...row, question: PLAIN_ASK[row.field]?.[0] ?? row.label, why: PLAIN_ASK[row.field]?.[1] ?? '', expert: '', main: false, group: 'Other details', words: null });
@@ -354,6 +399,13 @@ function characterOf(c) {
   if (c.reserve >= 60) return 'Long-running';
   return c.height >= 5 ? 'Robust' : 'Classic';
 }
+// ---------- the whole watch (begin): two choices that belong to no single part ----------
+/** What the watch is made for and how finely it is finished: asked once, for the whole watch, on the facts strip. */
+export const OVERALL = [
+  { field: 'purpose', label: 'Made for', what: 'what it is made for', options: () => Object.entries(OPTIONS.purpose).map(([value, name]) => ({ value, name })) },
+  { field: 'quality', label: 'Finish', what: 'how finely it is finished', options: () => Object.entries(OPTIONS.quality).map(([value, name]) => ({ value, name: `${name === 'Haute' ? 'Finest' : name}: ${HINTS.quality[value].replace(/\.$/, '').toLowerCase()}` })) },
+];
+// ---------- the whole watch (end) ----------
 // ---------- the current choice, in words ----------
 const unesc = (t) => t.replace(/&quot;/g, '"').replace(/&lt;/g, '<').replace(/&amp;/g, '&');
 let labelled = null;
@@ -372,8 +424,31 @@ export function partLabels(d) {
   labelled = { id, labels };
   return labels;
 }
-/** The words after the colon: "Leaf, heat-blued steel". */
-export const partNow = (d, key) => cap((partLabels(d)[key] ?? '').replace(/^[^:]*:\s*/, ''));
+// ---------- plain words on the client's side (begin): the panel header says what the button said, never the workshop's name for it ----------
+let plainNames = null;
+/** Catalogue name (lower case) to the name on the button the client pressed: "grade 2 titanium" to "pure titanium". */
+function buttonNames() {
+  if (plainNames) return plainNames;
+  plainNames = new Map();
+  for (const part of Object.values(KNOWHOW)) for (const dec of part.decisions ?? []) for (const o of dec.options ?? []) {
+    const full = OPTIONS[dec.key]?.[o.value] ?? (dec.key === 'bezel' ? BEZELS[o.value]?.name : /Material$|Metal$/.test(dec.key ?? '') ? CASE_MATERIALS[o.value]?.name : null);
+    const long = typeof full === 'string' ? full.toLowerCase().replace(/ crown$/, '') : null;
+    if (long && o.label && !plainNames.has(long)) plainNames.set(long, String(o.label).toLowerCase());
+  }
+  // a few button names only make sense under their question ("None", "Inside only"): the header says the whole thing
+  for (const [long, short] of [['no anti-reflective', 'no anti-glare coating'], ['inner anti-reflective', 'anti-glare coating inside'], ['double anti-reflective', 'anti-glare coating on both sides'], ['unidirectional dive', 'diving timer ring'],
+    ['tonal', 'same-colour'], ['contrast', 'contrast'], ['rhodium bridges', 'silver-white bridges']]) plainNames.set(long, short);
+  return plainNames;
+}
+/** One header, piece by piece, in the words of the buttons. Sizes, places and anything without a button stay as they are. */
+export function plainWords(text) {
+  const names = buttonNames();
+  const one = (t) => { const m = /^(.*?)( insert| stitching)?$/.exec(t.trim()), hit = names.get(m[1].toLowerCase()); return hit ? `${hit}${m[2] ?? ''}` : t.trim(); };
+  return String(text ?? '').replace(/Matte, bead-blasted/i, 'matte').split(', ').map(one).join(', ');
+}
+// ---------- plain words on the client's side (end) ----------
+/** The words after the colon, as the buttons say them: "Leaf, heat-blued steel". */
+export const partNow = (d, key) => cap(plainWords((partLabels(d)[key] ?? '').replace(/^[^:]*:\s*/, '')));
 
 // ---------- small pictures ----------
 const LOCK = '<svg class="lock-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="7" width="10" height="7" rx="1.6"/><path d="M5.2 7V4.9a2.8 2.8 0 0 1 5.6 0V7"/></svg>';
@@ -381,6 +456,7 @@ export const lockIcon = () => svg(LOCK);
 
 /** A round picture of the watch with one choice made, framed on what that choice changes. */
 function look(design, view, base, key) {
+  if (view === 'buckle') { const pic = svg(renderStrapFlat(design, { only: 'buckle' })); pic.removeAttribute('role'); pic.removeAttribute('aria-label'); pic.setAttribute('aria-hidden', 'true'); return pic; }
   const node = svg(renderTop(design, { crop: true, detail: 'thumb' }));
   const { box } = partAnchor(base, key === 'crown' ? 'crown' : 'bezel', { crop: true });
   let cx = 0, cy = 0, half = 31;
@@ -514,7 +590,7 @@ export function partPanel(ctx) {
   }
   let priced = null;
   const before = () => (priced ??= estimate(d));
-  const shows = (row) => (shownAs(row.field) === 'later' ? el('span', { class: 'not-drawn' }, NOT_SHOWN) : shownAs(row.field) === 'fact' ? el('span', { class: 'not-drawn fact-tag' }, 'A fact on your papers') : null);
+  const shows = (row) => (shownAs(row.field) === 'later' ? el('span', { class: 'not-drawn' }, NOT_SHOWN_CLIENT) : shownAs(row.field) === 'fact' ? el('span', { class: 'not-drawn fact-tag' }, 'A fact on your papers') : null);
   const heading = (row, now) => [
     el('p', { class: `pick-head${row.question ? ' pick-head--ask' : ''}`, id: `pick-${row.field}` }, el('b', {}, row.question ?? row.label), now && el('span', { class: 'pick-now' }, now), row.question && shows(row)),
     (row.why || row.expert) && el('div', { class: 'ask-notes' },
@@ -727,6 +803,7 @@ export function partPanel(ctx) {
         moreOpen && groups.map((g) => el('div', { class: 'ask-group' }, el('h4', { class: 'ask-group-title' }, g), rest.filter((r) => r.group === g).map(fold))),
         moreOpen && label && el('p', { class: 'panel-fact', 'data-fact': 'origin-label' }, el('b', {}, 'Origin label'), ' ', label.line)),
       facts.length > 0 && el('ul', { class: 'panel-facts' }, facts.map((f) => el('li', { 'data-fact': f.key }, el('b', {}, f.title), ' ', f.text))),
+      freeEntries(key, d, ctx), // free design: any colour on any part, the printed lines, placed details (ui/free.js)
       buckleEntries(key, d, ctx),
       personaliseEntries(key, d, ctx)),
     el('div', { class: 'panel-foot' },

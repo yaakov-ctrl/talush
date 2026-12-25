@@ -3,7 +3,7 @@ import { CASE_MATERIALS, BEZELS, GEMS, OPTIONS, DEFAULT_DESIGN } from '../catalo
 import { derive, validate, autofix } from '../engine.js';
 import { renderSide } from '../render.js';
 import { techPack, technicalDrawings, choiceRows } from '../techpack.js';
-import { movementWords, runOf, NOT_SHOWN, NEWER_FIELDS } from '../guide.js';
+import { movementWords, runOf, NOT_SHOWN, NOT_SHOWN_CLIENT, NEWER_FIELDS } from '../guide.js';
 import { el, svg, date } from './dom.js';
 import { personalRows } from '../personal.js';
 import { renderBack, renderSides, inlineUserText } from '../personalart.js';
@@ -63,7 +63,7 @@ function everyChoice(d) {
   const usual = new Map(choiceRows({ ...d, ...Object.fromEntries(NEWER_FIELDS.map((f) => [f, DEFAULT_DESIGN[f]])) }).map((r) => [r.label, String(r.value)]));
   const always = /^(Accuracy|Where it is made|Origin label|For the client: )/;
   return choiceRows(d).filter((r) => r.label !== 'Movement in plain words' && (always.test(r.label) || usual.get(r.label) !== String(r.value))).map((r) => [r.label.replace(/^For the client: /, 'Good to know: '),
-    String(r.value).includes(tagged) ? el('span', {}, String(r.value).replace(tagged, ''), el('span', { class: 'not-drawn' }, NOT_SHOWN)) : r.value]);
+    String(r.value).includes(tagged) ? el('span', {}, String(r.value).replace(tagged, ''), el('span', { class: 'not-drawn' }, NOT_SHOWN_CLIENT)) : r.value]);
 }
 
 /** The main rows of a specification, as [label, value]. */

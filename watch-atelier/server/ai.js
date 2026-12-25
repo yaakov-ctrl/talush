@@ -3,6 +3,8 @@ import Anthropic from '@anthropic-ai/sdk';
 import { OPTIONS, CALIBERS, CASE_MATERIALS, BEZELS, GEMS, GEM_SIZES, LUG_WIDTHS, WR } from '../public/js/catalog.js';
 import { MARK_OPTIONS } from '../public/js/catalog.js';
 import { normalize } from '../public/js/engine.js';
+import { TINT_FIELDS, TEXT_IDS, DETAIL_KINDS, HOSTS as DETAIL_HOSTS, cleanDetail } from '../public/js/details.js'; // free design: any colour on any part, placed details, the printed lines
+import { cleanPath } from '../public/js/figures.js';
 import { instructions, requestText, readReply, applyLocks, undoReply, guidedReply, feasibility, withFeasibility, SUGGESTIONS } from '../public/js/designer.js';
 
 const object = (properties) => ({ type: 'object', additionalProperties: false, properties, required: Object.keys(properties) });
@@ -25,6 +27,15 @@ export function replySchema() {
     engraving2: string, engraving3: string, marksAction: { type: 'string', enum: [KEEP, 'replace'] },
     // x, y: mm from the centre for a freely placed mark (0, 0: the usual spot); mm: letter height (0: by size); angle: degrees clockwise; tint: '#rrggbb' or ''
     marks: { type: 'array', items: object({ ...Object.fromEntries(Object.entries(MARK_OPTIONS).map(([k, map]) => [k, { type: 'string', enum: Object.keys(map) }])), text: string, x: { type: 'number' }, y: { type: 'number' }, mm: { type: 'number' }, angle: { type: 'number' }, outline: { type: 'boolean' }, tint: string }) },
+    // free design (details.js). A tint is '#rrggbb', "" to keep, "none" to go back to the catalogue colour.
+    ...Object.fromEntries(TINT_FIELDS.map((k) => [k, string])),
+    // the lines printed on the dial and the back: "keep", "" to remove the line, or the new wording
+    texts: object(Object.fromEntries(TEXT_IDS.map((k) => [k, string]))),
+    // placed details: detailsAction "keep" with details [] leaves them alone; "replace" gives the complete new list. Unused fields are "" or 0.
+    // art: for figure "custom" only, SVG path data drawn in a square from -100 to 100 (y down), filled silhouette; nothing but path commands and numbers.
+    detailsAction: { type: 'string', enum: [KEEP, 'replace'] },
+    details: { type: 'array', items: object({ kind: { type: 'string', enum: Object.keys(DETAIL_KINDS) }, host: { type: 'string', enum: Object.keys(DETAIL_HOSTS) }, shape: string, cut: string, material: string, colour: string, colour2: string, pattern: string, count: { type: 'number' }, size: { type: 'number' },
+      figure: string, art: string, subject: string, technique: string, treatment: string, where: string, x: { type: 'number' }, y: { type: 'number' }, angle: { type: 'number' }, from: { type: 'number' }, to: { type: 'number' }, text: string }) },
     caseDiameter: { type: 'number' }, dateWindow: text(['yes', 'no']),
     thicknessTarget: { type: 'number' }, // 0 for no limit, else the thickest the client accepts, in mm
   });
@@ -38,13 +49,21 @@ export function replySchema() {
 }
 
 const REPLY_FORMAT = `Reply format. "message" is at most three short plain sentences, as described above: no opener, no lists, no repeating of what the option cards already show. "applied" says in plain words what you changed in options[0] of the client's own watch, and is "" when you changed nothing on it (a question, a blank page, or ideas only). "options" is [] or one to three entries (on a change, options[0] is their watch with exactly that change; on a first brief, three different directions), each with an evocative 2-3 word name, a one-sentence story, a "concept" (the idea and the motif that carries it), "why" (three or four concrete reasons for its choices), a "level" (0, or 1 Essential, 2 Signature, 3 Heirloom when the options are levels of the same look) and a design. "suggestions" is three short next things the client might say, ideally answers to your question.
-In each design give a value only for what differs from the current design (or, on a blank page, from a plain steel three-hand watch). Everywhere else use "keep" for names and dateWindow, 0 for numbers, "" for colours, and "keep" for engraving, engraving2, engraving3 and customWork ("" removes one). For the client's marks use marksAction "keep" with marks [] to leave them alone, or marksAction "replace" with the complete new list in marks ([] removes them all).`;
+In each design give a value only for what differs from the current design (or, on a blank page, from a plain steel three-hand watch). Everywhere else use "keep" for names and dateWindow, 0 for numbers, "" for colours, and "keep" for engraving, engraving2, engraving3 and customWork ("" removes one). For the client's marks use marksAction "keep" with marks [] to leave them alone, or marksAction "replace" with the complete new list in marks ([] removes them all). The same for placed details: detailsAction "keep" with details [], or "replace" with the complete new list (the current ones you keep, plus yours). A tint is "#rrggbb", "" to keep, "none" to return to the catalogue colour. In texts give "keep" for a line you leave, "" to remove it, or its new wording.`;
 
 /** Drop the "leave as it is" values so that only real changes remain. */
 function changes(design = {}) {
   const out = Object.fromEntries(Object.entries(design).filter(([k, v]) => v !== KEEP && v !== 0 && !(v === '' && !['engraving', 'engraving2', 'engraving3', 'customWork'].includes(k))));
   if (out.marksAction !== 'replace' || !Array.isArray(out.marks)) delete out.marks;
   delete out.marksAction;
+  // free design: only what passes the same cleaning the engine uses is kept; a drawn figure is path data and nothing else
+  for (const k of TINT_FIELDS) if (out[k] !== undefined) { if (out[k] === 'none') out[k] = ''; else if (!/^#[0-9a-f]{6}$/i.test(String(out[k]))) delete out[k]; }
+  if (out.detailsAction === 'replace' && Array.isArray(out.details)) {
+    // checked here with the engine's own cleaning (a drawn figure whose path is not plain path data is dropped); readReply turns the list into the design's own form
+    out.details = out.details.slice(0, 24).filter((m) => cleanDetail(m?.figure === 'custom' ? { ...m, art: cleanPath(m.art, 100) } : m));
+  } else delete out.details;
+  delete out.detailsAction;
+  if (out.texts && typeof out.texts === 'object') { out.texts = Object.fromEntries(Object.entries(out.texts).filter(([k, v]) => TEXT_IDS.includes(k) && typeof v === 'string' && v !== KEEP)); if (!Object.keys(out.texts).length) delete out.texts; } else delete out.texts;
   if (typeof out.dateWindow === 'string') out.dateWindow = out.dateWindow === 'yes';
   return out;
 }

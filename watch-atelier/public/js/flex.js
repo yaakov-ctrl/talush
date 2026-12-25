@@ -89,7 +89,7 @@ const STONE_WORD = /\b(crystals|rhinestones?|gem ?stones?|stones|gems|jewels|dia
 const CATALOGUE_STONE = /\b(diamonds?|brilliants?|rubies|ruby|sapphires?|stones|gems|jewels)\b/;
 const SHAPES = [['teeth', /\b(teeth|tooth|fangs?|shark[- ]teeth)\b/], ['triangle', /\b(triangles?|spikes?|arrow ?heads?|chevrons?)\b/], ['stud', /\b(studs?|rivets?|pyramids?)\b/], ['scallop', /\b(scallops?|scalloped|half[- ]moons?)\b/],
   ['dot', /\b(dots?|spots?|polka)\b/], ['bar', /\b(bars?|dashes|slots?)\b/], ['square', /\b(squares?|checker\w*|blocks)\b/], ['diamond', /\b(lozenges?|rhomb\w*|diamond[- ]shapes?)\b/]];
-const INLAY_WORD = /\b(inlays?|inlaid|inserts?|applied shapes?|appliques?)\b/;
+const INLAY_WORD = /\b(inlays?|inlaid|insets?|applied shapes?|appliques?)\b/;
 const MATERIAL = /\b(enamel|ceramic|mother[- ]of[- ]pearl|pearl|gold|silver|steel|platinum|bronze|copper|brass|lume|luminous|lacquer|wood|carbon|rubber|onyx|turquoise|lapis|malachite|jade|coral|opal|marble|bone)\b/;
 const REMOVE = /\b(remove|delete|erase|drop|lose|hide|take (?:off|away|out)|get rid of|strip|clear|wipe)\b/;
 const ART_WORD = /\b(drawing|picture|image|illustration|figure|emblem|motif|symbol|engraving|silhouette|artwork|painting|sketch|icon|outline|relief|portrait)s?\b/;
@@ -339,6 +339,14 @@ export function flexWish({ brief, words: given, base, current = true, last = nul
 
   // ----- 5. any colour on any part -----
   {
+    // the part's own word is taken with its colour only when nothing else in the sentence is about that part ("gold breguet hands" keeps "breguet hands")
+    const partWordFree = (part, c) => {
+      const pw = PARTS.find(([p]) => p === part)?.[1];
+      if (!pw) return false;
+      const m = c.after.match(pw), between = m ? c.after.slice(0, m.index).trim() : '';
+      if (between && !/^(colou?red|coloured|tone|toned|the|for the|on the)$/.test(between) && !/[,.;]/.test(between) && between.split(/\s+/).length <= 2) return false;
+      return !new RegExp(`(?:${pw.source})[^.;,]{0,14}\\b(style|shape|longer|shorter|bigger|smaller|sword|leaf|baton|dauphine|onion|guards?)\\b`).test(words);
+    };
     let prevEnd = 0;
     const tint = (field, hex) => { patch[field] = hex; };
     const found = colours();
@@ -359,7 +367,7 @@ export function flexWish({ brief, words: given, base, current = true, last = nul
       if (catalogue && TONES[catalogue]) {
         // a colour the catalogue holds exactly is the catalogue's own (blued steel, gilt); any other is drawn as said
         const stock = ({ silver: ['silver', 'rhodium'], steel: ['silver', 'rhodium'], gold: ['gold', 'gilt'], gilt: ['gold', 'gilt'], black: ['black'], white: ['white'], blue: ['blued', 'blue'], rose: ['rose'], 'rose gold': ['rose'] }[c.name] ?? []).find((k) => Object.hasOwn(OPTIONS[catalogue] ?? {}, k));
-        if (stock) { patch[catalogue] = stock; patch[part] = ''; named.push(`the ${TINTS[part].part} are ${OPTIONS[catalogue][stock].toLowerCase()}`); takeSpan(c.index, c.len); take(new RegExp(PARTS.find(([q]) => q === part)[1].source)); continue; }
+        if (stock) { patch[catalogue] = stock; patch[part] = ''; named.push(`the ${TINTS[part].part} are ${OPTIONS[catalogue][stock].toLowerCase()}`); takeSpan(c.index, c.len); if (partWordFree(part, c)) take(new RegExp(PARTS.find(([q]) => q === part)[1].source)); continue; }
       }
       if (part === 'case') {
         if (METAL_NAMES.test(c.name) || /^\s*-?\s*gold\b/.test(c.after)) continue;
@@ -375,8 +383,7 @@ export function flexWish({ brief, words: given, base, current = true, last = nul
       else { tint(part, c.hex); named.push(`the ${TINTS[part].part} ${/s$/.test(TINTS[part].part) && TINTS[part].part !== 'seconds hand' ? 'are' : 'is'} ${c.name}`); }
       takeSpan(c.index, c.len);
       // the part's own word goes too when nothing else in the sentence is about it
-      const pw = PARTS.find(([p]) => p === part)[1];
-      if (!new RegExp(`(?:${pw.source})[^.;,]{0,14}\\b(style|shape|longer|shorter|bigger|smaller|sword|leaf|baton|dauphine|onion|guards?)\\b`).test(words)) take(new RegExp(pw.source));
+      if (partWordFree(part, c)) take(new RegExp(PARTS.find(([p]) => p === part)[1].source));
     }
     // lighter or darker, on a part that already has its own colour
     const rel = words.match(/\b(lighter|brighter|paler|darker|deeper)\b/);
@@ -461,6 +468,13 @@ export function flexWish({ brief, words: given, base, current = true, last = nul
         dids.push(`Done: ${describeDetail(p)}.`);
       }
       for (const a of moved) shorts.unshift(a.message);
+    }
+    // the client's own picture ("my daughter's drawing of a bird") cannot be seen here: the library figure only holds its place, and that is said
+    const own = figureSaid && /\b(my|our|his|her|their)\b[^.;]{0,28}\b(drawing|picture|photo(graph)?|logo|sketch|painting|artwork|signature|handwriting|doodle)\b/.test(original);
+    if (own) {
+      const what = figureSaid.fig ? `our ${FIGURES[figureSaid.fig.id].name.split(',')[0].toLowerCase()}` : 'a labelled outline';
+      shorts.unshift(`I cannot see your own picture here, so ${what} holds its place on the drawing: upload yours in Personalise and it is drawn line for line.`);
+      patch.customWork = [...new Set([...String(base.customWork ?? '').split('; '), String(brief ?? original).trim().slice(0, 200)])].filter(Boolean).join('; ').slice(0, 600);
     }
     if (figureSaid?.fig && !figureSaid.fig.exact) shorts.unshift(`My library has no ${figureSaid.fig.said}, so I drew the nearest figure I have, a ${FIGURES[figureSaid.fig.id].name.toLowerCase()}, and say so plainly: upload your own picture in Personalise to have exactly yours.`);
     did = dids.join(' ').replace(/Done: (.*?)\. Done: /g, 'Done: $1; ').replace(/\s+/g, ' ').trim() || null;

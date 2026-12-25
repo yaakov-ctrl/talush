@@ -164,7 +164,7 @@ export function markLook(d, p, ctx = {}) {
   else if (p.place === 'bezel' || p.place === 'flank' || p.place === 'crown') host = metal;
   else if (p.place === 'buckle') host = ctx.buckle ?? buckleOf(d).color;
   else if (p.place === 'back' || p.place === 'backFree') host = d.caseMaterial === 'bronze' ? '#c4c6c8' : metal;
-  else if (p.place === 'rotor') host = '#cfae62';
+  else if (p.place === 'rotor') host = '#c2c5cc';
   const onMetal = plate || ['bezel', 'flank', 'crown', 'buckle', 'back', 'backFree', 'rotor'].includes(p.place);
   const t = onMetal && !plate ? 'engraved' : p.technique;
   if (p.place === 'ring') { const fill = chosen ?? ctx.printInk ?? ctx.ink ?? '#17171c'; look = { fill, lip: p.technique === 'engraved' ? (luma(fill) > 0.5 ? '#000000' : '#ffffff') : null, lipAlpha: 0.5 }; sunk = p.technique === 'engraved'; }

@@ -5,6 +5,7 @@ import { derive } from '../engine.js';
 import { renderBack, renderSides } from '../personalart.js';
 import { personalisePanel, personaliseStart, wireMarkDrag, moveMark, personaliseOpen, upgradeOldNotes } from './personalise.js';
 import { renderTop, PART_KEYS, partAnchor } from '../render.js';
+import { renderStrapFlat } from '../buckleart.js';
 import { buildPrompt, readReply, sketch, alternatives, applyLocks, undoReply, upgradeLocks } from '../designer.js';
 import { MOODS, INSPIRATION, inspirationDesign, filterInspiration } from '../inspiration.js';
 import { $, el, svg, storage, statusLine, busyWhile, pageHead } from './dom.js';
@@ -17,7 +18,7 @@ import { ground, flatPhoto } from './tint.js';
 import { mountHero } from './hero.js';
 import { watches } from '../market.js';
 import { properName, followName, versionNote, similarIdeas, bolderIdeas } from './catalogue.js';
-import { partPanel, whichPanel, choiceButtons, priceRange, partName, partNoun, partLabels, lockNames, isKept, lockIcon } from './parts.js';
+import { partPanel, whichPanel, choiceButtons, priceRange, partName, partNoun, partLabels, lockNames, isKept, lockIcon, OVERALL } from './parts.js';
 
 const MAX_PHOTOS = 2;
 const MAX_VERSIONS = 20;
@@ -893,6 +894,15 @@ function wire3d(node) {
 }
 // ---------- 3D: click a part (end) ----------
 
+// ---------- the whole watch (begin): what it is made for and how finely it is finished, asked once on the facts strip ----------
+function overallChoices(d) {
+  return el('div', { class: 'overall', role: 'group', 'aria-label': 'The whole watch' }, el('b', {}, 'Overall'), OVERALL.map((row) => {
+    const pick = el('select', { 'aria-label': row.label, 'data-overall': row.field, disabled: Boolean(busy), onchange: () => { const o = row.options().find((x) => x.value === pick.value); if (!applyPart({ [row.field]: pick.value }, `Changed ${row.what} to ${o.name.replace(/:.*$/, '').toLowerCase()}`)) drawStudio(); } },
+      row.options().map((o) => el('option', { value: o.value, selected: d[row.field] === o.value }, o.name)));
+    return el('label', {}, el('span', {}, row.label), pick);
+  }));
+}
+// ---------- the whole watch (end) ----------
 // ---------- Look or Edit, and the whole window (begin) ----------
 // Look: the watch is only looked at (turn, slide, zoom); nothing lights up and a click chooses nothing.
 // Edit: every part answers the pointer and opens when clicked. Each is remembered, separately for the whole-window view,
@@ -995,6 +1005,8 @@ function watchView(d) {
     const content = drawing(face === 'front' && editing);
     const stage = zoomView(content, { state: stageZoom, label: face === 'back' ? 'Your watch, from the back' : face === 'side' ? 'Your watch, from its sides' : 'Your watch, from the front. Click a part to change it', key: 'studio', again: () => drawing(), onChange: placePanel, onPick: (t, at) => onPick(t, at) });
     box.append(stage);
+    // the buckle is under the wrist: the Back and Side views carry it laid flat in a corner, so it is seen without 3D (buckleart.js)
+    if (face !== 'front') box.append(el('figure', { class: 'strap-flat strap-flat--inset', 'data-flat-for': face }, svg(renderStrapFlat(d))));
     if (face === 'front' && editing) onPick = wireParts(box, content.querySelector('svg'), d);
     if (editing && face !== 'side') wireMarkDrag(box, content.querySelector('svg'), dragMark); // the client's own marks are dragged where they are wanted
     fullMark = keepFull(box, stage);
@@ -1054,7 +1066,7 @@ const ideaFacts = (o) => [o.tier && [o.tier.label, priceRange(o.tier.estimate)].
 function ideasColumn() {
   const version = currentVersion();
   const ideas = journey.ideas ?? [];
-  const cards = ideas.some((o) => same(o.design, current())) ? ideas : [{ name: version.name, story: '', design: version.design, tier: version.tier, fit: version.fit }, ...ideas];
+  const cards = ideas.some((o) => same(o.design, current())) ? ideas : [{ name: ideas.some((o) => o.name === version.name) ? 'Your watch now' : version.name /* never two cards with one name */, story: '', design: version.design, tier: version.tier, fit: version.fit }, ...ideas];
   const fresh = (brief, local) => ask(brief, [], { side: true, local }); // the watch on screen stays; the ideas wait here
   return el('aside', { class: 'ideas', 'aria-label': 'Ideas' },
     el('h3', {}, 'Ideas'),
@@ -1099,7 +1111,7 @@ function piece() {
         el('a', { class: 'btn small primary', href: '#dossier', title: 'See the full specification and invite watchmakers to quote' }, 'Finalise'))),
     el('div', { class: 'workbench' }, watchView(d), ideasColumn()),
     el('div', { class: 'below' },
-      el('div', { class: 'glance', role: 'group', 'aria-label': 'This watch at a glance' }, facts(d),
+      el('div', { class: 'glance', role: 'group', 'aria-label': 'This watch at a glance' }, overallChoices(d), facts(d),
         (estimate || budget) && el('p', { class: 'estimate' }, estimate && [el('span', {}, 'Estimate '), estimate, version.tier?.label && el('span', {}, ` · ${version.tier.label}`)], estimate && budget && el('span', {}, ' · '), budget && [el('span', {}, 'Budget '), budget]),
         null),
       hasAbout && fold('about', 'What changed', el('div', { class: 'about' },

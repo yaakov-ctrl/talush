@@ -320,13 +320,15 @@ test('one next step at most: the invitation rotates from level to size and is ne
   assert.match(a.message, /tell me a budget/);
   assert.doesNotMatch(a.message, /strip of paper/);
   assert.equal(a.suggestions[0], 'The same watch at three levels');
+  // a change that is not about size is answered about itself: the wrist is asked about only on a turn about size
   const b = say('a black dial');
-  assert.match(b.message, /strip of paper/);
-  assert.doesNotMatch(b.message, /tell me a budget/);
-  assert.equal(b.suggestions[0], 'Show me three sizes');
+  assert.doesNotMatch(b.message, /strip of paper|tell me a budget/);
+  const b2 = say('make it 41 mm');
+  assert.match(b2.message, /strip of paper/);
+  assert.equal(b2.suggestions[0], 'Show me three sizes');
   const c = say('a brown strap');
   assert.doesNotMatch(c.message, /strip of paper|tell me a budget/);
-  for (const r of [a, b, c]) assert.ok((r.message.match(/\?/g) ?? []).length <= 1);
+  for (const r of [a, b, b2, c]) assert.ok((r.message.match(/\?/g) ?? []).length <= 1);
 });
 
 // ---------- the build, component by component ----------
@@ -488,8 +490,10 @@ test('colour: any named colour, a hex code or a nudge on the present colour', ()
   assert.equal(on('more like the strap').options[0].design.dialColor, G.blend(base.dialColor, base.strapColor, 0.5));
   // Parts drawn in fixed tones take the nearest tone, and the exact colour goes to the watchmaker.
   const hands = on('teal hands');
-  assert.match(hands.options[0].design.customWork, /Hands colour: teal \(#1f6f6b\)/);
-  assert.match(hands.message, /nearest tone; your exact teal is noted for the watchmaker/);
+  assert.match(hands.options[0].design.handTint, /^#[0-9a-f]{6}$/, 'any colour on the hands is stored exactly');
+  assert.ok(renderTop(hands.options[0].design).includes(hands.options[0].design.handTint), 'and drawn exactly');
+  assert.match(hands.message, /^Done: the hands are teal\./);
+  assert.doesNotMatch(hands.message, /nearest tone|noted for the watchmaker/);
   // Two colours in one sentence each go to their own part.
   const both = on('a teal dial and a cognac strap');
   assert.equal(both.options[0].design.dialColor, '#1f6f6b');

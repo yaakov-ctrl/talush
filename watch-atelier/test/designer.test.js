@@ -115,9 +115,11 @@ test('offline: requests phrased as questions still draw', () => {
   for (const brief of ['can you make it thinner?', 'how about a green dial?', 'could it be in bronze?', 'Three subtle variations of this watch, keeping its character.']) {
     const out = sketch({ brief, current: normalize() });
     assert.ok(out.options.length >= 1, brief);
-    assert.equal(Boolean(out.inPlace), !/variations/.test(brief), brief);
+    // ideas on a watch that exists are drawn at the side: the watch on screen stays as it is
+    assert.equal(Boolean(out.inPlace), true, brief);
+    if (/variations/.test(brief)) { assert.deepEqual(differing(normalize(), out.options[0].design), [], brief); assert.equal(out.options.length, 4, brief); }
   }
-  assert.equal(sketch({ brief: 'Three subtle variations of this watch, keeping its character.', current: normalize() }).options.length, 3);
+  assert.equal(sketch({ brief: 'Three subtle variations of this watch, keeping its character.', current: normalize() }).options.length, 4); // the watch itself, unchanged, and three ideas at the side
 });
 
 test('offline: says it cannot see photos, refuses copies, asks when it cannot read a change', () => {
@@ -270,9 +272,11 @@ test('B7 only physics refuses: nothing is "not offered", and a wish with no read
   assert.deepEqual(feasibility('a smartwatch with gps').map((f) => f.verdict), ['custom work']);
   // a wish the simple reader cannot translate is kept word for word instead of being turned away
   const odd = sketch({ brief: 'Put my daughter’s drawing of a bird on the dial', current: theirs });
-  assert.deepEqual(differing(theirs, odd.options[0].design), ['customWork']);
+  // their own picture cannot be seen here: a figure holds its place ON THE DRAWING, the reply says so and offers the upload, and the words go to the watchmaker
+  assert.deepEqual(differing(theirs, odd.options[0].design).sort(), ['customWork', 'details']);
   assert.match(odd.options[0].design.customWork, /drawing of a bird/);
-  assert.equal(odd.options.length, 1);
+  assert.equal(JSON.parse(odd.options[0].design.details).at(-1).figure, 'bird');
+  assert.match(odd.message, /holds its place.*upload yours/i);
 });
 
 test('B7 what a skilled maker can do is no longer undone by the engine; it is drawn and flagged for a specialist', () => {
