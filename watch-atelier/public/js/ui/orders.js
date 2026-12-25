@@ -62,7 +62,7 @@ function beforeYouAccept(design) {
 }
 
 export async function drawCommissions(ctx) {
-  const head = pageHead('Your commissions', 'Offers from watchmakers', 'Each commission is a design you sent out for offers. Offers are sealed: only you see them. No payment is taken here.').filter(Boolean);
+  const head = pageHead('Your commissions', 'Offers from watchmakers', 'Only you see these offers. No payment is taken here.').filter(Boolean);
   ctx.root.replaceChildren(...head, loading('Fetching your commissions…'));
   try {
     const list = await (await backend()).commissions.list();

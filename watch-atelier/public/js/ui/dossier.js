@@ -110,25 +110,27 @@ export function drawDossier(ctx) {
 
   const drawing = () => svg(renderTop(d), 'portrait');
   const art = el('div', { class: 'sheet-art' }, el('div', { class: 'sheet-stage' }, zoomView(drawing(), { state: dossierZoom, label: 'The front drawing of your watch', key: 'dossier', again: drawing })),
-    el('p', { class: 'view-hint' }, 'Click the watch, then scroll to zoom in up to 12×. Double-click for a close look.'));
+    null);
   ctx.onLeave(() => closeFull('dossier'));
   mountPhotoView(art, d, { returnTo: 'dossier' });
   const route = productionRoute(d);
   const notes = validate(d).filter((i) => i.level === 'info');
 
   ctx.root.replaceChildren(
-    el('p', { class: 'back-links' }, el('a', { href: '#studio' }, '← Return to the studio')),
-    el('div', { class: 'head' }, el('div', {}, el('p', { class: 'eyebrow' }, 'The dossier'), el('h2', {}, version.name),
-      el('p', { class: 'sub dossier-sub' }, 'Your finished design, set out for a watchmaker. Check it, add the last details, and invite offers.')), kept),
+    el('p', { class: 'back-links' }, el('a', { href: '#studio' }, '← Back to the studio')),
+    el('div', { class: 'head' }, el('div', {}, el('h2', {}, version.name),
+      validate(d).some((i) => i.level === 'error')
+        ? el('p', { class: 'sub dossier-sub' }, 'Fix what is listed under the specification, then invite offers.')
+        : el('p', { class: 'sub dossier-sub checked' }, 'Checked: every part fits and works together. Ready for watchmakers’ offers.')), kept),
     el('div', { class: 'sheet' },
       art,
       el('div', { class: 'dossier-main' },
         el('h3', {}, 'Specification'), specList(d), checks(d, set),
-        el('section', { class: 'route-card' }, el('p', { class: 'eyebrow' }, 'How it will be made'), el('p', { class: 'route-name' }, route.name), el('p', { class: 'meta' }, route.note),
+        el('section', { class: 'route-card' }, el('h3', {}, 'How it will be made'), el('p', { class: 'route-name' }, route.name), el('p', { class: 'meta' }, route.note),
           notes.length > 0 && el('details', {}, el('summary', {}, `Manufacturing notes (${notes.length})`), notes.map((i) => el('p', {}, i.message)))),
         form,
         el('section', { class: 'what-next' }, el('h3', {}, 'What happens next'),
           el('ol', { class: 'steps' }, STEPS.map(([title, about]) => el('li', {}, el('strong', {}, title), el('span', {}, about))))))),
     sectionView(d),
-    techSheet(d, { title: version.name, notes: journey.notes ?? '', intro: 'Made for you from this design: every part, dimension, tolerance, finishing step, test and four technical drawings. Watchmakers receive exactly this with your commission.' }));
+    techSheet(d, { title: version.name, notes: journey.notes ?? '', intro: 'Every part, dimension, tolerance and test. Watchmakers receive exactly this.' }));
 }

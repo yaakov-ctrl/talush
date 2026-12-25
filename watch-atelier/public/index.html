@@ -2,100 +2,68 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <title>Trait · A watch begins as a sentence</title>
-  <meta name="description" content="Trait: bespoke watches drawn from your words. Describe the watch you imagine, see it redrawn as you talk, and let independent watchmakers bid to build it.">
+  <title>Trait · Design a watch that can really be made</title>
+  <meta name="description" content="Trait: design a watch that can really be made. Describe it, every part is checked to fit and work together, and independent watchmakers send you offers.">
   <meta name="claude:search" content="Trait, a bespoke watch design studio: describe the watch you imagine, watch it change as you talk, and finalise a buildable specification to offer to watchmakers.">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#F3F2EE">
-  <!-- Trait was built under the working title "Atelier". Storage keys and the session cookie keep that prefix, so saved designs survive the new name. -->
-  <link rel="preload" href="fonts/newsreader-normal-200-800.woff2" as="font" type="font/woff2" crossorigin>
+  <meta name="theme-color" content="#FAFAF8">
   <link rel="preload" href="fonts/hanken-normal-100-900.woff2" as="font" type="font/woff2" crossorigin>
+  <script src="js/theme.js"></script>
   <link rel="stylesheet" href="fonts/fonts.css">
   <link rel="stylesheet" href="styles.css">
   <link rel="stylesheet" href="pages.css">
 </head>
 <body>
   <header class="top">
-    <a class="brand" href="#home" aria-label="Trait, home">
-      <!-- the wordmark: five letters hung from a single line; the A carries one ruby jewel -->
-      <svg class="mark" viewBox="-2 -4 176 50" role="img" aria-label="Trait" focusable="false">
-        <g fill="none" stroke="currentColor" stroke-width="2.4">
-          <path d="M0 0H172"/>
-          <path d="M14 0V42"/>
-          <path d="M44 0V42M44 0H56a10.5 10.5 0 0 1 0 21H44M55 21 67 42"/>
-          <path d="M79 42 94 0 109 42"/>
-          <path d="M128 9V42"/>
-          <path d="M158 0V42"/>
-        </g>
-        <circle class="mark-jewel" cx="94" cy="30" r="3.1"/>
-      </svg>
-    </a>
+    <a class="brand" href="#home" aria-label="Trait, home">Trait<span class="brand-dot" aria-hidden="true"></span></a>
     <nav id="nav" aria-label="Main">
       <a href="#studio">Studio</a>
     </nav>
+    <button type="button" class="theme-toggle" id="theme-toggle" aria-label="Switch between light and dark" title="Light or dark">
+      <svg class="sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>
+      <svg class="moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/></svg>
+    </button>
   </header>
   <p id="notice" class="notice" hidden></p>
 
   <main>
     <section id="view-home" class="home">
       <div class="hero" id="hero">
-        <!-- the trait: one line that underlines the sentence, travels, and rings the watch -->
-        <svg class="trait-line" id="trait-line" aria-hidden="true" focusable="false"><path id="trait-path" pathLength="1" d=""/></svg>
-        <div class="hero-copy">
-          <p class="eyebrow">Bespoke watches, drawn from your words</p>
-          <h1>A watch begins<br>as a <em>sentence.</em></h1>
-          <p class="lead">Describe the watch you imagine. It is drawn in front of you and redrawn as you talk. When it is right, independent watchmakers bid to build it.</p>
-          <form class="sentence" id="hero-form">
-            <label class="eyebrow" for="hero-brief">Write yours</label>
-            <input id="hero-brief" class="sentence-input" type="text" maxlength="600" autocomplete="off" enterkeyhint="go" placeholder="Gold, openworked, Hebrew numerals, blued hands">
-            <div class="actions sentence-actions">
-              <button class="btn primary" id="hero-draw" title="Open the studio and draw this watch. Left empty, it opens a blank page.">Draw it</button>
-              <a class="link" href="#home" id="to-signatures">or begin from a signature</a>
-              <a class="link" href="#inspiration">browse the gallery</a>
-              <button type="button" class="link" id="blank">a blank page</button>
-            </div>
-          </form>
-        </div>
-        <figure class="hero-art">
-          <div class="medal" id="medal"><img src="img/hero.jpg" width="1120" height="1500" alt="An engraved yellow gold skeleton watch with a green chapter ring and blued hands" decoding="async" fetchpriority="high"></div>
-          <figcaption class="call call--top"><b>Ø 42.0 mm</b>Yellow gold, engraved by hand</figcaption>
-          <figcaption class="call call--foot"><b>From one sentence</b>A finished design, pictured</figcaption>
-        </figure>
+        <h1>Design a watch that can really be made.</h1>
+        <p class="lead">Describe it. We check every part works. Watchmakers send you offers.</p>
+        <form class="sentence" id="hero-form">
+          <input id="hero-brief" class="sentence-input" type="text" maxlength="600" autocomplete="off" enterkeyhint="go" aria-label="Describe your watch" placeholder="A slim gold watch with a green dial">
+          <button class="btn primary" id="hero-draw">Draw it</button>
+        </form>
       </div>
-      <ol class="band" aria-label="How it works">
-        <li class="step"><span class="eyebrow">01 · Describe</span><h3>Say it in your own words</h3><p>From a blank page or a signature. Photographs welcome.</p></li>
-        <li class="step"><span class="eyebrow">02 · Refine</span><h3>It changes as you talk</h3><p>Every request redraws the watch in place, buildable at each step.</p></li>
-        <li class="step"><span class="eyebrow">03 · Commission</span><h3>Watchmakers bid</h3><p>Price and finish level side by side. You choose the hands that make it.</p></li>
-      </ol>
+      <ul class="points">
+        <li><h3>Describe it</h3><p>Say what you want, see it drawn, change anything.</p></li>
+        <li class="point--key"><h3>Checked to be buildable</h3><p>Every part, size and material is checked to fit and work together. If something cannot be made, you are told why.</p></li>
+        <li><h3>Real offers from watchmakers</h3><p>Independent watchmakers send prices and timelines. You choose.</p></li>
+      </ul>
       <div class="signatures" id="signatures">
-        <p class="eyebrow">Six to begin from</p>
-        <h2>Signatures</h2>
-        <p class="sub">Starting points, not finished products. Everything can change.</p>
+        <h2>Or start from one of these</h2>
         <div id="templates" class="watch-grid watch-grid--six"></div>
+        <div class="actions"><a class="btn" href="#inspiration" id="inspiration-all">See the gallery</a></div>
       </div>
-      <div class="signatures" id="home-inspiration">
-        <p class="eyebrow">The gallery</p>
-        <h2>Inspiration</h2>
-        <p class="sub">A gallery of very different watches; twelve are shown here. Tap any of them to open it in the studio and make it yours.</p>
-        <div id="inspiration-strip" class="watch-grid watch-grid--six"></div>
-        <div class="actions"><a class="btn line" href="#inspiration" id="inspiration-all">See the whole gallery</a></div>
-      </div>
+      <p class="home-foot"><a class="link" href="#makers">For watchmakers</a></p>
     </section>
 
     <section id="view-studio" class="studio" hidden>
       <aside class="dialogue" id="chat" aria-label="Conversation with your designer">
         <div class="chat-head">
-          <span class="eyebrow">Your designer</span>
+          <span class="chat-title">Chat</span>
           <div id="chat-grip" class="grip" role="separator" tabindex="0" aria-label="Resize the chat: drag, or use the arrow keys" title="Drag to resize the chat. Double-click to reset."></div>
-          <button type="button" class="quiet" id="chat-close" title="Hide the chat to give the watch the whole screen">Hide chat</button>
+          <button type="button" class="quiet" id="chat-close" >Hide</button>
         </div>
         <div id="log" class="log" aria-live="polite"></div>
         <div class="composer">
-          <p id="suggestions-label" class="composer-label">Tap an example, or write your own:</p>
           <div id="suggestions" class="chips"></div>
+          <button type="button" id="chat-peek" class="chat-peek" title="Open the conversation"></button>
           <form id="brief-form">
             <div id="photo-preview" class="photo-preview" hidden></div>
             <label id="photo-confirm" class="check photo-confirm" hidden><input type="checkbox" id="photo-ok">Inspiration only: no logos or copies, please.</label>
+            <p id="scope" class="scope" hidden></p>
             <div class="field">
               <textarea id="brief" rows="2" maxlength="600" aria-label="Your message to the designer" placeholder="Describe your watch…"></textarea>
               <button class="btn primary send" id="send" title="Send your message (or press Enter)">Send</button>
@@ -105,14 +73,15 @@
               <input type="file" id="photo-input" accept="image/jpeg,image/png,image/webp,image/gif" multiple hidden>
               <button type="button" class="quiet" id="restart" title="Clear this conversation and begin a new watch. Your earlier versions are kept.">Start over</button>
               <button type="button" class="quiet" id="stop" title="Stop this request. Your watch stays as it was." hidden>Stop</button>
-              <span class="composer-hint" aria-hidden="true">Enter to send</span>
             </div>
             <p id="photo-status" class="photo-status" role="status"></p>
           </form>
         </div>
       </aside>
-      <button type="button" id="chat-open" class="chat-open" title="Show the conversation again" hidden>Open chat</button>
+      <button type="button" id="chat-open" class="chat-open" hidden>Chat</button>
       <div id="canvas" class="canvas"></div>
+      <div id="part-panel" class="part-panel" role="dialog" hidden></div>
+      <div id="part-leader" class="leader" aria-hidden="true" hidden></div>
     </section>
 
     <section id="view-page" class="page" hidden></section>

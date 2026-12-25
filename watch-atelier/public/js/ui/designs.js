@@ -10,7 +10,7 @@ import * as studio from './studio.js';
 const view = { text: '', sort: 'new' }; // kept while the page is open, so a redraw does not lose the search
 
 export async function drawDesigns(ctx) {
-  const head = pageHead('Your catalogue', 'My designs', 'Every watch you design is kept here by itself. There is nothing to save. Open one to keep refining it, or finalise it to invite offers from watchmakers.').filter(Boolean);
+  const head = pageHead('', 'My designs', 'Every watch you design is kept here. Open one to change it or finalise it.').filter(Boolean);
   ctx.root.replaceChildren(...head, loading('Fetching your designs…'));
   try {
     let unsynced = null;

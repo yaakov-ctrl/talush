@@ -12,7 +12,7 @@ import { writeTerms, readTerms, offerFacts } from './orders.js';
 import { profileForm } from './auth.js';
 
 export function drawMakerWelcome(ctx) {
-  ctx.root.replaceChildren(...pageHead('For watchmakers', 'Commissions, ready to quote', 'Clients arrive with a buildable specification and a full watchmaker’s sheet. Send a sealed offer, talk privately, and move the piece through production. No payment is taken here.').filter(Boolean),
+  ctx.root.replaceChildren(...pageHead('For watchmakers', 'Commissions, ready to quote', 'Clients arrive with a checked, buildable specification. Send a sealed offer, talk privately, and move the piece through production. No payment is taken here.').filter(Boolean),
     el('div', { class: 'actions' },
       el('button', { type: 'button', class: 'btn primary', onclick: () => signIn('makers', 'maker') }, 'Watchmaker sign in'),
       el('button', { type: 'button', class: 'btn line', onclick: () => signIn('makers', 'maker', 'join') }, 'Join as a watchmaker')),
@@ -50,7 +50,7 @@ async function withList(ctx, head, retry, show) {
 }
 
 export function drawOpen(ctx) {
-  const head = pageHead('Watchmaker portal', 'Open commissions', 'Designs waiting for offers. Your offer is sealed: only the client sees it. Confirm every dimension against your own drawings before committing.').filter(Boolean);
+  const head = pageHead('Watchmaker portal', 'Open commissions', 'Designs waiting for offers. Only the client sees yours.').filter(Boolean);
   return withList(ctx, head, () => drawOpen(ctx), (list) => {
     const all = list.filter((r) => r.status === 'open');
     const results = el('div', { class: 'order-list' });
@@ -84,7 +84,7 @@ export function drawOpen(ctx) {
 }
 
 export function drawOrders(ctx) {
-  const head = pageHead('Watchmaker portal', 'My orders', 'Commissions you won, and offers still waiting for the client to decide.').filter(Boolean);
+  const head = pageHead('Watchmaker portal', 'My orders', 'Commissions you won, and offers still waiting.').filter(Boolean);
   return withList(ctx, head, () => drawOrders(ctx), (list) => {
     const won = list.filter((r) => r.status !== 'open' && r.myQuote && r.myQuote.id === r.acceptedQuoteId);
     const waiting = list.filter((r) => r.status === 'open' && r.myQuote);
@@ -178,7 +178,7 @@ export async function drawJob(ctx) {
       el('p', {}, 'The client chose another watchmaker for this commission. Your offer and the conversation are closed, and the client’s reference photo is no longer shown.'));
 
     ctx.root.replaceChildren(back(),
-      ...pageHead(`${r.client?.name ?? 'Client'} · commissioned ${date(r.createdAt)}`, r.title, r.notes ? `Client’s note: ${r.notes}` : null).filter(Boolean),
+      ...pageHead('', r.title, `${r.client?.name ?? 'Client'} · commissioned ${date(r.createdAt)}${r.notes ? `. Client’s note: ${r.notes}` : ''}`).filter(Boolean),
       won ? milestones(r.status, 'maker') : '',
       status,
       el('div', { class: 'sheet job-sheet' },

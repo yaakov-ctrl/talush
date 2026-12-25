@@ -39,7 +39,7 @@ function drawNav(view) {
   const links = user?.role === 'maker'
     ? [['makers', 'Commissions'], ['orders', 'My orders'], ['workshop', 'Workshop']]
     : user ? [['studio', 'Studio'], ['designs', 'My designs'], ['commissions', 'Commissions']]
-      : [['studio', 'Studio'], ['commissions', 'Commissions'], ['makers', 'For makers'], ['signin', 'Sign in']];
+      : [['studio', 'Studio'], ['inspiration', 'Gallery'], ['signin', 'Sign in']];
   $('nav').replaceChildren(...links.map(([hash, label]) => el('a', { href: `#${hash}`, class: hash === 'signin' ? 'nav-cta' : false, 'aria-current': (PARENT[view] ?? view) === hash ? 'page' : false }, label)),
     ...(user ? [el('a', { class: 'nav-user', href: '#signin', title: 'Your account and details', 'aria-current': view === 'signin' ? 'page' : false }, user.name), el('button', { type: 'button', class: 'quiet nav-signout', onclick: signOut }, 'Sign out')] : []));
 }
@@ -70,8 +70,8 @@ function drawNotice() {
   const api = session.api;
   let note = '';
   if (!api) note = 'Accounts are unavailable right now. You can still design.';
-  else if (api.mode === 'demo') note = 'Demo preview: accounts, commissions and messages stay in this browser and do not reach real makers or clients.';
-  else if (api.serverAi && !session.user) note = 'Sign in to design with Claude. While you are signed out, a simple offline sketch reader answers, and it cannot see photos.';
+  else if (api.mode === 'demo') note = 'Demo: everything stays in this browser.';
+  else if (api.serverAi && !session.user) note = 'Sign in for the full designer. Signed out, a simple offline reader answers.';
   $('notice').hidden = !note;
   $('notice').textContent = note;
 }
@@ -94,7 +94,6 @@ async function route() {
   drawNav(view);
   scrollTo(0, 0);
   if (view === 'studio') drawStudio();
-  if (view === 'home') drawTrait();
   if (!root.hidden) root.replaceChildren(loading());
 
   await refreshUser();
@@ -119,22 +118,14 @@ async function route() {
   page.draw(ctx);
 }
 
-// The trait: one hairline that underlines the sentence on the home page, travels, and rings the watch.
-// It is drawn from where those two actually sit, so it holds at every width; narrow screens keep the underline and the ring alone.
-function drawTrait() {
-  const hero = $('hero'), path = $('trait-path');
-  if ($('view-home').hidden) return;
-  const h = hero.getBoundingClientRect(), a = $('hero-brief').getBoundingClientRect(), m = $('medal').getBoundingClientRect();
-  const x0 = a.left - h.left, x1 = a.right - h.left, y = a.bottom - h.top;
-  const R = m.width / 2 + 22, cx = m.left - h.left + m.width / 2, cy = m.top - h.top + m.height / 2, left = cx - R;
-  const traced = matchMedia('(min-width: 988px)').matches && left - x1 > 24 && m.width > 0;
-  hero.classList.toggle('hero--traced', traced);
-  const n = (v) => v.toFixed(1);
-  path.setAttribute('d', traced ? `M${n(x0)} ${n(y)}H${n(x1)}C${n(x1 + (left - x1) * 0.8)} ${n(y)} ${n(left)} ${n(y - (y - cy) * 0.35)} ${n(left)} ${n(cy)}A${n(R)} ${n(R)} 0 0 1 ${n(cx + R)} ${n(cy)}A${n(R)} ${n(R)} 0 0 1 ${n(left)} ${n(cy)}` : '');
-}
-if (typeof ResizeObserver === 'function') new ResizeObserver(drawTrait).observe($('hero'));
-addEventListener('resize', drawTrait);
-document.fonts?.ready.then(drawTrait);
+// Light or dark: the device decides until the client does; the choice is remembered.
+$('theme-toggle').addEventListener('click', () => {
+  const root = document.documentElement;
+  const dark = root.dataset.theme ? root.dataset.theme === 'dark' : matchMedia('(prefers-color-scheme: dark)').matches;
+  root.dataset.theme = dark ? 'light' : 'dark';
+  storage.set('atelier.theme', root.dataset.theme);
+  if (!$('view-studio').hidden) drawStudio(); // drawings that borrow the page's colours follow
+});
 
 initStudio();
 addEventListener('hashchange', route);

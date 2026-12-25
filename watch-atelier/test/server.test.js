@@ -331,7 +331,7 @@ test('static files are served and the data folder is not reachable', async (t) =
   const { app, browser } = await start();
   t.after(() => app.close());
   const call = browser();
-  assert.match(String((await call('/')).data), /Atelier/);
+  assert.match(String((await call('/')).data), /<title>Trait\b/);
   assert.equal((await call('/js/api.js')).status, 200);
   assert.equal((await call('/..%2fserver.js')).status, 404);
   assert.equal((await call('/..%2fdata/db.json')).status, 404);

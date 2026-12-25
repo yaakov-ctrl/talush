@@ -22,8 +22,8 @@ const stops = (list) => list.map(([o, col, op]) => `<stop offset="${o}" stop-col
 const HANDS = { silver: '#dfe2e8', gold: '#d9b565', black: '#1d1d22', blued: '#27479c', white: '#f4f2ea' };
 const BEZEL_INK = { black: '#0e0f12', blue: '#13306a', green: '#0f4330' };
 const LUME = { none: null, c3: '#dcecc0', bgw9: '#d5f0f4' };
-const SANS = 'Jost, Futura, sans-serif';
-const SERIF = "'Cormorant Garamond', Garamond, serif";
+const SANS = "'Hanken Grotesk', Futura, sans-serif";
+const SERIF = 'Newsreader, Garamond, serif';
 const HEBREW_SERIF = "'Frank Ruhl Libre', 'David Libre', David, 'Times New Roman', serif";
 // by hour, twelve first
 const HEBREW = ['\u05d9\u05d1', '\u05d0', '\u05d1', '\u05d2', '\u05d3', '\u05d4', '\u05d5', '\u05d6', '\u05d7', '\u05d8', '\u05d9', '\u05d9\u05d0'];

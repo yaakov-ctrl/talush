@@ -1,9 +1,11 @@
 // Deep zoom for a watch picture: wheel and pinch towards the pointer, drag to pan, double-click, buttons, keys, full screen.
+// A plain click or tap (not a drag, not half of a double click) is reported to `onPick`, so parts of the drawing can be chosen.
 // A vector drawing is zoomed through its viewBox, so it is redrawn sharp at every scale; a photograph is scaled as a picture.
 import { el } from './dom.js';
 
 export const ZOOM_MIN = 1, ZOOM_MAX = 12, ZOOM_CLOSE = 2.5;
-const STEP = 1.5, PAN_STEP = 60;
+const STEP = 1.5, PAN_STEP = 60, FOCUS_MAX = 5;
+const CLICK_WAIT = 230, TAP_WAIT = 330; // how long a click waits to learn it is not a double click
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 
 /** A zoom level and position that outlives redraws: `k` times life size, `x`/`y` the picture's shift from centre as a share of the stage. */
@@ -20,15 +22,21 @@ export function refreshFull(key, content) {
 export function closeFull(key) {
   if (full && (!key || full.key === key)) full.dialog.close();
 }
+/** Bring a region of a vector drawing ([x0, y0, x1, y1] in its own units) to the middle, filling `fill` of the stage. */
+export function zoomToBox(state, box, fill = 0.6) {
+  for (const peer of peers.get(state) ?? []) if (peer.box.isConnected && peer.focus) return peer.focus(box, fill);
+  return false;
+}
 
 /**
  * Wrap a picture so it can be zoomed.
  * @param {Element} content an inline <svg> (or a box holding one), or an <img>
- * @param {{state:object, label:string, key?:string, again?:() => Element, inFull?:boolean, onChange?:() => void}} options
+ * @param {{state:object, label:string, key?:string, again?:() => Element, inFull?:boolean, onChange?:() => void, onPick?:(target:Element|null, at:{x:number, y:number, touch:boolean, soon:boolean}) => void}} options
+ *   `onPick` hears a plain click twice: at once with `soon: true` (to show what was hit), and again once it is certain no double click follows.
  *   `again` makes a fresh copy of the picture for the full-screen view; without it there is no full-screen button.
  * @returns {Element} the zoomable stage
  */
-export function zoomView(content, { state, label, key = label, again = null, inFull = false, onChange = null }) {
+export function zoomView(content, { state, label, key = label, again = null, inFull = false, onChange = null, onPick = null }) {
   const picture = content.matches?.('svg, img') ? content : content.querySelector('svg, img');
   const vector = picture?.tagName.toLowerCase() === 'svg';
   const base = vector ? (picture.getAttribute('viewBox') ?? '0 0 100 100').trim().split(/[\s,]+/).map(Number) : null;
@@ -78,6 +86,13 @@ export function zoomView(content, { state, label, key = label, again = null, inF
     set(k, (at[0] - (at[0] - state.x * W) * r) / W, (at[1] - (at[1] - state.y * H) * r) / H);
     return true;
   }
+  function focus([x0, y0, x1, y1], fill) {
+    if (!vector) return false;
+    const [W, H] = size(), [bx, by, bw, bh] = base, s0 = Math.min(W / bw, H / bh);
+    const k = clamp(fill * Math.min(W / ((x1 - x0) * s0), H / ((y1 - y0) * s0)), ZOOM_MIN, FOCUS_MAX), s = s0 * k;
+    set(k, -((x0 + x1) / 2 - (bx + bw / 2)) * s / W, -((y0 + y1) / 2 - (by + bh / 2)) * s / H);
+    return true;
+  }
   const fromCentre = (e) => { const r = pane.getBoundingClientRect(); return [e.clientX - r.left - r.width / 2, e.clientY - r.top - r.height / 2]; };
   const toggleClose = (at) => { if (state.k > 1.001) set(1, 0, 0); else zoomBy(ZOOM_CLOSE, at); };
 
@@ -91,12 +106,21 @@ export function zoomView(content, { state, label, key = label, again = null, inF
 
   // pointers: drag to pan when zoomed, two fingers to pinch, double tap for a close look
   const touches = new Map();
-  let pinch = 0, dragged = false, lastTap = null, lastPointer = 'mouse';
+  let pinch = 0, dragged = false, lastTap = null, lastPointer = 'mouse', downAt = null, picking = 0;
+  const pick = (e, wait) => {
+    if (!onPick) return;
+    const at = { x: e.clientX, y: e.clientY, touch: e.pointerType !== 'mouse' };
+    const target = () => document.elementFromPoint(at.x, at.y);
+    clearTimeout(picking);
+    onPick(target(), { ...at, soon: true });
+    picking = setTimeout(() => { if (box.isConnected) onPick(target(), { ...at, soon: false }); }, wait);
+  };
   pane.addEventListener('pointerdown', (e) => {
     if (e.pointerType === 'mouse' && e.button !== 0) return;
     touches.set(e.pointerId, [e.clientX, e.clientY]);
     lastPointer = e.pointerType;
     dragged = false;
+    downAt = [e.clientX, e.clientY];
     if (touches.size === 2) { const [a, b] = [...touches.values()]; pinch = Math.hypot(a[0] - b[0], a[1] - b[1]); }
     if (state.k > 1.001 || touches.size === 2) { try { pane.setPointerCapture(e.pointerId); } catch { /* gone */ } }
     if (state.k > 1.001) box.classList.add('zoom--dragging');
@@ -105,6 +129,7 @@ export function zoomView(content, { state, label, key = label, again = null, inF
     const was = touches.get(e.pointerId);
     if (!was) return;
     touches.set(e.pointerId, [e.clientX, e.clientY]);
+    if (downAt && Math.hypot(e.clientX - downAt[0], e.clientY - downAt[1]) > 6) dragged = true; // a drag is never a click, zoomed or not
     const [W, H] = size();
     if (touches.size === 2 && pinch) {
       const [a, b] = [...touches.values()], dist = Math.hypot(a[0] - b[0], a[1] - b[1]);
@@ -121,13 +146,14 @@ export function zoomView(content, { state, label, key = label, again = null, inF
     if (!touches.delete(e.pointerId)) return;
     if (touches.size < 2) pinch = 0;
     if (!touches.size) box.classList.remove('zoom--dragging');
-    if (e.type !== 'pointerup' || e.pointerType === 'mouse' || dragged || touches.size) return;
+    if (e.type !== 'pointerup' || dragged || touches.size) return;
+    if (e.pointerType === 'mouse') return pick(e, CLICK_WAIT);
     const now = [e.clientX, e.clientY, e.timeStamp];
-    if (lastTap && now[2] - lastTap[2] < 320 && Math.hypot(now[0] - lastTap[0], now[1] - lastTap[1]) < 30) { lastTap = null; toggleClose(fromCentre(e)); } else lastTap = now;
+    if (lastTap && now[2] - lastTap[2] < 320 && Math.hypot(now[0] - lastTap[0], now[1] - lastTap[1]) < 30) { lastTap = null; clearTimeout(picking); toggleClose(fromCentre(e)); } else { lastTap = now; pick(e, TAP_WAIT); }
   };
   pane.addEventListener('pointerup', lift);
   pane.addEventListener('pointercancel', lift);
-  pane.addEventListener('dblclick', (e) => { if (e.detail && !dragged && lastPointer === 'mouse') { e.preventDefault(); toggleClose(fromCentre(e)); } });
+  pane.addEventListener('dblclick', (e) => { if (e.detail && !dragged && lastPointer === 'mouse') { e.preventDefault(); clearTimeout(picking); toggleClose(fromCentre(e)); } });
   box.addEventListener('mousedown', (e) => { if (e.detail > 1) e.preventDefault(); }); // a double click must not select the page's text
 
   box.addEventListener('keydown', (e) => {
@@ -158,6 +184,7 @@ export function zoomView(content, { state, label, key = label, again = null, inF
   }
 
   apply.box = box;
+  apply.focus = focus;
   if (!peers.has(state)) peers.set(state, new Set());
   peers.get(state).add(apply);
   if (typeof ResizeObserver === 'function') new ResizeObserver(apply).observe(pane);

@@ -22,8 +22,8 @@ const noise = (seed) => () => (seed = (seed * 48271) % 2147483647) / 2147483647;
 const clock = (r, deg) => [r * Math.sin(rad(deg)), r * Math.cos(rad(deg))];
 const lumaOf = (hex) => { const n = parseInt(hex.slice(1), 16); return (0.299 * (n >> 16) + 0.587 * ((n >> 8) & 255) + 0.114 * (n & 255)) / 255; };
 const mixHex = (a, b, t) => `#${new Color(a).lerp(new Color(b), clamp(t, 0, 1)).getHexString()}`;
-const SANS = 'Jost, Futura, "Century Gothic", sans-serif';
-const SERIF = '"Cormorant Garamond", "EB Garamond", Garamond, "Times New Roman", serif';
+const SANS = '"Hanken Grotesk", Futura, "Century Gothic", sans-serif';
+const SERIF = 'Newsreader, Garamond, "Times New Roman", serif';
 
 let supported = null;
 export function support() {
@@ -3118,9 +3118,10 @@ function createStage(target, { shadow = true } = {}) {
 
 const fontsReady = () => {
   if (!document.fonts?.load) return Promise.resolve();
-  const loads = Promise.all([document.fonts.load('700 40px "Cormorant Garamond"'), document.fonts.load('500 40px Jost')]).catch(() => {});
+  const loads = Promise.all([document.fonts.load('700 40px Newsreader'), document.fonts.load('500 40px "Hanken Grotesk"'), document.fonts.load('700 40px "Frank Ruhl Libre"', '\u05d0')]).catch(() => {});
   return Promise.race([loads, new Promise((done) => setTimeout(done, 1200))]);
 };
+const fontsPrinted = () => document.fonts.check('700 40px Newsreader') && document.fonts.check('500 40px "Hanken Grotesk"') && document.fonts.check('700 40px "Frank Ruhl Libre"', '\u05d0');
 const clearGlyphs = () => { for (const k of cache.keys()) if (String(k).startsWith('glyph-')) cache.delete(k); };
 const fallbackMarkup = (design) => renderTop(design);
 const fallbackUrl = (design) => `data:image/svg+xml;charset=utf-8,${encodeURIComponent(fallbackMarkup(design))}`;
@@ -3298,9 +3299,9 @@ export function mountWatch(container, design, { interactive = true, autoRotate =
   stage.render(still() ? null : 0);
   raf = requestAnimationFrame(frame);
   // print again once the page's typefaces have arrived
-  const unloaded = document.fonts && !document.fonts.check('700 40px "Cormorant Garamond"');
+  const unloaded = document.fonts && !fontsPrinted();
   const ready = fontsReady().then(() => {
-    if (!disposed && !lost && unloaded && document.fonts.check('700 40px "Cormorant Garamond"')) { clearGlyphs(); build(); }
+    if (!disposed && !lost && unloaded && fontsPrinted()) { clearGlyphs(); build(); }
   });
 
   return {

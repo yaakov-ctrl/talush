@@ -1,5 +1,7 @@
-/* Trait's three typefaces, self-hosted (the site's content policy allows no other origin). Licences: OFL.txt beside this file. */
+/* Trait's three typefaces and the Hebrew serif for dial numerals, self-hosted (the site's content policy allows no other origin). Licences: OFL.txt beside this file. */
 @font-face { font-family: 'Newsreader'; font-style: normal; font-weight: 200 800; font-display: swap; src: url(newsreader-normal-200-800.woff2) format('woff2'); }
 @font-face { font-family: 'Newsreader'; font-style: italic; font-weight: 200 800; font-display: swap; src: url(newsreader-italic-200-800.woff2) format('woff2'); }
 @font-face { font-family: 'Hanken Grotesk'; font-style: normal; font-weight: 100 900; font-display: swap; src: url(hanken-normal-100-900.woff2) format('woff2'); }
 @font-face { font-family: 'DM Mono'; font-style: normal; font-weight: 400; font-display: swap; src: url(dmmono-normal-400.woff2) format('woff2'); }
+/* Hebrew hour letters on a dial (Aleph to Yod-Bet); fetched only when a watch shows them. */
+@font-face { font-family: 'Frank Ruhl Libre'; font-style: normal; font-weight: 300 900; font-display: swap; src: url(frankruhllibre-hebrew-300-900.woff2) format('woff2'); unicode-range: U+0307-0308, U+0590-05FF, U+200C-2010, U+20AA, U+25CC, U+FB1D-FB4F; }
