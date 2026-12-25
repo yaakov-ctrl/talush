@@ -115,30 +115,38 @@ test('every free colour is drawn in 2D and carried by the 3D model', () => {
 
 // ---------- 3. figures ----------
 test('owner: "I want the numbers to be lions" puts lions at the hours; "a drawing of a lion that fits the overall watch" engraves one across the dial; never a stand-in', () => {
-  const say = talk(std), a = say('I want the numbers to be lions');
+  // drawings: the sentence makes candidates and changes nothing; the choice places exactly that one
+  const say = talk(std), asked = say('I want the numbers to be lions');
+  assert.equal(asked.ask.kind, 'drawing');
+  assert.equal(asked.now.details, std.details, 'nothing is placed before a drawing is chosen');
+  assert.doesNotMatch(asked.message, /\bDone\b/);
+  assert.ok(asked.options.length >= 4 && asked.options.every((o) => readDetails(o.design.details).some((q) => q.kind === 'figure')));
+  const a = say('use the first one');
   const m = readDetails(a.now.details)[0];
   assert.deepEqual([m.kind, m.host, m.figure, m.where], ['figure', 'markers', 'lion', 'all']);
-  assert.match(a.message, /^Done: lions as the hour markers/);
+  assert.match(a.message, /^Placed\. Lion: at every hour, [\d.]+ mm tall, applied in relief\./);
   const hours = derive(a.now).details[0].items.length;
   assert.ok(hours >= 10, 'a lion at every hour that is free');
   assert.equal((renderTop(a.now).match(/data-detail="0"/g) ?? []).length >= 1, true);
   assert.ok(model(a.now).details.includes('dial'), 'the lions are painted on the 3D dial');
-  const b = say('I want the dial to have a drawing of a lion that fits the overall watch');
+  assert.equal(say('I want the dial to have a drawing of a lion that fits the overall watch').ask.kind, 'drawing');
+  const b = say('the first one');
   const big = derive(b.now).details.find((p) => p.host === 'dial');
   assert.equal(big.figure, 'lion');
   assert.ok(big.sizeMm > 18, `across the whole dial: ${big.sizeMm} mm`);
-  assert.match(b.message, /^Done: a lion on the dial, engraved, [\d.]+ mm tall\./);
+  assert.match(b.message, /^Placed\. Lion: across the whole dial, tone on tone, under the hands, [\d.]+ mm tall, engraved/);
   for (const r of [a, b]) { assert.doesNotMatch(r.message, NOTE_ONLY); assert.doesNotMatch(JSON.stringify(readDetails(r.now.details)), /"figure":"crown"/); }
   assert.ok(FIGURE_IDS.length >= 30, 'a library of thirty figures');
   // other places: the back, the bezel, the rotor
-  const back = talk(std)('engrave an eagle on the back');
+  const sayBack = talk(std); sayBack('engrave an eagle on the back');
+  const back = sayBack('1');
   assert.equal(readDetails(back.now.details)[0].host, 'back');
   assert.match(renderBack(back.now), /data-detail="0"/);
   assert.ok(model(back.now).details.includes('back'));
   // a subject the library does not hold is said, never swapped in silence
   const odd = talk(std)('a drawing of a platypus on the dial');
   assert.match(odd.message, /Personalise|upload/i);
-  assert.match(renderTop(odd.now), /data-detail/);
+  assert.doesNotMatch(odd.message, /^Done/);
 });
 
 test('a figure drawn by the model is path data and nothing else, checked by the server filter and by the engine', () => {
@@ -257,7 +265,7 @@ test('each free-design element drawn in 2D has its counterpart on the 3D model',
 // ---------- 7. chat quality ----------
 test('chat: never a note in place of a drawing, no unrelated lines, at most three sentences, and never a state the watch does not have', () => {
   const say = talk(std);
-  const turns = ['The side, I want white stuff, like white teeth', 'purple hands', 'I want the numbers to be lions', 'a red crown', 'no numbers at all', 'glow in the dark', 'thicker strap', 'match the strap to the dial', 'without a date window'].map((b) => [b, say(b)]);
+  const turns = ['The side, I want white stuff, like white teeth', 'purple hands', 'a red crown', 'no numbers at all', 'glow in the dark', 'thicker strap', 'match the strap to the dial', 'without a date window'].map((b) => [b, say(b)]);
   for (const [brief, r] of turns) {
     assert.equal(r.inPlace, true, brief);
     assert.match(r.message, /^Done: /, brief);
@@ -285,7 +293,9 @@ test('chat: never a note in place of a drawing, no unrelated lines, at most thre
   assert.deepEqual(hate.options[0].design, std);
   // their own picture: a figure holds its place, the reply says so and offers the upload
   const own = talk(std)('Put my daughter’s drawing of a bird on the dial');
-  assert.match(own.message, /holds its place.*upload yours in Personalise/);
+  assert.match(own.message, /cannot see your own picture.*upload/i);
+  assert.equal(own.ask.kind, 'drawing');
+  assert.deepEqual(own.now, std, 'the watch waits for the choice');
   // a metal bracelet has no leather colour: the wish is answered, and the way to it is drawn at the side
   const steel = normalize({ ...std, strap: 'bracelet' });
   const strap = sketch({ brief: 'an orange strap', current: steel });
@@ -338,7 +348,9 @@ test('ideas: three different concepts made from the client’s own watch, each f
   for (const o of bolder.options.slice(1)) assert.notEqual(renderTop(o.design), renderTop(held), o.name);
   const zombie = talk()('a zombie watch');
   assert.match(zombie.message, /zombie/i);
-  assert.ok(readDetails(zombie.now.details).some((m) => m.figure === 'skull'));
+  // the skull of a zombie watch is a drawing too: it is chosen first, never placed straight from the sentence
+  assert.ok(!readDetails(zombie.now.details).some((m) => m.kind === 'figure'));
+  assert.match(zombie.message, /skull is not on the watch yet/);
 });
 
 // ---------- old designs ----------

@@ -9,8 +9,11 @@ import * as G from './guide.js';
 import { askKnock, settleOthers, answerKnock, knockWish } from './knockon.js'; // knock-on effects: what a change does to the parts around it
 import { KNOWHOW } from './knowhow.js';
 import { flexWish, flexAnswer, tidyWords, unreadWords, customFor, maskSpoken } from './flex.js'; // free design: any colour on any part, inlays, stones, figures, printed texts
+import { plainWish, followUp, lastOf, physicsNo, unclear, plainAnswer, currencyIn, nextSteps, stripScript, hasScript } from './plain.js'; // plain words: everyday requests, follow-ups, unclear messages, next steps
 import { FLEX_LABELS, flexValue, detailsDiff, TINT_FIELDS, TEXT_IDS, FIGURE_IDS, readDetails, writeDetails, readTexts, writeTexts } from './details.js';
 import { cleanPath } from './figures.js';
+import { coloursIn as figureColour } from './colours.js';
+import { confirmDrawings, drawingTurn, offer as offerDrawings, figureEdit, applyFigureEdit, bareSubject, placeHints } from './drawings.js'; // drawings: candidates first, placed only when one is chosen
 import { ideasFor, subtleIdeas, splash, flairOf, seedOf } from './ideas.js'; // ideas made from the client's own watch and words
 import { PART_KEYS as DRAWN_PARTS, partFields as drawnFields } from './render.js';
 // buckle and clasp: on screen the buckle is a part of its own; in the spoken build it is decided with the strap, so the build keeps its nine steps
@@ -156,6 +159,7 @@ export function instructions() {
       stripe (dial, strap), sector (dial, bezel: a colour field from angle "from" to "to", clockwise from 12), text (dial, back: a short printed word), and custom (any host): "text" names an element nothing else can draw; it is DRAWN as a labelled outline where it goes and written for the watchmaker.
   (c) The printed lines in "texts": dialMovement (AUTOMATIC, QUARTZ...), dialWater (100 M...), backMetal, backWater, backCalibre. "" removes a line, other words replace it, "keep" leaves it. "Remove the quartz and the 100 m" removes dialMovement and dialWater and changes NOTHING about the movement or the seals; a mis-heard word ("Honda m") means the nearest line on this watch.
 - Honesty about the drawing. Never write "Done" or "now on" for anything the drawing does not show. Only when none of the structures above can draw a wish, not even a custom detail, is it kept as a note (customWork); then your FIRST sentence is: "I can note this for the watchmaker, but the drawing cannot show it yet", and you offer the nearest thing that can be drawn.
+- Drawings are chosen before they are placed: the page shows the client several candidate drawings and places one only when it is picked, so never write that a new drawing is "done". For a subject in the figure list ALWAYS use that figure id (a lion, a lion's face or head, a roaring lion, a wolf, an eagle, a star: never "custom" art for these). Only for a subject the list lacks, draw it yourself: give up to three options, each with a different "custom" drawing made of a few large closed solid shapes that fill the square (no thin lines, no ring of small loops, under 120 points); a drawing that is not clearly the subject is worse than none. Never describe features of a drawing (a mane, a nose, a brow): say only which drawing, where, how big and how made.
 - "customWork" is only for what truly has no catalog value (a tourbillon, a perpetual calendar, a script or material the catalog lacks, a size outside the range; the client's own artwork is a figure or an upload, never a note). Then draw the nearest catalog value, write the exact wish completely into "customWork", and say in one sentence what the drawing shows meanwhile and that the watchmaker confirms and prices the rest. Keep earlier customWork unless the client changes it.
 - Every choice below is a real catalog field, never customWork: accuracy (delivered, regulated, chronometer: Swiss movements only), movementDecor, a moon phase (caliber sellita-sw280-1), a power-reserve gauge (miyota-9130), a self-winding chronograph (sellita-sw500-1), a light-powered movement (epson-vs42), 14K gold and hardened steel cases, the rose-tone coating (pvd-rose), bezelInsert and bezelClicks, emerald, gemGrade and gemCertificate, a gradient (fumé) dial, a sandwich dial layout, datePosition and dateDisc, markerMake (applied or printed), lume cream, lumeGrade, lumeDial, handLume, painted blue hands, crownGuards, a crown at 9 for the right wrist, silicone and canvas straps, clasp, braceletLinks, braceletFix, braceletTaper, strapBars, leatherGrade, strapLining, strapMake, hallmark, assembly and the origin of the case, dial, hands and strap, and thicknessTarget (a limit in mm; 0 means none). The buckle or clasp is a part of its own with its own fields: clasp (its type), buckleShape (classic rounded, square, tang tapered), buckleMetal (match follows the case; or steel, titanium, a gold, platinum, bronze, dlc-black, pvd-gold, pvd-rose) and buckleFinish; \"make the buckle steel\" changes buckleMetal and never caseMaterial. strapTaper says how much a strap narrows toward the buckle, whose width follows it. A German movement is the one thing that stays custom work.
 - Origin words are regulated. Say "Swiss made" or "Made in Germany" only when facts.originLabel says the watch may; otherwise state what facts.originLabel says is missing. Accuracy, origin, hallmark, stone grade and papers cannot be seen on a watch: state them as facts, never as something the drawing shows. For a choice listed in facts.notShownInTheDrawingYet, say that the drawing does not show it yet.
@@ -266,6 +270,7 @@ export function truthful(out, base) {
       // only the mark changed: two short sentences, where it is and where to look. Everything else waits in `detail`.
       const rest = [marks[at].notes.join(' '), out.detail || out.message].filter(Boolean).join('\n\n');
       out.message = changed.includes('customWork') && b.customWork.length < a.customWork.length ? `${where.replace(/ Look at [^.]*\.$/, '')} ${NOT_DRAWN.replace('this', 'the rest')}.` : where;
+      if (out.ownLead && !out.message.includes(out.ownLead)) out.message = `${out.ownLead} ${out.message}`; // why it is not where or how it was asked (personal.js), said before where it is
       out.detail = rest;
       const next = markAlternates(marks[at], { skel: a.dialFinish === 'skeleton' });
       if (next.length) out.suggestions = next;
@@ -273,7 +278,7 @@ export function truthful(out, base) {
     }
     const lead = `${where}${at >= 0 && marks[at].notes.length ? ` ${marks[at].notes.join(' ')}` : ''}`;
     // only the words on the back changed: where they are and where to look, and nothing else; the field-by-field list waits under Details
-    if (at < 0 && changed.every((k) => PERSONAL_FIELDS.includes(k) || k === 'customWork')) { out.detail = out.detail || out.message; out.message = lead; return out; }
+    if (at < 0 && changed.every((k) => PERSONAL_FIELDS.includes(k) || k === 'customWork')) { out.detail = out.detail || out.message; out.message = out.ownLead && !lead.includes(out.ownLead) ? `${out.ownLead} ${lead}` : lead; return out; }
     out.message = out.detail ? `${lead} ${out.message}` : `${lead}\n\n${out.message}`;
     threeAtMost(out);
   }
@@ -810,7 +815,7 @@ const MOODS = [
   [/\bwarm(?!er\b)|\bwarmer,? (and )?more vintage/, { handColor: 'gold', markerColor: 'gilt' }], [/\barchitectur/, { caseShape: 'square', markers: 'batons' }], [/\bdeeper\b.*\b(dial|colou?r)/, { dialColor: '#101a33', dialFinish: 'sunburst' }],
   [/\b(div(e|er|ing)|ocean|sea|swim)/, PRESETS.dive.patch, 'dive'], [/\b(dress|elegant|formal|wedding|evening)/, modest(PRESETS.dress.patch), 'dress'],
   [/\b(field|military|expedition|hik|outdoor)/, PRESETS.field.patch, 'field'], [/\b(gmt|travel|time ?zone|pilot)/, PRESETS.travel.patch, 'travel'],
-  [/\b(chrono(?!met)|racing|motorsport)/, PRESETS.chrono.patch, 'chrono'], [/\b(deco|gatsby|1920|tank)/, modest(PRESETS.salon.patch), 'salon'],
+  [/\b(chrono(?!met)|racing|motorsport)/, PRESETS.chrono.patch, 'chrono'], [/\b(deco\b|gatsby|1920|tank\b)/, modest(PRESETS.salon.patch), 'salon'],
 ];
 // What the client names outright overrides everything else.
 const RULES = [
@@ -1011,7 +1016,7 @@ const WORLDS = {
   chrono: ['observatory', 'nocturne'], deco: ['salon', 'engraver'], jewel: ['jewel', 'garden'], minimal: ['pure', 'observatory'], vintage: ['engraver', 'observatory'],
   avant: ['nocturne', 'jewel'], everyday: ['engraver', 'nocturne'],
 };
-const KINDS = [['deco', /deco|gatsby|1920|\btank\b/], ['jewel', /jewel|diamond|\bgems?\b|cocktail/], ['minimal', /minimal|simple|clean|quiet|bauhaus/], ['vintage', /vintage|retro|heritage|classic/], ['avant', /avant|futur|architect|bold|brutal/],
+const KINDS = [['deco', /\bdeco\b|gatsby|1920|\btank\b/], ['jewel', /jewel|diamond|\bgems?\b|cocktail/], ['minimal', /minimal|simple|clean|quiet|bauhaus/], ['vintage', /vintage|retro|heritage|classic/], ['avant', /avant|futur|architect|bold|brutal/],
   ['dive', /\bdiv(e|er|ing)\b|ocean|\bsea\b|swim/], ['chrono', /chrono|racing|motorsport/], ['travel', /\bgmt\b|travel|time ?zone|pilot|aviat/], ['field', /field|military|expedition|hik|outdoor/], ['dress', /dress|elegant|formal|wedding|evening/]];
 
 const BRIDGE_WORDS = [[/\brose/, 'rose'], [/\b(gilt|gold(en)?)\b(?![ -]?(case|watch))/, 'gilt'], [/\bblack/, 'black'], [/\bblue (bridges?|skeleton|movement)/, 'blue'], [/\brhodium|\bsilver/, 'rhodium']];
@@ -1198,7 +1203,7 @@ function iterate({ words, asked, base, kind, lead, checked, slim, alone = false,
     return `${fieldName(k).charAt(0).toUpperCase()}${fieldName(k).slice(1)} could not become ${valueName(k, asked[k])}: ${issue?.message ?? 'it does not fit this watch.'}`;
   });
   // "already" is only said about a value that was checked against the watch, and names it
-  const have = Object.keys(asked).filter((k) => !['details', 'texts', 'customWork', 'marks', 'wrist'].includes(k) && asked[k] === base[k] && !silent(k, base)).slice(0, 3).map((k) => `the ${fieldName(k)} is already ${valueName(k, base[k])}`);
+  const have = Object.keys(asked).filter((k) => !['details', 'texts', 'customWork', 'marks', 'wrist'].includes(k) && asked[k] === base[k] && !silent(k, base)).slice(0, 3).map((k) => `the ${fieldName(k)} ${/s$/.test(fieldName(k)) && !/glass|lens/.test(fieldName(k)) ? 'are' : 'is'} already ${String(valueName(k, base[k])).replace(/^as the catalogue has it$/, 'in the standard colour')}`);
   const already = have.length ? `Nothing changed: ${have.join(', ')}.` : shorts.length ? 'Nothing changed on your watch.' : 'Nothing changed: I found nothing in those words to change on your watch.';
   const applied = describeChanges(mine) || (kept.length ? 'Nothing changed: the part you asked about is locked.' : askedKeys.length ? 'Nothing could change as asked.' : already);
   const before = derive(base), after = derive(made);
@@ -1252,6 +1257,22 @@ function iterate({ words, asked, base, kind, lead, checked, slim, alone = false,
 }
 
 const G_DEFAULT_WRIST = normalize().wrist;
+/**
+ * What cannot be built is said first, with its reason, before anything that was drawn in its place: never "Done" over a refusal.
+ * Custom work (possible, but beyond the ready parts) is named as such and as a limit of the drawing, not of watchmaking.
+ */
+function verdictFirst(out, items, base) {
+  const no = items.find((i) => i.verdict === 'not possible'), custom = items.find((i) => i.verdict === 'custom work');
+  const it = no ?? custom;
+  if (!it || !out.short || out.kept) return out;
+  const changed = out.options[0] && base && !G.sameDesign(out.options[0].design, base);
+  const drawn = changed ? String(out.options[0].story ?? '').replace(/[.]$/, '') : '';
+  const first = no ? `${it.asked} cannot be built: ${it.why}` : `${it.asked} is custom work: ${/^A specialist/.test(it.why) ? 'a specialist watchmaker can make it, but it is not one of the ready parts this drawing knows (a limit of the drawing, not of watchmaking).' : it.why}`;
+  const second = no ? `The closest that works${changed ? ' is now drawn' : ''}: ${String(it.instead).replace(/^It is written[^.]*\.\s*/, '').replace(/^Meanwhile the drawing shows: /, '')}` : `It is written into your specification for the watchmaker${changed && drawn && !/^Watchmaker/.test(drawn) ? `; drawn now: ${drawn.charAt(0).toLowerCase()}${drawn.slice(1)}` : '; the drawing itself is unchanged'}.`;
+  const short = [first, second];
+  short.firm = true;
+  return { ...out, short };
+}
 const PURPOSE_NEEDS = {
   dive: ['purpose', 'waterResistance', 'crown', 'bezel', 'bezelColor', 'lume'], dress: ['purpose', 'bezel', 'caseFinish'], field: ['purpose', 'markers', 'lume', 'caseFinish'],
   travel: ['purpose', 'caliber', 'bezel', 'bezelColor', 'dateWindow'], chrono: ['purpose', 'caliber', 'bezel', 'bezelColor', 'dateWindow'], salon: ['caseShape', 'markers'],
@@ -1273,8 +1294,13 @@ function optionFor(name, concept, design, base, more = {}) {
 /** What this turn starts from: the words, the watch, and what the conversation has established. */
 function open({ brief, current, history, state }) {
   const tidy = tidyWords(brief); // dictation slips, common misspellings and simple Hebrew are put right before anything reads the words
-  const words = tidy.words.toLowerCase().trim();
+  let words = tidy.words.toLowerCase().trim();
   const st = G.recall({ state, history, fresh: !current, keys: PART_KEYS });
+  // plain words: a short reply that only makes sense after the turn before it ("more", "no, silver", "not that, the hands", "yes") becomes the sentence it stands for
+  const prevAsk = st.ask ?? null; // drawings: the candidates that wait for a choice
+  const follow = prevAsk?.kind === 'drawing' ? null : followUp(words, st, current ? normalize(current) : null);
+  st.ask = null;
+  if (follow?.words != null) words = follow.words;
   const told = G.readBudget(words), wristTold = G.readWrist(words);
   if (told) st.budget = G.mergeBudget(st.budget, told);
   // On a blank page "something cheaper" or "more premium" can only mean a level.
@@ -1282,7 +1308,7 @@ function open({ brief, current, history, state }) {
   else if (!current && G.DIRECTION.up.test(words)) st.budget = G.mergeBudget(st.budget, { level: 3 });
   if (wristTold) st.wrist = wristTold.cm;
   else if (!st.wrist && current && normalize(current).wrist !== G_DEFAULT_WRIST) st.wrist = normalize(current).wrist;
-  return { words, st, told, wristTold, currency: st.budget?.currency, base: current ? normalize(current) : null, tidied: tidy.fixed.length ? tidy : null };
+  return { prevAsk, words, st, told, wristTold, currency: st.budget?.currency, base: current ? normalize(current) : null, tidied: follow?.words != null ? { words: follow.words, fixed: tidy.fixed } : tidy.fixed.length ? tidy : null, follow };
 }
 
 /** The build, one component a turn. Engine-made in every mode, so the offline reader and Claude give the same steps. Null when the words are not about the build. */
@@ -1560,23 +1586,89 @@ export function guidedReply({ brief, current, history, state }) {
   return out ? close(out, ctx) : null;
 }
 
+/**
+ * The offline reader. Drawings: a sentence never puts a new drawing on the watch; it makes candidates, and the client's
+ * next words (or a tap on a card) choose one.
+ */
 export function sketch(request) {
+  const out = sketchRead(request), current = request.current ?? null;
+  const st = out.state && typeof out.state === 'object' ? out.state : null;
+  if (out.ask?.kind === 'drawing' || out.placed || out.cleared) return out; // already a drawing turn
+  const said = tidyWords(request.brief).words;
+  let c = confirmDrawings(out, current, said);
+  const noted = () => { const a = normalize(out.options[0].design), b = normalize(current); const ch = Object.keys(a).filter((k) => JSON.stringify(a[k]) !== JSON.stringify(b[k])); return ch.length > 0 && !out.kept && ch.every((k) => k === 'customWork' || (k === 'details' && readDetails(a.details).filter((m) => m.kind !== 'custom').length === readDetails(b.details).filter((m) => m.kind !== 'custom').length)); };
+  if (c === out && current && !out.ask && !isQuestion(said.toLowerCase()) && (!(out.options ?? []).length || (out.inPlace && out.options[0]?.design && noted()))) {
+    // a sentence that only names a subject ("lion face", "a wolf howling at the moon"), or puts one the library lacks on a part ("a tiger on the dial"), asks for a drawing of it
+    const low = said.toLowerCase(), on = low.match(/\bon (?:the |my )?(dial|face|back|case ?back|bezel|rotor)\b/);
+    const fig = bareSubject(said) ?? (on && !/["“”]/.test(said) ? bareSubject(low.replace(on[0], ' ').replace(/\b(add|put|place|draw|engrave|paint|print|i want|i would like|i.d like|please|can you|give me|with)\b/g, ' ').replace(/\s+/g, ' ').trim()) : null);
+    if (fig) {
+      const host = on ? (/back/.test(on[1]) ? 'back' : /bezel/.test(on[1]) ? 'bezel' : /rotor/.test(on[1]) ? 'rotor' : 'dial') : 'dial';
+      const was = readDetails(normalize(current).details).find((m) => m.kind === 'figure' && m.host === host);
+      const seed = { kind: 'figure', host, figure: fig.id, subject: '', technique: was?.technique ?? (host === 'dial' ? 'applied' : 'engraved'), treatment: was?.treatment ?? 'relief', colour: was?.colour ?? '' };
+      c = offerDrawings({ seed, rest: normalize(current), current: normalize(current), words: said, inexact: fig.exact ? false : fig.said, ...placeHints(said) });
+      if (!c.options.length) c = out;
+    }
+  }
+  if (c === out) return out;
+  const state = { ...(st ?? {}), ...(c.ask && { ask: c.ask }), ...(c.waiting && { waiting: c.waiting }) };
+  if (!request.state && !Array.isArray(request.history)) G.remember(state);
+  return c.waiting ? { ...c, state } : threeAtMost({ ...c, state });
+}
+function sketchRead(request) {
   const { brief, current, history, state } = request;
   const ctx = { ...open(request), passed: Boolean(state) || Array.isArray(history) };
   const { words, base, st } = ctx;
+  // drawings: the words answer the candidates that wait ("the second one", "more options", "different style")
+  {
+    const waiting = st.waiting; const wantsShown = waiting && base && /\b(show|see|choose|pick|options?|drawings?)\b/.test(words) && words.split(/\s+/).length <= 8;
+    let turn = ctx.prevAsk?.kind === 'drawing' && base ? drawingTurn(words, ctx.prevAsk, base) : null;
+    if (!turn && wantsShown) turn = offerDrawings({ seed: waiting.seed, rest: base, current: base, words: waiting.words, inexact: waiting.inexact ?? false });
+    if (turn) {
+      st.ask = turn.ask ?? null; if (wantsShown || turn.placed) delete st.waiting;
+      if (turn.placed) st.last = { kind: 'drawing' };
+      const first = turn.options?.[0];
+      if (first && turn.inPlace) first.changes = changesBetween(base, first.design, ['details'], []);
+      for (const o of turn.options ?? []) { o.estimate = G.priced(G.estimate(o.design), ctx.currency); o.fit = G.fitOf(o.design); }
+      const out = { ...turn, suggestions: (turn.suggestions ?? []).slice(0, 4), ...G.echo(st) };
+      if (!ctx.passed) G.remember(st);
+      return out;
+    }
+    // a drawing already placed is changed directly: bigger, moved, another technique or colour, removed
+    const fe = base && !isQuestion(words) ? figureEdit(words, base, { recent: st.last?.kind === 'drawing' }) : null;
+    const edited = fe?.edit ? applyFigureEdit(base, fe.edit, /\brose[- ]gold\b/.test(words) ? '#b76e79' : figureColour(words)[0]?.hex ?? '') : fe;
+    if (edited) {
+      st.last = { kind: 'drawing' };
+      const o = edited.same ? [] : [{ name: 'Your watch, revised', story: '', design: edited.design, adjusted: edited.adjusted ?? [], why: [edited.message], changes: changesBetween(base, edited.design, ['details'], []), estimate: G.priced(G.estimate(edited.design), ctx.currency), fit: G.fitOf(edited.design) }];
+      const out = { message: edited.message, options: o, ...(o.length && { inPlace: true, applied: edited.message }), suggestions: edited.removed ? ['Undo', 'Show me other drawings'] : ['Move it lower', 'Engraved instead', 'Across the whole dial'], ...G.echo(st) };
+      if (!ctx.passed) G.remember(st);
+      return out;
+    }
+  }
   if (undoReply(brief, base)) return read(request, ctx);
   const answered = answerKnock(ctx, KT); // knock-on effects: the answer to an open question, or to last turn's one suggestion
   if (answered) return close(answered, ctx);
+  if (ctx.follow?.say) return close({ message: ctx.follow.say, options: [], suggestions: [] }, ctx);
+  // plain words: what physics refuses is refused first, with its reason and the nearest thing that can be built
+  const never = isQuestion(words) ? null : physicsNo(words, base);
+  if (never) return close({ message: never.message, options: [], suggestions: never.suggestions ?? [], feasibility: [{ asked: String(brief ?? '').trim().slice(0, 80), verdict: 'not possible', why: never.message.split(/(?<=[.])\s/)[0], instead: never.message.split(/(?<=[.])\s/).slice(1, 2).join(' ') }] }, ctx);
+  if (currencyIn(words) && (isQuestion(words) || G.ASKS_COST.test(words))) ctx.currency = currencyIn(words);
   // a request about the client's own mark that changes nothing (a logo not yet uploaded, already the best place) is answered plainly
   const own = readPersonal(brief, normalize(base ?? {}), derive(normalize(base ?? {})));
   if (own && !Object.keys(own.patch).length) return close({ message: own.lead, options: [], suggestions: own.needsLogo ? ['Add my initials instead', 'Add a small star above 6'] : ['Make it bolder', 'Move it to the bezel'] }, ctx);
+  // a sentence that asks for the client's own mark or words and for nothing else is drawn by personal.js alone: no other reader
+  // takes its "small" for the case, its "buckle" for the buckle panel, or loses letters of another alphabet (personal.js onlyMark)
+  if (own?.only && base && !isQuestion(words)) {
+    const first = optionFor('Your watch, revised', own.lead || 'Your own mark.', { ...base, ...own.patch }, base);
+    if (first.changes.length) return close({ message: own.lead || 'Your mark is drawn.', ownLead: own.lead || '', options: [first], suggestions: own.alts?.length ? own.alts : ['Make it bigger', 'Make it more noticeable'], inPlace: true, applied: describeChanges(first.changes) }, ctx);
+  }
   const built = buildReply(ctx);
   if (built) return close(built, ctx);
   const asking = isQuestion(words) || DEFINING.test(words);
   if (base && G.ASKS_LEVELS.test(words)) return close(levelsReply(ctx), ctx);
   if (base && G.ASKS_SIZES.test(words)) return close(sizesReply(ctx), ctx);
   if (asking && G.ASKS_COST.test(words) && !/\b(thick|weigh|water|swim)\b/.test(words)) return close(costReply(ctx), ctx);
-  const way = !asking && base && !ctx.told ? (G.DIRECTION.down.test(words) ? 'down' : G.DIRECTION.up.test(words) ? 'up' : null) : null;
+  const partNamed = PART_WORDS.test(words.replace(/\b(case|watch)\b/g, ' ')); // "mineral glass to save money" is about the glass, not the price level
+  const way = !asking && base && !ctx.told && !partNamed ? (G.DIRECTION.down.test(words) ? 'down' : G.DIRECTION.up.test(words) || UP_MORE.test(words) ? 'up' : null) : null;
   if (way) return close(directionReply(ctx, way), ctx);
   if (base && !asking && /\b(take|choose|go with|i(’|')?ll have|make it) the (essential|signature|heirloom)\b/.test(words)) {
     const level = ['essential', 'signature', 'heirloom'].findIndex((l) => words.includes(l)) + 1, design = G.atLevel(base, level);
@@ -1587,6 +1679,7 @@ export function sketch(request) {
   return read(request, ctx);
 }
 
+const UP_MORE = /\b(most|more|very|super|ultra) (luxurious|luxury|exclusive|prestigious)\b|\b(top|best|finest|highest|ultimate) (version|level|tier|quality|grade)\b|\b(luxur(y|ious)|premium|deluxe) version\b|\bone level up\b|\bno expense spared\b/;
 // ---------- buckle and clasp (begin): "change the buckle to steel", "a square gold buckle", "make the buckle match the case" ----------
 const BUCKLE_ATTRS = [
   [/match(?:es|ed|ing)? the (?:case|watch)|same (?:metal |colou?r )?as the (?:case|watch)|like the (?:case|watch)/, { buckleMetal: 'match', buckleFinish: 'auto' }],
@@ -1636,16 +1729,26 @@ function read({ brief, current, imageCount = 0, locks = [] }, ctx) {
   const spoken = brief, ownFirst = isQuestion(words) ? null : readPersonal(brief, base, derive(base));
   const mask = maskSpoken(brief, ['engraving', 'engraving2', 'engraving3'].map((k) => (ownFirst?.patch?.[k] && ownFirst.patch[k] !== base[k] ? ownFirst.patch[k] : '')));
   if (mask.any) { brief = mask.hide(brief); words = mask.hide(words); }
-  let flex = isQuestion(words) ? null : flexWish({ brief, words, base, current: Boolean(current), last: st.flex ?? null });
+  // plain words (plain.js): the everyday requests are read first and taken out of the words, so "a 22 mm strap" is never a case size and "a dive bezel" never a whole diving watch
+  const plain = isQuestion(words) ? null : plainWish({ words, brief, base, current: Boolean(current) });
+  const plainRead = Boolean(plain && (Object.keys(plain.patch).length || plain.dids.length || plain.ask));
+  if (plain) words = plain.words;
+  if (ctx.follow?.patch && Object.keys(ctx.follow.patch).length) { plain.patch = { ...ctx.follow.patch, ...plain.patch }; if (ctx.follow.did) plain.dids.unshift(ctx.follow.did); if (ctx.follow.note) plain.shorts.push(ctx.follow.note); }
+  const plainWords = words;
+  let flex = isQuestion(words) ? null : flexWish({ brief: plainRead ? words : brief, words, base, current: Boolean(current), last: st.flex ?? null });
   if (flex && mask.any) { const rest = flex.rest; flex = mask.show(flex); flex.rest = rest; }
   if (flex) words = flex.rest;
   const shownIdeas = st.flex?.shown ?? [];
   st.flex = flex?.ask ? { pending: flex.ask.pending, shown: shownIdeas } : shownIdeas.length || flex?.last ? { shown: shownIdeas, ...(flex?.last && { field: flex.last.field, up: flex.last.up }) } : null;
-  const checked = analyse(brief, known, locks);
+  const checked = analyse(plainRead || ctx.follow?.words != null ? plainWords : brief, known, locks);
   const say = (message) => close(withFeasibility({ message, options: [], suggestions: SUGGESTIONS.slice(0, 3) }, checked.items), ctx);
   const held = locks.filter((part) => Object.hasOwn(LOCKS, part));
+  let nudged = null;
   const inPlace = (turn) => {
-    const out = close(iterate({ ...turn, locks: held }), ctx);
+    const made = verdictFirst(iterate({ ...turn, locks: held }), checked.items, base);
+    st.last = lastOf(base, made.options[0]?.design, nudged) ?? st.last ?? null; // plain words: what "more", "no, silver" and "not that, the hands" will refer to
+    if (!st.last) delete st.last;
+    const out = close(made, ctx);
     // Composed again around the locks, the reply carries the same guide fields.
     REDO.set(out, (parts) => close(iterate({ ...turn, locks: parts }), { ...ctx, passed: true }));
     return out;
@@ -1667,7 +1770,7 @@ function read({ brief, current, imageCount = 0, locks = [] }, ctx) {
     return say(`${blind}I am a simple offline reader. I pick up materials, shapes, colours, sizes, budgets and styles, answer common questions about cost, thickness, weight, fit, water, movements and materials, and can take you through the build part by part (“break it down”).`);
   }
   if (isQuestion(words)) {
-    return say(`${blind}${flexAnswer(words, known) ?? answer(words, known) ?? 'This offline reader cannot answer that one. Ask about cost, thickness, weight, fit, water resistance, movements or materials, or tell me what to change.'}`);
+    return say(`${blind}${plainAnswer(words, known) ?? flexAnswer(words, known) ?? answer(words, known) ?? 'This offline reader cannot answer that one. Ask about cost, thickness, weight, fit, water resistance, movements or materials, or tell me what to change.'}`);
   }
 
   // free design: one thing must be chosen (WHERE the stones go): every choice is drawn at the side, the watch itself waits
@@ -1675,6 +1778,9 @@ function read({ brief, current, imageCount = 0, locks = [] }, ctx) {
     const first = optionFor('Your watch, as it is', 'Nothing has changed yet.', base, base);
     return close(withFeasibility({ message: flex.ask.message, short: flex.ask.short, options: [first, ...flex.ask.options.map((o) => optionFor(o.name, o.concept, { ...base, ...o.patch }, base))], suggestions: flex.ask.suggestions, inPlace: true, applied: 'Nothing changed yet: choose where they go.', sized: true, tiered: true }, checked.items), ctx);
   }
+  if (plain?.ask && current) return close(withFeasibility({ message: plain.ask.message, options: [], suggestions: plain.ask.suggestions ?? [] }, checked.items), ctx); // one clear question, and nothing drawn until it is answered
+  const leftOver = (t) => String(t ?? '').replace(/[^a-z0-9' ]/gi, ' ').replace(/\b(make|made|set|turn|give|put|add|change|have|want|would|like|please|i|we|it|its|the|a|an|and|to|be|of|in|on|with|my|me|them|they|are|is|that|this|also|too|then|all|for|can|you|could|let|lets|do|so|but|now|just|watch|instead|one|bit|more|maybe)\b/g, ' ').trim();
+  if (plain && current && plain.dids.length && !Object.keys(plain.patch).length && !(flex && (Object.keys(flex.patch).length || flex.did)) && !leftOver(words)) return say([...plain.dids, ...plain.shorts].join(' ')); // a true answer (already so, or what physics allows) with nothing to change
   if (flex?.did && current && !flex.ask && !flex.dislike && !Object.keys(flex.patch).length && !flex.rest) return say(`${flex.did} Nothing on your watch has changed.`); // a true answer with nothing to change
   // free design: a dislike gets a human answer and real alternatives, never a note to the watchmaker
   if (flex?.dislike && current && !Object.keys(flex.patch).length) {
@@ -1693,12 +1799,14 @@ function read({ brief, current, imageCount = 0, locks = [] }, ctx) {
   const colours = G.coloursIn(words);
   const styleWords = colours.reduce((t, c) => t.replace(c.name, ' '), words);
   for (const [re, patch, preset] of MOODS) {
-    if (!re.test(styleWords)) continue;
+    if (!said(styleWords, re)) continue; // "remove the chronograph" is not a wish for one
     // On a watch that already exists, a purpose brings only what that purpose needs: the client's metal, dial, hands and strap stay.
     const needs = current && preset;
     mood = { ...mood, ...(needs ? Object.fromEntries(PURPOSE_NEEDS[needs].filter((k) => k in patch).map((k) => [k, patch[k]])) : patch) };
   }
   if (current && mood.waterResistance) mood.waterResistance = Math.max(mood.waterResistance, base.waterResistance);
+  // a style word never takes away what the watch does: "more elegant" on a chronograph leaves it a chronograph
+  if (current && mood.purpose && mood.purpose !== base.purpose && ['chrono', 'travel', 'dive'].includes(base.purpose) && !['chrono', 'travel', 'dive'].includes(mood.purpose)) delete mood.purpose;
   const deeperDial = current && /\bdeeper\b.*\b(dial|colou?r)/.test(words);
   if (deeperDial) {
     delete mood.dialFinish;
@@ -1707,6 +1815,7 @@ function read({ brief, current, imageCount = 0, locks = [] }, ctx) {
   for (const [re, patch] of RULES) if (said(words, re)) wanted = { ...wanted, ...patch };
   wanted = { ...wanted, ...crownAsked }; // knock-on effects: crown size, crown at 12 styles, sideways dial
   if (flex) { wanted = { ...flex.soft, ...wanted, ...flex.patch }; did = flex.did; didFields = Object.keys(flex.patch); if (!current && flex.did) shorts.push(flex.did.replace(/^Done: /, 'Drawn: ')); shorts.push(...flex.shorts); notes.push(...flex.shorts, ...flex.notes); } // free design: what flex.js read, said in the engine's own words
+  if (plainRead) { wanted = { ...wanted, ...plain.patch }; for (const k of Object.keys(plain.patch)) delete mood[k]; if (plain.dids.length) { did = [...plain.dids, did ? did.replace(/^Done: /, '').replace(/^./, (c) => c.toUpperCase()) : null].filter(Boolean).join(' '); didFields = [...(didFields ?? []), ...Object.keys(plain.patch)]; } shorts.push(...plain.shorts); notes.push(...plain.dids, ...plain.shorts); }
   if (thicknessWish(words) && /thick|thin|slim|tall|high/.test(words)) wanted = { ...wanted, thicknessTarget: thicknessWish(words) };
   // a chronometer certificate is only given to Swiss movements, so asking for one brings a Swiss movement with it, and the reply says so
   if (wanted.accuracy === 'chronometer' && !wanted.caliber && CALIBERS[normalize({ ...base, ...mood }).caliber].origin !== 'Switzerland') wanted = { ...wanted, caliber: 'sellita-sw200-1' };
@@ -1745,6 +1854,8 @@ function read({ brief, current, imageCount = 0, locks = [] }, ctx) {
       continue;
     }
     const strap = /strap|alligator|leather|lizard|ostrich|suede|rubber|calf|nato|band/.test(c.after) || (!/dial|face/.test(c.after) && /strap[a-z ]{0,12}(in|to|is|be)? ?$/.test(c.before)) || (colours.length === 1 && /strap|band/.test(words) && !/dial|face/.test(words));
+    // a colour said of another part (a cabochon, a stripe, the crystal) is never painted over the dial
+    if (!strap && current && !/\b(dial|face)\b/.test(words) && /\b(crown|cabochon|bezel|lugs?|buckle|clasp|crystal|glass|movement|rotor|stripes?|inlays?|back|pushers?|lining)\b/.test(`${c.before.slice(-28)} ${c.after.slice(0, 28)}`)) continue;
     wanted[strap ? 'strapColor' : 'dialColor'] = c.hex;
   }
   // A nudge on the colour already there: "a bit darker", "warmer", "more like the strap".
@@ -1754,6 +1865,7 @@ function read({ brief, current, imageCount = 0, locks = [] }, ctx) {
     if (!(field === 'dialColor' && base.dialFinish === 'skeleton')) {
       wanted[field] = push.kind === 'like' ? G.blend(base[field], base[push.other], 0.5) : G.nudge(base[field], push.kind, push.amount);
       const how = { lighter: 'lighter', deeper: 'deeper', warmer: 'warmer', cooler: 'cooler', muted: 'more muted', vivid: 'more vivid', like: `halfway towards the ${push.other === 'strapColor' ? 'strap' : 'dial'}` }[push.kind];
+      nudged = { lighter: 'lighter', deeper: 'darker', warmer: 'warmer', cooler: 'cooler', muted: 'more muted', vivid: 'more vivid' }[push.kind] ?? null;
       did = `Done: the ${field === 'strapColor' ? 'strap' : 'dial'} is now ${how}.`;
       shorts.push('Say “more” to go further.');
       notes.push(`The ${field === 'strapColor' ? 'strap' : 'dial'} is now ${how}: ${G.colourName(wanted[field])}, ${wanted[field]} (it was ${base[field]}). Say “more” to go further, or “undo”.`);
@@ -1768,7 +1880,8 @@ function read({ brief, current, imageCount = 0, locks = [] }, ctx) {
   const step = by ? Number(by[1]) : /\b(a (bit|little|touch|shade|hair|tad)|slightly)\b/.test(words) ? 1 : /\b(much|a lot|far|way)\b/.test(words) ? 4 : 2;
   const caseTalk = !/wrists?\b/.test(words.replace(/(small|slim|big|large|thin|narrow|wide)[a-z ]{0,10}wrists?/, 'wrist')) || true;
   const own = readPersonal(flex?.figure ? flex.briefRest : spoken, base, derive(base)); // the client's own words and marks: read by personal.js, drawn by the engine's placement (a figure already drawn by flex.js is not read twice)
-  const sizeTalk = caseTalk && !(own && !/\b(case|watch)\b/.test(words)); // "a small W" is about the mark, not the case
+  const partSized = /\b(bigger|larger|smaller|wider|narrower|large|small|big|tiny|little)\b[^.;,]{0,6}\b(numbers|numerals|markers|date|text|letters?|logo|hands?|crown|stones?|diamonds?|lume|font|sub ?dials?|buckle|lugs|star|heart|anchor|figure|drawing|lion|initials?|strap|bezel)\b/.test(words); // "bigger numbers" and "a small star" are not about the case
+  const sizeTalk = caseTalk && !partSized && !(own && !/\b(case|watch)\b/.test(words)); // "a small W" is about the mark, not the case
   if (!wears && sizeTalk && /\b(bigger|larger|wider|oversized?|more presence)\b|\blarge\b(?! (wrists?|seconds|date|numerals))/.test(words)) wanted.caseDiameter = from + step;
   if (!wears && sizeTalk && /\b(smaller|narrower|petite|more discreet)\b|\bsmall\b(?! (wrists?|seconds|date|numerals))/.test(words)) wanted.caseDiameter = from - step;
   if (wears) {
@@ -1862,6 +1975,7 @@ function read({ brief, current, imageCount = 0, locks = [] }, ctx) {
     shorts.unshift(`Your watch is on a metal bracelet, which has the colour of its metal; the same watch on ${/^[aeiou]/.test(colourName(hex)) ? 'an' : 'a'} ${colourName(hex)} rubber strap is drawn in Ideas.`);
     sides.push([`On ${colourName(hex)} rubber`, `Your watch on ${/^[aeiou]/.test(colourName(hex)) ? 'an' : 'a'} ${colourName(hex)} rubber strap instead of the bracelet.`, { strap: 'rubber', strapColor: hex }]);
   }
+  if (current && wanted.markers !== undefined && wanted.markers !== 'none' && wanted.details === undefined && hasScript(base.details)) wanted.details = stripScript(base.details) ?? base.details;
   const carried = wanted.customWork;
   Object.assign(wanted, checked.patch);
   if (wanted.caseDiameter >= 46) shorts.unshift(`${wanted.caseDiameter} mm is far wider than almost any wrist carries (a large watch is 44 mm): it is drawn as asked, and I would try it on paper first.`);
@@ -1920,11 +2034,12 @@ function read({ brief, current, imageCount = 0, locks = [] }, ctx) {
     if (current && ctx.told) return close(budgetReply(ctx), ctx);
     if (blind) return say(`${lead}Which colours, shape or metal in it appeal to you?`);
     // A wish this simple reader cannot translate is still a wish: it goes to the watchmaker word for word.
-    if (current && (PART_WORDS.test(words) || words.split(/\s+/).length > 5) && !OTHER_HOUSES.test(brief)) {
+    const lost = current ? unclear(spoken, mask.show(words), base) : null;
+    if (current && PART_WORDS.test(words) && !OTHER_HOUSES.test(brief) && !BRANDS.test(words) && !/\bchang(e|ed) my mind\b/.test(words)) {
       const note = [...new Set([...base.customWork.split('; '), spoken.trim().slice(0, 200)])].filter(Boolean).join('; ').slice(0, 600);
       return inPlace({ words, alone: true, did: 'I could not turn that into a part of the drawing: that is a limit of this reader, not of watchmaking. It is marked on the drawing as a labelled note and written for your watchmaker, word for word.', asked: { customWork: note, ...customFor(spoken, mask.show(words), base) }, base, kind, lead, checked, slim: 'This simple offline reader could not turn those words into a drawing, so I have written them, word for word, into the watchmaker’s notes on your watch: nothing you asked for is lost, and the full designer will draw it when it is back.' });
     }
-    if (current) return say(`${lead}I could not read a change there. Which part should change: the case, metal, dial, hands or strap?`);
+    if (current) { st.ask = lost.ask ?? null; if (!st.ask) delete st.ask; return close(withFeasibility({ message: `${blind}${lost.message}`, options: [], suggestions: lost.suggestions ?? SUGGESTIONS.slice(0, 3) }, checked.items), ctx); } // one clear question, never silence
   }
   // On a watch that exists, ideas only ever appear at the side: the watch on screen changes when the client asked for a change, and never for a new one.
   if (current && freely && !read_) {

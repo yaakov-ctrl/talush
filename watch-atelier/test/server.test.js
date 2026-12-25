@@ -277,7 +277,7 @@ test('private threads, one per commission and maker', async (t) => {
   assert.deepEqual((await m1(at)).data, []);
   assert.equal((await client(at, { text: 'hi', makerId: m1.user.id })).status, 404);
   // Before an offer a watchmaker may ask a few questions, and the client may answer them.
-  const { data: q } = await client('/api/commissions', { design: {} });
+  const { data: q } = await client('/api/commissions', { design: { caseDiameter: 38 } });
   const ask = `/api/commissions/${q.id}/messages`;
   for (let i = 0; i < market.RULES.questions; i += 1) assert.equal((await m1(ask, { text: `Question ${i}` })).status, 201);
   assert.equal((await m1(ask, { text: 'one too many' })).status, 403, 'offer first');

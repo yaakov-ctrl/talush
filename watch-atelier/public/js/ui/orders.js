@@ -46,7 +46,7 @@ export function offerFacts(q) {
 /** Two or more offers, field by field. */
 function sideBySide(quotes, open) {
   if (quotes.length < 2) return '';
-  const rows = quotes.map((q) => [['Country', countryName(q.makerCountry) || 'Not given'], ['Checked by Trait', open ? 'Demo: nobody is checked' : q.makerVerified ? 'Verified' : 'Not verified'], ...offerRows(q)]);
+  const rows = quotes.map((q) => [['Country', countryName(q.makerCountry) || 'Not given'], ['Checked by Trait', open ? 'Demo: nobody is checked' : q.makerVerified ? (q.makerChecks ?? []).filter((c) => c.ok).map((c) => c.label).join(', ') || 'Verified' : 'Not verified'], ...offerRows(q)]);
   return el('div', { class: 'offer-compare', role: 'region', 'aria-label': 'Offers side by side', tabindex: 0 },
     el('table', {}, el('thead', {}, el('tr', {}, el('th', { scope: 'col' }, ''), quotes.map((q) => el('th', { scope: 'col' }, q.maker)))),
       el('tbody', {}, rows[0].map(([label], i) => el('tr', {}, el('th', { scope: 'row' }, label), rows.map((r) => el('td', {}, r[i][1])))))));
@@ -145,15 +145,17 @@ export async function drawOrder(ctx) {
     // After the award only the chosen watchmaker can be written to: the other conversations are closed.
     const offer = (q) => {
       const accepted = r.acceptedQuoteId === q.id;
-      return el('article', { class: `offer${accepted ? ' offer--accepted' : ''}${awarded && !accepted ? ' offer--closed' : ''}` },
+      const declined = Boolean(q.declined) && !awarded;
+      return el('article', { class: `offer${accepted ? ' offer--accepted' : ''}${awarded && !accepted ? ' offer--closed' : ''}${declined ? ' quote-declined' : ''}`, 'data-maker': q.makerId },
         el('div', { class: 'offer-head' }, el('div', { class: 'offer-who' }, el('h4', {}, q.maker), makerLine(q, r.openMakers)),
-          accepted ? el('span', { class: 'badge badge--verified offer-chosen' }, '✓ Your watchmaker') : awarded ? el('span', { class: 'badge' }, 'Not chosen') : q.expired ? el('span', { class: 'badge' }, 'Expired') : ''),
+          accepted ? el('span', { class: 'badge badge--verified offer-chosen' }, '✓ Your watchmaker') : awarded ? el('span', { class: 'badge' }, 'Not chosen') : declined ? el('span', { class: 'badge' }, 'Declined by you') : q.expired ? el('span', { class: 'badge' }, 'Expired') : ''),
         offerFacts(q),
         workshopProfile(q, ctx),
         !awarded && howPaymentWorks({ terms: q.terms, currency: q.currency, total: Math.round(q.price * 100), provider: r.payments, role: 'client' }),
         !awarded && el('div', { class: 'offer-actions' }, messageButton(q, 'Message'),
-          q.expired ? el('p', { class: 'meta' }, 'This offer has passed its date. Ask the watchmaker to confirm it.')
-            : confirmButton('Accept this offer', `Confirm ${q.maker} at ${money(q.price, q.currency)}`, () => act((c) => c.accept(r.id, q.id)), 'btn small primary')));
+          declined ? el('p', { class: 'meta' }, 'You declined this offer. The watchmaker was told and may send a new one.')
+          : q.expired ? el('p', { class: 'meta' }, 'This offer has passed its date. Ask the watchmaker to confirm it.')
+            : [confirmButton('Decline', `Confirm: decline ${q.maker}’s offer`, () => act((c) => c.decline(r.id, q.id)), 'btn small'), confirmButton('Accept this offer', `Confirm ${q.maker} at ${money(q.price, q.currency)}`, () => act((c) => c.accept(r.id, q.id)), 'btn small primary')]));
     };
     // A watchmaker who asked something before making an offer.
     const question = (q) => el('article', { class: 'offer offer--question' },
@@ -201,7 +203,7 @@ export async function drawOrder(ctx) {
         el('div', { class: 'sheet-art' }, svg(renderTop(design), 'portrait'), referenceFigure(r.reference, 'Your reference photo')),
         el('div', { class: 'order-main' },
           el('section', { class: 'offers' }, el('h3', {}, offersTitle),
-            el('p', { class: 'meta' }, `${r.invited ? `You asked ${r.invited} by name. ` : ''}Accepting an offer chooses your watchmaker. You then pay Trait, which holds the money and releases it as you approve the work.`),
+            el('p', { class: 'meta' }, `${r.basedOn ? `Based on a design by ${r.basedOn.maker}. ` : ''}${r.direct ? `Only ${r.invited} sees this request. ` : r.invited ? `You asked ${r.invited} by name. ` : ''}Accepting an offer chooses your watchmaker. You then pay Trait, which holds the money and releases it as you approve the work.`),
             demoNote(r.payments),
             sideBySide(quotes, r.openMakers),
             byCountry ? el('div', { class: 'offer-filter' }, el('span', { class: 'eyebrow' }, 'Show offers from'), byCountry) : '',

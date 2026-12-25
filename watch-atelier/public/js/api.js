@@ -55,6 +55,11 @@ function serverBackend(serverAi, googleClientId, canVisualise) {
     register: async (body) => seen((await http('api/register', body)).user),
     login: async ({ email, password } = {}) => seen((await http('api/login', { email, password })).user),
     logout: async () => { await http('api/logout', {}); signedIn = false; },
+    // Passwords. `forgotPassword` always answers the same, whether or not the address has an account.
+    passwords: true,
+    forgotPassword: async (email) => http('api/password/forgot', { email }),
+    resetPassword: async (token, password) => seen((await http('api/password/reset', { token, password })).user),
+    changePassword: async (current, next) => seen((await http('api/password', { current, next })).user),
     // Sign in with Google: null unless the server has a client ID. The nonce goes to google.accounts.id.initialize.
     googleClientId,
     googleNonce: async () => (await http('api/google/nonce')).nonce,
@@ -68,6 +73,14 @@ function serverBackend(serverAi, googleClientId, canVisualise) {
       remove: async (id) => http('api/profile/portfolio/remove', { id }),
     },
     // Watchmaker pages: the builder's own page, the directory for clients, one page, and reviews after delivery.
+    // maker gallery (begin): watchmakers' own designs. list/get need no sign-in.
+    gallery: {
+      list: async () => http('api/gallery'), get: async (id) => http(`api/gallery/${encodeURIComponent(id)}`),
+      mine: async () => http('api/profile/gallery'), save: async (piece) => http('api/profile/gallery', piece),
+      set: async (id, action) => http(`api/profile/gallery/${encodeURIComponent(id)}/${action}`, {}),
+      all: async () => http('api/owner/gallery'), review: async (id, approve, reason = '') => http(`api/owner/gallery/${encodeURIComponent(id)}/review`, { approve, reason }),
+    },
+    // maker gallery (end)
     makers: {
       mine: async () => http('api/profile/page'),
       save: async (page, publish) => http('api/profile/page', { page, publish }),
@@ -78,14 +91,21 @@ function serverBackend(serverAi, googleClientId, canVisualise) {
     },
     // A watchmaker's payout account with the payment provider: {url, ready}. `url` is the provider's own page, or null.
     payoutLink: async () => http('api/payouts/link', {}),
-    orders: orderCalls((id, action, body = {}) => http(`api/orders/${encodeURIComponent(id)}/${action}`, body)),
+    orders: {
+      ...orderCalls((id, action, body = {}) => http(`api/orders/${encodeURIComponent(id)}/${action}`, body)),
+      // orders pass (begin): documents to keep. Each is {filename, text}.
+      receipt: async (id, paymentId) => http(`api/orders/${encodeURIComponent(id)}/receipt/${encodeURIComponent(paymentId)}`),
+      statement: async (id) => http(`api/orders/${encodeURIComponent(id)}/statement`),
+      // orders pass (end)
+    },
     // Trait's own account.
     owner: {
       overview: async () => http('api/owner'),
       order: async (id) => http(`api/owner/orders/${encodeURIComponent(id)}`),
       resolve: async (id, body) => http(`api/owner/orders/${encodeURIComponent(id)}/resolve`, body),
       note: async (id, text) => http(`api/owner/orders/${encodeURIComponent(id)}/note`, { text }),
-      verify: async (makerId, approve = true) => http(`api/owner/makers/${encodeURIComponent(makerId)}/verify`, { approve }),
+      // `details`: {checks:{identity, workshop, work, references}} to approve; {reason} to turn down or suspend.
+      verify: async (makerId, approve = true, details = {}) => http(`api/owner/makers/${encodeURIComponent(makerId)}/verify`, { approve, ...details }),
       pages: async () => http('api/owner/pages'),
       hideReview: async (orderId, hidden = true) => http(`api/owner/reviews/${encodeURIComponent(orderId)}/hide`, { hidden }),
       blockPage: async (makerId, blocked = true, note = '') => http(`api/owner/makers/${encodeURIComponent(makerId)}/page`, { blocked, note }),
@@ -103,6 +123,8 @@ function serverBackend(serverAi, googleClientId, canVisualise) {
       get: async (id) => http(at(id)),
       quote: async (id, body) => http(at(id, '/quotes'), body),
       accept: async (id, quoteId) => http(at(id, '/accept'), { quoteId }),
+      decline: async (id, quoteId, reason) => http(at(id, '/decline'), { quoteId, reason }), // orders pass: the client turns one offer down
+      withdraw: async (id) => http(at(id, '/withdraw'), {}), // orders pass: the watchmaker takes their offer back
       setOffersFrom: async (id, offersFrom) => http(at(id, '/region'), { offersFrom }),
       messages: async (id, makerId) => http(at(id, `/messages${makerId ? `?maker=${encodeURIComponent(makerId)}` : ''}`)),
       send: async (id, text, makerId, photos) => http(at(id, '/messages'), { text, makerId, photos }),
@@ -235,6 +257,14 @@ function demoBackend() {
       add: async (upload, caption) => write(market.addPortfolio, { upload, caption }),
       remove: async (id) => write(market.removePortfolio, id),
     },
+    // maker gallery (begin)
+    gallery: {
+      list: async () => market.publicGallery(load()), get: async (id) => market.galleryPiece(load(), id),
+      mine: async () => read(market.myGallery), save: async (piece) => write(market.saveGalleryPiece, piece),
+      set: async (id, action) => write(market.setGalleryPiece, id, action),
+      all: async () => read(market.ownerGallery), review: async (id, approve, reason = '') => write(market.reviewGalleryPiece, id, { approve, reason }),
+    },
+    // maker gallery (end)
     makers: {
       mine: async () => read(market.myPage),
       save: async (page, publish) => write(market.savePage, { page, publish }),
@@ -244,7 +274,7 @@ function demoBackend() {
       reply: async (orderId, text) => write(market.replyReview, orderId, { text }),
     },
     payoutLink: async () => ({ url: null, ready: true }),
-    orders: orderCalls(async (id, action, body = {}) => {
+    orders: { receipt: async (id, paymentId) => read(market.receipt, id, paymentId), statement: async (id) => read(market.statement, id), ...orderCalls(async (id, action, body = {}) => {
       if (action === 'pay') {
         return write((db, me) => {
           const due = market.checkout(db, me, id, body.paymentId);
@@ -258,7 +288,7 @@ function demoBackend() {
         cancel: [market.cancelOrder, id, body.reason], dispute: [market.openDispute, id, body.reason], read: [market.markRead, id, body.makerId || undefined],
       }[action];
       return write(fn, ...args);
-    }),
+    }) },
     owner: {
       overview: async () => read(market.ownerOverview),
       order: async (id) => read(market.ownerOrder, id),
@@ -286,6 +316,8 @@ function demoBackend() {
       get: async (id) => read(market.getCommission, id),
       quote: async (id, body) => write(market.quoteCommission, id, body),
       accept: async (id, quoteId) => write(market.acceptQuote, id, quoteId),
+      decline: async (id, quoteId, reason) => write(market.declineQuote, id, quoteId, reason),
+      withdraw: async (id) => write(market.withdrawQuote, id),
       setOffersFrom: async (id, offersFrom) => write(market.setOffersFrom, id, offersFrom),
       messages: async (id, makerId) => read(market.listMessages, id, makerId),
       send: async (id, text, makerId, photos) => write(market.sendMessage, id, text, makerId, photos),

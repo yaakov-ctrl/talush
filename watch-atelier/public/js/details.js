@@ -3,6 +3,21 @@
 //  2. DETAILS: an open list of placed decorative elements (inlays, stone runs, figures, stripes, colour sectors,
 //     free text, and a last-resort labelled "custom" element), each on a host part, each measured and DRAWN.
 //  3. TEXTS: every standard line printed on the dial or cut in the back, removable or replaceable one by one.
+//  4. DIAL ART (detail kind 'art', host 'dial'): ANY artwork as a design layer of the whole dial, under the markers
+//     and the hands: a scene, a pattern, a map, a portrait, a texture, the client's own picture. THE DATA SHAPE
+//     (agreed here for the 2D drawing in detailLayers() below and for the 3D dial texture):
+//       { kind: 'art', host: 'dial',
+//         fit: 'full' | 'upper' | 'lower' | 'custom',   // the whole dial, its upper or lower half, or a free box
+//         x, y, size, angle,                            // fit 'custom' only: centre in mm from the dial centre, height in mm, turn in degrees
+//         art: 'M…Z',                                   // VECTOR: path data in a square from -1 to 1 (y down), even-odd fill, sanitised by cleanPath
+//         image: 'data:image/png|jpeg|webp;base64,…',   // RASTER: re-encoded through a canvas before it is stored, at most ART_IMAGE_MAX characters
+//         luma: 0..1,                                   // RASTER: mean lightness measured when it was re-encoded (for the legibility check)
+//         subject: 'short name',                        // what it shows, in the client's words
+//         technique: 'print' | 'lacquer' | 'enamel' | 'engraving' | 'marquetry',  // how a dial maker makes it (ART_TECHNIQUES)
+//         tone: '' | '#rrggbb',                         // the ink of a vector artwork ('' = tone on tone, worked out from the dial colour)
+//         opacity: 0.15..1,                             // how strongly it shows over the dial ground
+//         outline: true | false }                       // legibility: markers and hands get a thin contrasting outline over busy art
+//     Exactly one of `art` and `image` is set. It lies under the markers (layer dialUnder), clipped to the dial opening.
 // Kept, like `marks`, as JSON text so every design value stays a plain value. Only physics refuses anything here:
 // minimum sizes, wall thickness under a seat, what a material lets a setter do, legibility. No renderer imports.
 import { CASE_MATERIALS, BEZELS, OPTIONS, CALIBERS, dateHour } from './catalog.js';
@@ -82,11 +97,16 @@ export const textOf = (d, id, c) => textsOf(d, c).find((t) => t.id === id) ?? { 
 
 // ---------- 2. details ----------
 export const DETAILS_MAX = 24;
-export const DETAIL_KINDS = { inlay: 'Inlay', stones: 'Stone run', figure: 'Figure', stripe: 'Stripe', sector: 'Colour block', text: 'Text', custom: 'Custom element' };
+export const DETAIL_KINDS = { inlay: 'Inlay', stones: 'Stone run', figure: 'Figure', stripe: 'Stripe', sector: 'Colour block', text: 'Text', art: 'Dial artwork', custom: 'Custom element' };
+/** How a dial maker makes a full-dial artwork: the name, and the finest line it holds in mm. */
+export const ART_TECHNIQUES = { print: { name: 'Pad print', minLine: 0.08 }, lacquer: { name: 'Lacquer', minLine: 0.15 }, enamel: { name: 'Enamel miniature painting', minLine: 0.12 }, engraving: { name: 'Engraving or guilloché', minLine: 0.1 }, marquetry: { name: 'Marquetry', minLine: 0.6 } };
+export const ART_FITS = { full: 'The whole dial', upper: 'The upper half', lower: 'The lower half', custom: 'A free place' };
+export const ART_IMAGE_MAX = 160000; // characters of a data URL: about 120 kB of picture
+const ART_IMAGE = /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/]+={0,2}$/;
 export const HOSTS = { flank: 'case side', bezel: 'bezel', lugs: 'lugs', dial: 'dial', markers: 'hour markers', crown: 'crown', strap: 'strap', back: 'back', rotor: 'rotor', buckle: 'buckle', movement: 'movement' };
 const KIND_HOSTS = {
   inlay: ['flank', 'bezel', 'lugs', 'dial', 'markers', 'crown', 'strap'], stones: ['bezel', 'markers', 'dial', 'flank', 'lugs', 'crown', 'strap'],
-  figure: ['dial', 'markers', 'bezel', 'back', 'rotor'], stripe: ['strap', 'dial'], sector: ['dial', 'bezel'], text: ['dial'], custom: Object.keys(HOSTS),
+  figure: ['dial', 'markers', 'bezel', 'back', 'rotor'], stripe: ['strap', 'dial'], sector: ['dial', 'bezel'], text: ['dial'], art: ['dial'], custom: Object.keys(HOSTS),
 };
 export const hostsFor = (kind) => [...(KIND_HOSTS[kind] ?? [])];
 export const INLAY_SHAPES = { teeth: 'Teeth', triangle: 'Triangles', dot: 'Dots', bar: 'Bars', scallop: 'Scallops', stud: 'Studs', square: 'Squares', diamond: 'Lozenges' };
@@ -161,6 +181,16 @@ export function cleanDetail(m, houses = null) {
     out.material = text(m.material, 30);
   } else if (kind === 'text') {
     out.text = text(m.text, 40); if (!out.text) return null; colour(); out.x = f(num(m.x, -30, 30)); out.y = f(num(m.y, -30, 30)); out.angle = f(num(m.angle, -180, 180)); out.technique = pick(m.technique, Object.keys(TECHNIQUES), 'printed');
+  } else if (kind === 'art') {
+    // a picture is a data URL of a re-encoded raster and nothing else (no SVG, no remote address); a drawing is path data and nothing else
+    const image = typeof m.image === 'string' && m.image.length <= ART_IMAGE_MAX && ART_IMAGE.test(m.image) ? m.image : '';
+    const art = image ? '' : cleanPath(m.art, 1);
+    if (!image && !art) return null;
+    if (image) { out.image = image; out.luma = f(num(m.luma, 0, 1, 0.5)); } else out.art = art;
+    out.fit = pick(m.fit, Object.keys(ART_FITS), 'full'); out.subject = text(m.subject, 40); out.technique = pick(m.technique, Object.keys(ART_TECHNIQUES), image ? 'print' : 'engraving');
+    out.tone = hexOf(m.tone); out.opacity = f(num(m.opacity, 0.15, 1, image ? 1 : 0.9)); out.outline = Boolean(m.outline);
+    if (out.fit === 'custom') { out.x = f(num(m.x, -30, 30)); out.y = f(num(m.y, -30, 30)); out.size = f(num(m.size, 2, 60, 12)); out.angle = f(num(m.angle, -180, 180)); }
+    return out;
   } else if (kind === 'custom') {
     out.text = text(m.text, 80); if (!out.text) return null; colour(); out.x = f(num(m.x, -30, 30)); out.y = f(num(m.y, -30, 30));
   }
@@ -242,6 +272,22 @@ export function colourAt(m, i, n) {
   return base;
 }
 
+/**
+ * Can the time still be read over this artwork? The markers and hands need contrast against what lies under them.
+ * Returns { ok, why, fix } where `fix` is a patch for the artwork (a calmer tone, or an outline round markers and hands).
+ */
+export function artLegible(m, d) {
+  const ground = hexOf(d?.dialColor) || '#888888', gl = lumaOf(ground);
+  const strength = Number(m.opacity ?? 1);
+  // how far the artwork pulls the ground away from its own lightness
+  const artL = m.image ? Number(m.luma ?? 0.5) : lumaOf(m.tone || mixHex(ground, gl > 0.5 ? '#000000' : '#ffffff', 0.22));
+  const under = gl + (artL - gl) * strength; // the mean lightness under the hands
+  const handL = /black|dark|blued|blue/.test(String(d?.handColor ?? '')) ? 0.12 : 0.82;
+  const busy = m.image ? strength > 0.6 : Math.abs(artL - gl) * strength > 0.45;
+  const contrast = Math.abs(handL - under);
+  if (m.outline || (contrast >= 0.3 && !busy)) return { ok: true, why: '', fix: null };
+  return { ok: false, why: contrast < 0.3 ? 'The hands and markers are close in lightness to the artwork under them.' : 'A strong picture under the hands makes the time hard to read.', fix: m.image ? { outline: true, opacity: Math.min(strength, 0.7) } : { outline: true } };
+}
 const MIN_STONE = 0.8, MIN_INLAY = 0.6;
 /** The smallest a figure can be made and still be read, by treatment and technique, in mm. */
 export const minFigure = (m) => r1(Math.max(2.2, TECHNIQUES[m.technique].minLine / (m.treatment === 'line' ? 0.045 : 0.07)));
@@ -359,6 +405,12 @@ export function deriveDetails(d, x) {
       p.sizeMm = r1(size); p.least = minFigure(m); p.room = r1(room);
       p.items.push({ x: m.host === 'back' ? m.x : 0, y: m.host === 'back' ? m.y : 0, rot: m.angle ?? 0, w: f(size), h: f(size), i: 0 });
       p.n = 1;
+    } else if (m.kind === 'art') {
+      // the box the artwork fills, in mm from the dial centre
+      const R = Math.min(a, b), box = m.fit === 'upper' ? [0, -R / 2, R] : m.fit === 'lower' ? [0, R / 2, R] : m.fit === 'custom' ? [m.x, m.y, clamp(m.size, 2, 2 * R)] : [0, 0, 2 * Math.max(a, b)];
+      p.sizeMm = r1(box[2]); p.n = 1; p.full = m.fit === 'full';
+      p.items.push({ x: f(box[0]), y: f(box[1]), rot: m.fit === 'custom' ? m.angle ?? 0 : 0, w: f(m.fit === 'upper' || m.fit === 'lower' ? 2 * R : box[2]), h: f(box[2]), i: 0 });
+      p.legible = artLegible(m, d);
     } else if (m.kind === 'sector') {
       p.n = 1; p.sizeMm = 0;
     } else if (m.kind === 'stripe') {
@@ -385,7 +437,7 @@ export function describeDetail(p) {
   if (p.kind === 'inlay') return `${count ? `${count} ` : ''}${colours} ${inlayOf(p.material).said || 'enamel'} ${low(INLAY_SHAPES[p.shape])}${p.sizeMm ? `, ${p.sizeMm} mm` : ''}, ${host}`;
   if (p.kind === 'stones') return `${count ? `${count} ` : ''}${p.cut === 'round' ? '' : `${p.cut}-cut `}${stoneOf(p.material).free ? p.material : stoneOf(p.material).name}${count === 1 ? '' : 's'} (${colours})${p.sizeMm ? `, ${p.sizeMm} mm` : ''}, ${p.host === 'markers' ? (p.where === 'quarters' ? 'at 12, 3, 6 and 9' : p.where === 'twelve' ? 'at 12' : 'as the hour markers') : host}`;
   if (p.kind === 'figure') {
-    const name = p.figure === 'custom' ? (p.subject || 'your own drawing') : low(FIGURES[p.figure].name).replace(/^lion, (.*)$/, (_, k) => (k === 'standing' ? 'lion' : k === 'head' ? 'lion’s head' : 'rampant lion')).split(',')[0];
+    const name = p.figure === 'custom' ? (p.subject || 'your own drawing') : ({ lion: 'lion', 'lion-head': 'lion’s head', 'lion-profile': 'roaring lion’s head', 'lion-rampant': 'rampant lion', wolf: 'howling wolf', 'wolf-head': 'wolf’s head' })[p.figure] ?? low(FIGURES[p.figure].name).split(',')[0];
     const many = /s$/.test(name) ? name : `${name}s`;
     const how = `${{ printed: 'printed', engraved: 'engraved', applied: 'applied in relief', enamel: 'painted in enamel', cutout: 'cut out' }[p.technique]}${p.treatment === 'line' ? ' as a line drawing' : ''}`;
     const tail = `, ${how}${p.colour ? `, ${nameOf(p.colour)}` : ''}${p.sizeMm ? `, ${p.sizeMm} mm tall` : ''}`;
@@ -395,10 +447,11 @@ export function describeDetail(p) {
   }
   if (p.kind === 'sector') return `a ${nameOf(p.colour)} ${p.host === 'bezel' ? 'section of the bezel' : p.r0 > 0 || p.r1 < 1 ? 'ring on the dial' : 'block on the dial'}${Math.abs(((p.to - p.from + 360) % 360) - 0) < 0.5 ? '' : `, from ${Math.round(p.from / 30) || 12} to ${Math.round(p.to / 30) || 12} o’clock`}`;
   if (p.kind === 'stripe') return `${p.n > 1 ? `${p.n} ${nameOf(p.colour)} stripes` : `a ${nameOf(p.colour)} stripe`} ${p.host === 'strap' ? 'down the strap' : 'across the dial'}${p.sizeMm ? `, ${p.sizeMm} mm wide` : ''}`;
+  if (p.kind === 'art') return `${p.subject ? `“${p.subject}”` : p.image ? 'your picture' : 'an artwork'} ${p.fit === 'full' ? 'across the whole dial' : p.fit === 'upper' ? 'in the upper half of the dial' : p.fit === 'lower' ? 'in the lower half of the dial' : 'on the dial'}, ${low(ART_TECHNIQUES[p.technique]?.name ?? 'pad print')}, under the markers and hands`;
   if (p.kind === 'text') return `the words “${p.text}” ${host}`;
   return `custom element ${host}: ${p.text}`;
 }
-export const detailName = (p) => (p.kind === 'figure' ? (p.figure === 'custom' ? p.subject || 'Your drawing' : FIGURES[p.figure].name) : p.kind === 'custom' ? 'Custom element' : `${DETAIL_KINDS[p.kind]}, ${HOSTS[p.host]}`);
+export const detailName = (p) => (p.kind === 'art' ? p.subject || 'Dial artwork' : p.kind === 'figure' ? (p.figure === 'custom' ? p.subject || 'Your drawing' : FIGURES[p.figure].name) : p.kind === 'custom' ? 'Custom element' : `${DETAIL_KINDS[p.kind]}, ${HOSTS[p.host]}`);
 
 // ---------- physics ----------
 const SCALE_BEZELS = ['dive', 'gmt', 'tachymeter'];
@@ -463,6 +516,7 @@ export function validateDetails(d, x, add, push = () => {}) {
     }
     if (p.kind === 'inlay' && /enamel/.test(p.material) && !mat.precious && p.host !== 'dial') add('info', `${id}-enamel`, `Fired enamel needs gold, silver or copper under it; on ${mat.name} the inlays are cold enamel (a hard resin lacquer) or small ceramic pieces set into milled pockets.`);
     if (p.kind === 'inlay' && p.size && p.size < MIN_INLAY) add('error', `${id}-small`, `An inlay under ${MIN_INLAY} mm cannot be cut or set: ${MIN_INLAY} mm is the smallest.`, replace(d, p.index, { size: MIN_INLAY }), `${MIN_INLAY} mm`);
+    if (p.kind === 'art' && p.legible && !p.legible.ok) add('warn', `${id}-read`, `${p.legible.why} A thin outline round the markers and hands${p.image ? ' and a calmer picture' : ''} keeps the time readable.`, replace(d, p.index, p.legible.fix), 'Outline the markers and hands');
     if (p.kind === 'figure') {
       if (p.host === 'bezel' && !p.fitsBand) { add('error', `${id}-band`, `The bezel leaves a band ${p.band} mm wide and this figure needs ${p.least} mm to be read: it moves to the dial.`, replace(d, p.index, { host: 'dial', size: 0, count: 0 }), 'On the dial'); continue; }
       if ((p.host === 'back' || p.host === 'rotor') && p.room < p.least) { add('error', `${id}-room`, `There are only ${p.room} mm of free metal ${p.host === 'rotor' ? 'on the rotor' : 'around the glass of this back'}, and the figure needs ${p.least} mm: it moves to the dial.`, replace(d, p.index, { host: 'dial', size: 0, technique: 'applied' }), 'On the dial'); continue; }
@@ -497,6 +551,7 @@ export function detailCosts(d, x) {
     else if (p.kind === 'figure') { const base = { printed: [60, 260], engraved: [90, 420], applied: [180, 800], enamel: [350, 1800], cutout: [220, 900] }[p.technique], k = (p.host === 'markers' ? 1 + p.n * 0.35 : p.host === 'bezel' ? 1 + p.n * 0.2 : p.full ? 2.2 : 1) * (p.figure === 'custom' ? 1.3 : 1); out.push([`Figure: ${detailName(p)}`, [Math.round(base[0] * k), Math.round(base[1] * k)], `${low(TECHNIQUES[p.technique].name)}, ${HOSTS[p.host]}`]); }
     else if (p.kind === 'sector') out.push([`Colour block, ${HOSTS[p.host]}`, p.host === 'bezel' ? [80, 350] : [40, 220], `${nameOf(p.colour)}`]);
     else if (p.kind === 'stripe') out.push([`Stripe, ${HOSTS[p.host]}`, p.host === 'strap' ? [25, 140] : [30, 160], `${nameOf(p.colour)}`]);
+    else if (p.kind === 'art') out.push(['Dial artwork', { print: [120, 480], lacquer: [200, 900], enamel: [900, 4500], engraving: [300, 1600], marquetry: [1200, 5000] }[p.technique] ?? [120, 480], `${ART_TECHNIQUES[p.technique]?.name ?? 'Pad print'}${p.subject ? `, “${p.subject}”` : ''}`]);
     else if (p.kind === 'text') out.push(['Dial text', [30, 140], `“${p.text}”`]);
     else if (p.kind === 'custom') out.push(['Custom element', [100, 900], `${p.text} (the watchmaker confirms the price)`]);
   }
@@ -601,6 +656,17 @@ export function detailLayers(d, x, ctx) {
       if (p.host === 'dial' && p.full) { out.dialUnder += `<g data-detail="${p.index}" opacity="${p.treatment === 'line' ? 0.9 : 0.96}">${body}</g>`; continue; }
       s += body;
       if (p.host === 'markers') for (const it of p.items) out.hours.add(it.hour);
+    } else if (p.kind === 'art') {
+      const it = p.items[0], k = Math.max(it.w, it.h) / 2, clipId = `${u}a${p.index}`;
+      out.defs += `<clipPath id="${clipId}"><rect x="${f(it.x - it.w / 2)}" y="${f(it.y - it.h / 2)}" width="${it.w}" height="${it.h}"/></clipPath>`;
+      const turn = it.rot ? ` transform="rotate(${it.rot} ${it.x} ${it.y})"` : '';
+      const tone = p.tone || mixHex(ctx.dialBase ?? '#888888', lumaOf(ctx.dialBase ?? '#888888') > 0.5 ? '#000000' : '#ffffff', 0.22);
+      // an <image> may only carry a checked data URL (cleanDetail), a <path> only checked path data
+      const body = p.image ? `<image href="${p.image}" x="${f(it.x - it.w / 2)}" y="${f(it.y - it.h / 2)}" width="${it.w}" height="${it.h}" preserveAspectRatio="xMidYMid slice"/>`
+        : `<path d="${p.art}" fill="${tone}" fill-rule="evenodd" transform="translate(${it.x} ${it.y}) scale(${f(k)})"/>`;
+      out.dialUnder += `<g data-detail="${p.index}" data-art="1" clip-path="url(#${clipId})" opacity="${p.opacity}"${turn}>${body}</g>`;
+      if (p.outline || p.legible?.ok === false) out.legibility = true; // render.js may outline markers and hands when this is set
+      continue;
     } else if (p.kind === 'sector') {
       const path = p.host === 'bezel' ? sectorPath(p, bA, a + 0.32) : sectorPath(p, Math.hypot(a, b) + 1);
       const paint = `<path d="${path}" fill="${p.colour}" fill-rule="evenodd"${p.host === 'bezel' ? ' opacity=".94"' : ''}/><path d="${path}" fill="none" stroke="#000" stroke-width=".08" opacity=".35" fill-rule="evenodd"/>`;

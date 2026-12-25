@@ -76,7 +76,7 @@ test('physics limits the length: the back, the glass-back ring, the side and the
   const solid = autofix({ caseback: 'solid', engraving: 'x'.repeat(40) }).design, back = derive(solid).personal.back;
   assert.ok(back.fits > 10 && back.h >= MIN_LETTER.engraved);
   // a glass back leaves only its metal ring: the engine says how many characters fit, and offers the way out
-  const glass = normalize({ caseback: 'display', engraving: 'x'.repeat(40), engraving2: 'y'.repeat(40), engraving3: 'z'.repeat(40) });
+  const glass = normalize({ caseback: 'display', engraving: 'x'.repeat(60), engraving2: 'y'.repeat(60), engraving3: 'z'.repeat(60) });
   const issue = validate(glass).find((i) => i.id === 'back-length' || i.id === 'back-ring');
   assert.ok(issue && issue.level === 'error' && issue.fix, 'too long for the ring');
   assert.match(issue.message, /\d+ characters fit|mm of metal/);
@@ -177,10 +177,19 @@ test('the chat phrases of the brief do what they say, on the watch itself', () =
   assert.ok(userTexts(renderSides(side.options[0].design)).includes('YW'));
   assert.match(side.message, /Side view/);
 
-  const star = sketch({ brief: 'add a small star above 6', current: base }), st = marksOf(star.options[0].design)[0];
+  // a symbol on the dial: read as a mark above 6 (the chat then offers drawings of it to choose from, drawings.js, and changes nothing until one is chosen)
+  const starD = normalize({ ...base, ...readPersonal('add a small star above 6', base, derive(base)).patch }), st = marksOf(starD)[0];
   assert.equal(st.kind, 'symbol'); assert.equal(st.symbol, 'star'); assert.equal(st.ok, true); assert.equal(st.view, 'front');
   assert.ok(st.y > 0, 'in the lower half of the dial');
-  assert.match(renderTop(star.options[0].design), /data-mark="0" data-place="dial6"/);
+  assert.match(renderTop(starD), /data-mark="0" data-place="dial6"/);
+  const star = sketch({ brief: 'add a small star above 6', current: base });
+  assert.ok(star.ask?.kind === 'drawing' ? star.options.length > 1 && /Which one/.test(star.message) : marksOf(star.options[0].design)[0].symbol === 'star');
+  // a symbol where no drawing can go stays the mark that was asked, in the place that was asked
+  for (const [words, place] of [['engrave a star on the buckle', 'buckle'], ['put a small anchor on the side of the case', 'flank'], ['engrave a heart on the end of the crown', 'crown']]) {
+    const got = sketch({ brief: words, current: base });
+    assert.equal(marksOf(got.options[0].design)[0]?.place, place, words);
+    assert.equal(got.options[0].design.caseDiameter, base.caseDiameter, `${words}: the case keeps its size`);
+  }
 
   // a logo needs its picture: the reader asks for the upload and changes nothing, rather than pretend
   const logo = sketch({ brief: 'put my logo on the dial', current: base });
@@ -739,4 +748,161 @@ test('"put a W on the front with no plate" said of a W that sits on a bridge tak
   assert.equal(list.length, 1); assert.equal(list[0].place, 'free');
   const p = marksOf({ ...d, ...r.patch })[0];
   assert.equal(p.ok, true); assert.equal(Boolean(p.plate), false, 'no plate');
+});
+
+// ---------- the deep test of every place, script and lettering ----------
+test('eleven letterings: every one is offered, measured, drawn and named on the watchmaker’s sheet', async () => {
+  const { textWidth } = await import('../public/js/personal.js');
+  const fonts = Object.keys(MARK_OPTIONS.font);
+  assert.ok(fonts.length >= 11, `${fonts.length} letterings`);
+  for (const f of ['mono', 'hairline', 'heavy', 'roman', 'bolditalic']) assert.ok(fonts.includes(f), f);
+  const seen = new Set();
+  for (const font of fonts) {
+    const d = normalize(withMarks(DEFAULT_DESIGN, M({ place: 'dial12', technique: 'printed', text: 'Yoav', font }))), p = marksOf(d)[0];
+    assert.equal(p.ok, true, font); assert.equal(p.font, font);
+    const svg = group(renderTop(d), 0)[2];
+    assert.ok(userTexts(svg).join('').toLowerCase().replace(/\s/g, '').includes('yoav') || [...'yoav'].every((c) => userTexts(svg).join('').toLowerCase().includes(c)), `${font}: every letter drawn`);
+    if (!['stacked', 'ringed'].includes(font)) assert.ok(textWidth(p.text, font, p.letter) <= p.w + 1e-6, `${font}: the letters are inside the mark's own box`);
+    seen.add(`${Math.round(textWidth('Yoav', font, 1) * 100)}|${svg.match(/font-family="[^"]*"|font-weight="[^"]*"|font-style="[^"]*"|letter-spacing="[^"]*"/g)?.join(' ')}`);
+    assert.ok(JSON.stringify(personalRows(d, derive(d))).toLowerCase().includes(MARK_OPTIONS.font[font].toLowerCase()), `${font} is named on the sheet`);
+  }
+  assert.ok(seen.size >= 10, `${seen.size} of ${fonts.length} letterings differ in the drawing`);
+  // a typewriter face gives every letter the same room
+  assert.ok(Math.abs(textWidth('iiii', 'mono', 1) - textWidth('WWWW', 'mono', 1)) < 1e-9);
+  // said in the chat
+  for (const [words, font] of [['put YW on the dial in typewriter letters', 'mono'], ['put YW on the dial in heavy capitals', 'heavy'], ['put YW on the dial in bold italic', 'bolditalic'], ['put YW on the dial in fine-line capitals', 'hairline']]) assert.equal(readMarks(rp(words, normalize(DEFAULT_DESIGN)).patch.marks)[0].font, font, words);
+});
+
+test('letters of other alphabets, accents and signs are kept whole, measured for what they are, and drawn in reading order', async () => {
+  const { textWidth } = await import('../public/js/personal.js');
+  const { visualOrder, pieces } = await import('../public/js/personalart.js');
+  // an accent typed as a separate sign joins its letter, and is never split from it in the drawing
+  const d = normalize(withMarks(DEFAULT_DESIGN, M({ place: 'dial12', technique: 'printed', text: 'Zoe\u0308' })));
+  assert.equal(readMarks(d.marks)[0].text, 'Zo\u00eb');
+  assert.deepEqual(pieces('e\u0301a'), ['e\u0301', 'a']);
+  // an emoji made of several signs stays one sign
+  assert.equal(pieces('\u{1f468}\u200d\u{1f469}\u200d\u{1f467}').length, 1);
+  assert.ok(readMarks(normalize(withMarks(DEFAULT_DESIGN, M({ text: '\u2764\ufe0f' }))).marks)[0].text.includes('\u2764'));
+  // Hebrew is laid right to left letter by letter; Arabic stays joined, as one piece
+  assert.deepEqual(visualOrder('\u05d0\u05d1\u05d2'), ['\u05d2', '\u05d1', '\u05d0']);
+  assert.deepEqual(visualOrder('\u05d9\u05d5\u05d0\u05d1 2026').join(''), '2026 \u05d1\u05d0\u05d5\u05d9');
+  assert.deepEqual(visualOrder('\u062d\u0628\u064a\u0628\u064a'), ['\u062d\u0628\u064a\u0628\u064a']);
+  // widths: Hebrew letters by their own widths (a yod is narrow, a shin wide), an emoji a full square, an accent nothing extra
+  assert.ok(textWidth('\u05d9', 'serif', 1) < textWidth('\u05e9', 'serif', 1));
+  assert.ok(textWidth('\u2764', 'serif', 1) > 1.1);
+  assert.equal(textWidth('e\u0301', 'serif', 1), textWidth('e', 'serif', 1));
+  assert.ok(Math.abs(textWidth('\u00eb', 'serif', 1) - textWidth('e', 'serif', 1)) < 1e-9);
+  // and each is drawn, whole, in every place that takes it
+  for (const text of ['\u05d9\u05d5\u05d0\u05d1', '\u062d\u0628\u064a\u0628\u064a', 'Zo\u00eb', '\u2764\ufe0f', '1948']) for (const place of ['dial12', 'flank', 'back', 'bezel']) {
+    const dd = autofix({ caseback: 'solid', bezel: 'smooth', marks: JSON.stringify([M({ place, text, technique: place === 'dial12' ? 'printed' : 'engraved' })]) }).design, p = marksOf(dd)[0];
+    assert.equal(p.ok, true, `${text} ${place}`);
+    const svg = p.view === 'front' ? renderTop(dd) : p.view === 'back' ? renderBack(dd) : renderSides(dd), have = userTexts(group(svg, 0)[2]).join('');
+    for (const ch of [...text].filter((c) => c !== '\ufe0f')) assert.ok(have.includes(ch), `${text} on ${place}: ${ch} is drawn`);
+  }
+  // a script the house faces do not hold is said to be drawn in the device's own typeface
+  assert.match(marksOf(normalize(withMarks(DEFAULT_DESIGN, M({ place: 'dial12', technique: 'printed', text: '\u062d\u0628' }))))[0].notes.join(' '), /own device/);
+});
+
+test('a glass back sets two or three lines as separate runs around the ring, never joined by a dot when they fit', () => {
+  const two = normalize({ caseback: 'display', engraving: 'To my dear son', engraving2: 'with all my love' }), b2 = derive(two).personal.back;
+  assert.equal(b2.ok, true); assert.equal(b2.set.length, 2);
+  assert.deepEqual(b2.set.map((it) => it.text), ['To my dear son', 'with all my love']);
+  assert.notEqual(`${b2.set[0].turn} ${b2.set[0].arc.top}`, `${b2.set[1].turn} ${b2.set[1].arc.top}`, 'each run has its own part of the ring');
+  for (const it of b2.set) assert.ok(it.width <= it.room + 1e-6 && it.h >= MIN_LETTER.engraved);
+  const svg = renderBack(two);
+  assert.doesNotMatch(userTexts(svg).join('|'), /\u00b7/, 'no joining dot');
+  assert.match(backSentence(b2), /2 separate runs/);
+  const three = normalize({ caseback: 'display', engraving: 'Yoav', engraving2: '12.06.2026', engraving3: 'Forever', marks: JSON.stringify([M({ place: 'back', kind: 'symbol', symbol: 'heart' })]) });
+  assert.equal(derive(three).personal.back.set.length, 3);
+  assert.equal(new Set(derive(three).personal.back.set.map((it) => `${it.turn} ${it.arc.top}`)).size, 3);
+  // lines far too long to stand apart follow one another, and the client is told
+  const long = normalize({ caseback: 'display', engraving: 'x'.repeat(38), engraving2: 'y'.repeat(38) }), bl = derive(long).personal.back;
+  if (bl.ok && bl.set.length === 1) assert.ok(validate(long).some((i) => i.id === 'back-joined'));
+});
+
+test('a mark shares a solid back with the words: clear of every line, inside the plate, smaller if it must be, moved if nothing readable is left', () => {
+  for (const caseDiameter of [28, 34, 39, 46]) for (const layout of ['straight', 'arc']) for (const lines of [['Yoav'], ['To my dear son', 'with all my love'], ['One', 'Two', 'Three']]) for (const size of ['small', 'bold']) {
+    const d = normalize({ ...autofix({ caseDiameter, caseback: 'solid' }).design, engraving: lines[0], engraving2: lines[1] ?? '', engraving3: lines[2] ?? '', engravingLayout: layout, marks: JSON.stringify([M({ place: 'back', text: 'YW', size })]) });
+    const x = derive(d), p = x.personal.marks[0], b = x.personal.back, fr = x.personal.frame, name = `${caseDiameter} mm ${layout} ${lines.length} ${size}`;
+    if (!b.ok) continue;
+    if (!p.ok) { assert.match(p.why, /words fill/); assert.notEqual(marksOf(autofix(d).design)[0].place === 'back' && !marksOf(autofix(d).design)[0].ok, true, name); continue; }
+    assert.ok(Math.hypot(p.w / 2, Math.abs(p.y) + p.h / 2) <= fr.rr * 0.8, `${name}: inside the plate`);
+    for (const it of b.set) if (!it.arc) assert.ok(Math.abs(it.y - p.y) >= (it.h + p.h) / 2, `${name}: clear of “${it.text}”`);
+    assert.ok(p.letter >= p.minH - 1e-9, `${name}: still readable`);
+    assert.match(renderBack(d), new RegExp(`data-mark="0" data-place="back" data-drag="0 ${String(Math.round(p.y * 100) / 100).replace('.', '\\.')}`), `${name}: drawn where the sheet says`);
+  }
+});
+
+test('the watchmaker’s sheet gives every mark its position, size, depth and technique', () => {
+  const marks = [M({ place: 'dial12', technique: 'printed' }), M({ place: 'free', technique: 'applied', backing: 'oval', x: 3, y: 6 }), M({ place: 'bezel', text: 'DW' }), M({ place: 'flank', text: 'YW' }), M({ place: 'crown' }), M({ place: 'back' })];
+  const d = autofix({ bezel: 'smooth', caseback: 'solid', engraving: 'For Dana', marks: JSON.stringify(marks) }).design, rows = personalRows(d, derive(d));
+  const of = (i) => rows.find((r) => r[0] === `Mark ${i + 1}`)[1];
+  for (let i = 0; i < marks.length; i += 1) { assert.match(of(i), /\d mm/); assert.doesNotMatch(of(i), BAD); }
+  assert.match(of(0), /printed.*no depth|no depth/i);
+  assert.match(of(1), /3 mm right and 6 mm below the middle of the dial/); assert.match(of(1), /oval plate/); assert.match(of(1), /proud|thick|raised/);
+  assert.match(of(2), /6 o.clock/); assert.match(of(3), /left side|9 o.clock/); assert.match(of(4), /end of the crown/); assert.match(of(4), /deep/);
+  assert.match(of(5), /above the centre of the back|centre of the back/); assert.match(of(5), /deep/);
+  assert.match(JSON.stringify(rows), /Back engraving[^\]]*deep/);
+  // the tech pack carries the same rows
+  const pack = JSON.stringify(techPack(d));
+  for (let i = 0; i < marks.length; i += 1) assert.ok(pack.includes(JSON.stringify(of(i)).slice(1, 60)), `mark ${i + 1} is in the tech pack as on the sheet`);
+});
+
+test('the chat: letters, dates and signs with a place are marks; missing letters are asked for; long words are never lost', () => {
+  const base = autofix({ caseback: 'solid', bezel: 'smooth' }).design, x = derive(base);
+  const one = (words) => readPersonal(words, base, x);
+  assert.equal(readMarks(one('put a W on the crown').patch.marks)[0].place, 'crown');
+  assert.equal(readMarks(one('put DANA on the bezel').patch.marks)[0].place, 'bezel');
+  assert.equal(readMarks(one('write 12.06.2026 on the dial').patch.marks)[0].text, '12.06.2026');
+  assert.equal(readMarks(one('put \u2764 on the dial').patch.marks)[0].symbol, 'heart');
+  assert.equal(one('engrave \u05d9\u05d5\u05d0\u05d1 on the back').patch.engraving, '\u05d9\u05d5\u05d0\u05d1');
+  assert.equal(readMarks(one('put a plate with YW above 6').patch.marks)[0].backing, 'rounded');
+  // initials or names that were not given are asked for, and nothing is drawn or noted
+  for (const words of ['my initials on the dial without a plate', 'add my initials', 'engrave our names on the back', 'engrave the wedding date on the back']) {
+    const r = one(words);
+    assert.deepEqual(r.patch, {}, words); assert.match(r.lead, /^Gladly\. Which (initials|names|date)\?/, words);
+    const reply = sketch({ brief: words, current: base });
+    assert.equal(reply.options.length, 0, words); assert.match(reply.message, /Which (initials|names|date)\?/); assert.doesNotMatch(reply.message, /could not|Done/);
+  }
+  assert.equal(readMarks(one('my initials YW on the dial without a plate').patch.marks)[0].text, 'YW');
+  // a long dedication runs on to the next line; nothing is cut
+  const long = 'With all my love, to my dear husband David, forever and always, 12.06.2026', r = one(`engrave "${long}" on the back`);
+  assert.equal([r.patch.engraving, r.patch.engraving2, r.patch.engraving3].filter(Boolean).join(' '), long);
+  for (const k of ['engraving', 'engraving2', 'engraving3']) assert.ok([...r.patch[k]].length <= TEXT_LIMITS.engraving);
+  // longer than three lines can hold: said, and nothing engraved
+  const tooLong = one(`engrave "${'forever and always my love '.repeat(9).trim()}" on the back`);
+  assert.deepEqual(tooLong.patch, {}); assert.match(tooLong.lead, /three lines/);
+  // too long for the side: said plainly, with what the side holds, and engraved on the back
+  const side = sketch({ brief: 'engrave "To my dear Yoav forever 2026" on the side of the case', current: base });
+  assert.equal(side.options[0].design.engraving, 'To my dear Yoav forever 2026');
+  assert.match(side.message, /side of the case holds up to \d+ characters/); assert.match(side.message, /back/);
+  // a mark that had to move says why before it says where
+  const moved = sketch({ brief: 'engrave ABCD on the crown', current: base });
+  assert.match(moved.message, /end of the crown/); assert.match(moved.message, /nearest place that works/);
+  assert.notEqual(marksOf(moved.options[0].design)[0].place, 'crown');
+  // wide letters that do not fit are not told that "4 characters fit and yours has 2"
+  const wide = marksOf(normalize({ ...base, marks: JSON.stringify([M({ place: 'crown', text: 'WM' })]) }))[0];
+  if (!wide.ok) { const [fit, has] = [wide.why.match(/(\d+) characters? fits?/)?.[1], wide.why.match(/yours has (\d+)/)?.[1]]; assert.ok(!(fit && has) || Number(fit) < Number(has), wide.why); }
+});
+
+test('3D: the lens knows where each mark is, so the model can turn to it (crown, side, back, dial)', async () => {
+  const { partCensus } = await import('../public/js/render3d.js');
+  const { markAim, aimAngles } = await import('../public/js/personal3d.js');
+  const d = autofix({ bezel: 'smooth', caseback: 'solid', engraving: 'For Dana', marks: JSON.stringify([M({ place: 'crown' }), M({ place: 'flank', text: 'YW' }), M({ place: 'dial12', technique: 'printed' }), M({ place: 'free', technique: 'applied', backing: 'oval', x: 0.1, y: 6 })]) }).design;
+  partCensus(d);
+  const toLens = (a) => { // the mark's normal after the turn: it must point at the viewer (z towards the lens)
+    const [nx, ny, nz] = a.n, cy = Math.cos(a.yaw), sy = Math.sin(a.yaw), x1 = nx * cy + nz * sy, z1 = -nx * sy + nz * cy, cp = Math.cos(a.pitch), sp = Math.sin(a.pitch);
+    return ny * sp + z1 * cp;
+  };
+  const crown = markAim(0), side = markAim(1), dial = markAim(2), plate = markAim(3), back = markAim('back');
+  for (const a of [crown, side, dial, plate, back]) { assert.ok(a && a.look && a.target.r > 2 && a.target.at.every(Number.isFinite)); }
+  assert.ok(crown.target.at[0] > 15, 'the crown is at 3');
+  assert.ok(side.target.at[0] < -15, 'the left side is at 9'); assert.ok(Math.abs(side.roll) > 1, 'laid over so the lettering reads across');
+  assert.ok(back.target.at[2] < 0);
+  assert.ok(toLens({ ...aimAngles([1, 0, 0]), n: [1, 0, 0] }) > 0.9); assert.ok(toLens({ ...aimAngles([-1, 0, 0]), n: [-1, 0, 0] }) > 0.9);
+  assert.ok(toLens({ ...aimAngles([0, 0, 1]), n: [0, 0, 1] }) > 0.85); assert.ok(toLens({ ...aimAngles([0, 0, -1]), n: [0, 0, -1] }) > 0.85);
+  assert.ok(toLens({ ...aimAngles([0, 1, 0]), n: [0, 1, 0] }) > 0.9);
+  assert.equal(markAim(17), null);
+  // a plate has a body under its face: the face stands a plate's thickness above the dial
+  assert.ok(plate.target.at[2] > dial.target.at[2] + 0.15, 'the plate stands proud of the dial');
 });

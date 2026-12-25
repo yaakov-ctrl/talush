@@ -4,10 +4,60 @@
 // at the place the engine measured. Stripes on the strap follow the strap's own curve.
 import * as THREE from '../vendor/three.module.js';
 import { TECHNIQUES, figureArt } from './figures.js';
-import { sectorPath, figureInk, inlayPath, stoneOf, inlayOf } from './details.js';
+import { sectorPath, figureInk, inlayPath, stoneOf, inlayOf, readDetails } from './details.js';
 import { mixHex, lumaOf } from './colours.js';
 
 const rad = (deg) => (deg * Math.PI) / 180;
+
+// ---------- dial artwork (detail kind 'art'): any drawing or picture as a layer of the dial itself ----------
+const pictures = new Map();
+function pictureOf(url) {
+  if (!pictures.has(url)) { const img = new Image(); img.src = url; pictures.set(url, img); if (pictures.size > 6) pictures.delete(pictures.keys().next().value); }
+  return pictures.get(url);
+}
+const decoded = (img) => Boolean(img && img.complete && img.naturalWidth);
+const artUrls = (design) => readDetails(design?.details).filter((m) => m.kind === 'art' && m.image).map((m) => m.image);
+/** Resolves when every picture of this design's dial artwork is decoded (a still is made only then). */
+export const artReady = (design) => Promise.all(artUrls(design).map((url) => { const img = pictureOf(url); return decoded(img) ? null : new Promise((done) => { img.addEventListener('load', done, { once: true }); img.addEventListener('error', done, { once: true }); }); }));
+/** Call `then` once when a picture of the dial artwork that was not yet decoded becomes ready (the model is then built again with it). */
+export function whenArt(design, then) { for (const url of artUrls(design)) { const img = pictureOf(url); if (!decoded(img)) img.addEventListener('load', then, { once: true }); } }
+/**
+ * Paint the dial artwork into the dial's own texture: over the base finish, under the printing, the markers and the hands.
+ * `g` the colour sheet, `hx` the height sheet (or null) and `mx` the metal mask (or null), all scaled so 1 unit is 1 mm, y down.
+ * Under a printed, lacquered or enamelled artwork the dial's pattern is covered (no guilloche shows through, the ink is not metal);
+ * an engraved one is cut into the dial instead.
+ */
+export function paintArt(g, hx, mx, list, { a, b, shaped, dialBase }) {
+  for (const p of list ?? []) {
+    if (p.kind !== 'art' || p.ok === false || !p.items?.length) continue;
+    const it = p.items[0], k = Math.max(it.w, it.h) / 2, engraved = p.technique === 'engraving';
+    const img = p.image ? pictureOf(p.image) : null;
+    if (p.image && !decoded(img)) continue;
+    const body = p.image ? null : new Path2D(p.art);
+    const tone = p.tone || mixHex(dialBase ?? '#888888', lumaOf(dialBase ?? '#888888') > 0.5 ? '#000000' : '#ffffff', 0.22);
+    const lay = (ctx, paint) => {
+      ctx.save();
+      ctx.beginPath(); if (shaped) ctx.rect(-a, -b, 2 * a, 2 * b); else ctx.arc(0, 0, a, 0, Math.PI * 2); ctx.clip();
+      ctx.translate(it.x, it.y); if (it.rot) ctx.rotate(rad(it.rot));
+      ctx.beginPath(); ctx.rect(-it.w / 2, -it.h / 2, it.w, it.h); ctx.clip();
+      paint(ctx);
+      ctx.restore();
+    };
+    const shape = (ctx, fill, alpha) => { ctx.globalAlpha = alpha; ctx.fillStyle = fill; if (img) ctx.fillRect(-it.w / 2, -it.h / 2, it.w, it.h); else { ctx.scale(k, k); ctx.fill(body, 'evenodd'); } };
+    lay(g, (ctx) => {
+      ctx.globalAlpha = p.opacity ?? 1;
+      if (img) {
+        // cover the box, keeping the picture's own proportions; drawn at the sheet's full resolution
+        const s = Math.max(it.w / img.naturalWidth, it.h / img.naturalHeight), w = img.naturalWidth * s, h = img.naturalHeight * s;
+        ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high';
+        ctx.drawImage(img, -w / 2, -h / 2, w, h);
+      } else { ctx.fillStyle = tone; ctx.scale(k, k); ctx.fill(body, 'evenodd'); }
+    });
+    const cover = Math.min(1, (p.opacity ?? 1) * 1.15);
+    if (hx) lay(hx, (ctx) => shape(ctx, engraved ? '#5c5c5c' : '#808080', engraved ? 1 : cover)); // flat ink over the pattern, or a cut below it
+    if (mx && !engraved) lay(mx, (ctx) => shape(ctx, '#000', cover)); // ink, lacquer and enamel are not metal
+  }
+}
 /** The hours a figure or a stone stands at, so the model leaves the catalogue marker out there. */
 export const detailHours = (x) => (x.details ?? []).filter((p) => p.host === 'markers').flatMap((p) => p.items.map((it) => it.hour));
 
@@ -63,6 +113,40 @@ function paintDial(g, list, ctx) {
 }
 
 /**
+ * How each figure is made, as the light sees it: `h` takes its height (mid grey is the dial; lighter stands proud, darker is cut in),
+ * `m` what it is made of (green: roughness, blue: metal). An applied figure is polished metal standing on the dial with a bevelled edge,
+ * an engraved one is cut below it, enamel is flat and glassy, print is flat and matt. Same shapes as the colour sheet, in mm, y down.
+ */
+function paintRelief(h, m, list, mmToPx) {
+  const SURFACE = { applied: [0.16, 1], engraved: [0.42, 0.55], enamel: [0.06, 0], printed: [0.6, 0], cutout: [0.3, 0.8] };
+  const rgb = (rough, metal) => `rgb(0,${Math.round(rough * 255)},${Math.round(metal * 255)})`;
+  for (const p of list) {
+    if (p.kind !== 'figure' || !p.items?.length) { if (p.kind === 'text' || p.kind === 'sector' || p.kind === 'stripe') continue; continue; }
+    const art = figureArt(p), s = p.sizeMm / 2, body = new Path2D(art.d), lines = art.s ? new Path2D(art.s) : null;
+    const [rough, metal] = SURFACE[p.technique] ?? SURFACE.printed, w = Math.max(TECHNIQUES[p.technique].minLine, p.sizeMm * 0.028) / s;
+    const raised = p.technique === 'applied', sunk = p.technique === 'engraved' || p.technique === 'cutout';
+    for (const it of p.items) {
+      for (const ctx of [h, m]) { ctx.save(); ctx.translate(it.x, it.y); ctx.rotate(rad(it.rot)); ctx.scale(s, s); ctx.lineJoin = 'round'; ctx.lineCap = 'round'; }
+      m.fillStyle = m.strokeStyle = rgb(rough, metal);
+      if (p.treatment === 'line') { m.lineWidth = w; m.stroke(body); if (lines) m.stroke(lines); h.strokeStyle = sunk ? '#3c3c3c' : raised ? '#d8d8d8' : '#808080'; h.lineWidth = w; if (raised || sunk) { h.stroke(body); if (lines) h.stroke(lines); } }
+      else {
+        m.fill(body, 'nonzero');
+        if (raised || sunk) {
+          // a soft shoulder first (the bevel), then the flat top or floor inside it
+          const edge = Math.min(0.14, Math.max(0.05, p.sizeMm * 0.012)) * mmToPx;
+          h.fillStyle = h.strokeStyle = raised ? '#e6e6e6' : '#363636';
+          if ('filter' in h) h.filter = `blur(${edge.toFixed(2)}px)`;
+          h.fill(body, 'nonzero');
+          if ('filter' in h) h.filter = 'none';
+          if (lines) { h.strokeStyle = raised ? '#9a9a9a' : '#242424'; h.lineWidth = w; h.stroke(lines); } // the drawn lines are cut into an applied figure, and deeper into an engraved one
+        }
+      }
+      h.restore(); m.restore();
+    }
+  }
+}
+
+/**
  * Build every detail of the watch into `root`.
  * o: { d, x, root, bag, a, b, A, B, zDial, zCase, zBezel, zFlank, flankTall, lugTop(t), lug, zCrown, crownDeg, crownTip, metal, applied, ink, dialBase, texSize }.
  */
@@ -73,15 +157,22 @@ export function addDetails(o) {
   // ----- painted on the dial -----
   const onDial = list.filter((p) => ['dial', 'markers'].includes(p.host) && ['sector', 'stripe', 'figure', 'text', 'custom'].includes(p.kind));
   if (onDial.length) {
-    const R = Math.max(o.a, o.b), size = Math.min(o.texSize ?? 2048, 2048), cv = document.createElement('canvas');
-    cv.width = cv.height = size;
-    const g = cv.getContext('2d'), k = size / (2 * R);
-    g.setTransform(k, 0, 0, k, size / 2, size / 2);
-    // only inside the dial's own outline
-    g.beginPath(); if (o.shaped) g.rect(-o.a, -o.b, 2 * o.a, 2 * o.b); else g.arc(0, 0, o.a - 0.05, 0, Math.PI * 2); g.clip();
+    // sharp when the lens is right in: the sheet follows the model's own texture size (4096 for stills and close work), about 130 px to the millimetre
+    const R = Math.max(o.a, o.b), size = Math.min(o.texSize ?? 2048, 4096);
+    const sheetOf = (fill) => { const c = document.createElement('canvas'); c.width = c.height = size; const q = c.getContext('2d'), k = size / (2 * R); if (fill) { q.fillStyle = fill; q.fillRect(0, 0, size, size); } q.setTransform(k, 0, 0, k, size / 2, size / 2); q.beginPath(); if (o.shaped) q.rect(-o.a, -o.b, 2 * o.a, 2 * o.b); else q.arc(0, 0, o.a - 0.05, 0, Math.PI * 2); q.clip(); return [c, q]; };
+    const [cv, g] = sheetOf(null); // only inside the dial's own outline
     paintDial(g, onDial, o);
-    const map = keep(new THREE.CanvasTexture(cv)); map.colorSpace = THREE.SRGBColorSpace; map.anisotropy = 8;
-    const skin = new THREE.Mesh(keep(new THREE.PlaneGeometry(2 * R, 2 * R)), keep(new THREE.MeshPhysicalMaterial({ map, transparent: true, alphaTest: 0.02, roughness: 0.45, metalness: 0.1, clearcoat: 0.3, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 })));
+    const map = keep(new THREE.CanvasTexture(cv)); map.colorSpace = THREE.SRGBColorSpace; map.anisotropy = 16;
+    const made = { map, transparent: true, alphaTest: 0.02, roughness: 0.45, metalness: 0.1, clearcoat: 0.3, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 };
+    if (onDial.some((p) => p.kind === 'figure')) {
+      // each figure as it is made: applied stands proud in polished metal with a bevel, engraved is cut in, enamel is flat glass, print is flat ink
+      const [hc, h] = sheetOf('#808080'), [mc, m] = sheetOf('rgb(0,115,25)');
+      paintRelief(h, m, onDial, size / (2 * R));
+      const bump = keep(new THREE.CanvasTexture(hc)), pbr = keep(new THREE.CanvasTexture(mc));
+      bump.anisotropy = pbr.anisotropy = 8;
+      Object.assign(made, { bumpMap: bump, bumpScale: 2.2, roughnessMap: pbr, metalnessMap: pbr, roughness: 1, metalness: 1, clearcoat: onDial.some((p) => p.kind === 'figure' && p.technique === 'enamel') ? 0.9 : 0.25, clearcoatRoughness: 0.06, envMapIntensity: 1.15 });
+    }
+    const skin = new THREE.Mesh(keep(new THREE.PlaneGeometry(2 * R, 2 * R)), keep(new THREE.MeshPhysicalMaterial(made)));
     skin.position.z = o.zDial + 0.028; skin.renderOrder = 2; skin.userData.detail = 'dial';
     root.add(skin);
   }

@@ -177,6 +177,56 @@ export function printSheet(sheet) {
   for (const part of sheet.querySelectorAll('details')) part.open = true;
   window.print();
 }
+/** Where the page runs inside a preview frame, printing and plain downloads are blocked: files are saved through the preview itself. */
+export const inPreview = () => typeof window !== 'undefined' && typeof window.claude?.use === 'function';
+/**
+ * The sheet as one file that opens anywhere: the page's own styles inside it, every section open, drawings as they are on screen.
+ * @param {Element} sheet the `.techsheet` on the page
+ * @returns {Promise<Blob>}
+ */
+export async function sheetHtmlBlob(sheet, title = 'Watch') {
+  const paper = sheet.querySelector('.sheet-paper').cloneNode(true);
+  for (const part of paper.querySelectorAll('details')) part.setAttribute('open', '');
+  for (const node of paper.querySelectorAll('script, [hidden]')) node.remove();
+  const css = (await Promise.all(['styles.css', 'pages.css'].map((file) => fetch(file).then((r) => (r.ok ? r.text() : '')).catch(() => '')))).join('\n')
+    .replace(/@font-face\s*{[^}]*}/g, '').replace(/<\/style/gi, '');
+  const safe = (text) => String(text).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
+  const html = `<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8">
+<title>${safe(title)}: watchmaker’s sheet · Trait</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>${css}
+html, body { height: auto !important; display: block !important; background: #fff; }
+body { margin: 0; padding: 24px 16px 48px; }
+.techsheet { max-width: 1040px; margin: 0 auto; }
+.sheet-saved-note { max-width: 1040px; margin: 0 auto 16px; font: 400 13.5px/1.5 var(--sans); color: var(--soft); }
+@media print { .sheet-saved-note { display: none; } body { padding: 0; } }
+</style>
+</head>
+<body>
+<p class="sheet-saved-note">Saved from Trait on ${safe(date(new Date().toISOString()))}. To make a PDF, print this page and choose “Save as PDF”.</p>
+<div class="techsheet">${paper.outerHTML}</div>
+</body>
+</html>`;
+  return new Blob([html], { type: 'text/html;charset=utf-8' });
+}
+/** Save the sheet as a file; says so in `status` only once it is really saved, and says why when it is not. */
+export async function saveSheet(sheet, title, status, button) {
+  if (button) button.disabled = true;
+  status.classList.remove('form-status--error');
+  status.textContent = 'Preparing the file…';
+  try {
+    const { saveBlob, fileName } = await import('../photokit.js');
+    await saveBlob(await sheetHtmlBlob(sheet, title), fileName(title, 'sheet', 'html'));
+    status.textContent = 'Saved. Open the file in any browser; print it from there to make a PDF.';
+  } catch (e) {
+    status.textContent = e?.message || 'The file could not be saved. Please try again.';
+    status.classList.add('form-status--error');
+  }
+  if (button) button.disabled = false;
+}
 // Printing from the browser's own menu opens every part of the sheet too.
 if (typeof window !== 'undefined' && window.addEventListener) {
   let closed = [];
@@ -262,12 +312,16 @@ export function techSheet(design, { title, notes, issued, expanded = false, intr
   const sync = () => { openAll.textContent = [...paper.querySelectorAll('details')].some((p) => !p.open) ? 'Open every section' : 'Close the sections'; };
   paper.addEventListener('toggle', sync, true);
   sync();
+  const saved = el('p', { class: 'form-status techsheet-status', role: 'status' });
   sheet.append(
     el('div', { class: 'techsheet-bar' },
       el('div', { class: 'techsheet-intro' }, el('p', { class: 'eyebrow' }, 'The build document'), el('h3', {}, 'Watchmaker’s sheet'),
         el('p', { class: 'sub' }, intro ?? 'Everything a watchmaker needs to build this watch: parts, dimensions with tolerances, finishing, assembly steps, tests and four drawings.')),
       el('div', { class: 'techsheet-actions' }, openAll,
-        el('button', { type: 'button', class: 'btn primary small techsheet-print', onclick: () => printSheet(sheet) }, 'Print or save as PDF'))),
+        // inside a preview frame the browser's print is blocked, so only the file is offered there; the live site offers both
+        !inPreview() && el('button', { type: 'button', class: 'btn primary small techsheet-print', onclick: () => printSheet(sheet) }, 'Print or save as PDF'),
+        el('button', { type: 'button', class: `btn small techsheet-save${inPreview() ? ' primary' : ''}`, title: 'One file with the whole sheet and its drawings. It opens in any browser.', onclick: (e) => saveSheet(sheet, pack.title ?? title ?? 'Watch', saved, e.currentTarget) }, 'Download the sheet')),
+      saved),
     paper);
   return sheet;
 }

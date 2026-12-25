@@ -5,7 +5,8 @@
 import { CASE_MATERIALS, SYMBOLS, buckleOf } from './catalog.js';
 import { normalize, derive } from './engine.js';
 import { textWidth } from './personal.js';
-import { textOf, backDetails, sideDetails } from './details.js'; // free design: editable standard texts, figures on the back, inlays on the side
+import { textOf, backDetails, sideDetails } from './details.js';
+import { outerArt, backMovementArt, sideStrapArt, sideBezelArt, sideCrownArt } from './render.js'; // the back and sides are drawn from the front drawing's own geometry (a cycle that is safe: both sides only call each other inside functions) // free design: editable standard texts, figures on the back, inlays on the side
 
 const f = (n) => Math.round(n * 100) / 100;
 const rad = (deg) => (deg * Math.PI) / 180;
@@ -13,8 +14,10 @@ const rgb = (hex) => { const n = parseInt(hex.slice(1), 16); return [n >> 16, (n
 const mix = (from, to, t) => { const a = rgb(from), b = rgb(to); return `#${a.map((v, i) => Math.round(v + (b[i] - v) * t).toString(16).padStart(2, '0')).join('')}`; };
 const luma = (hex) => { const [r, g, b] = rgb(hex); return (0.299 * r + 0.587 * g + 0.114 * b) / 255; };
 const stops = (list) => list.map(([o, col, op]) => `<stop offset="${o}" stop-color="${col}"${op == null ? '' : ` stop-opacity="${op}"`}/>`).join('');
-const SANS = "'Hanken Grotesk', Futura, sans-serif";
+// Hebrew is set in the one Hebrew face the site carries in every lettering, so it is drawn the same on every device (and measured: personal.js textWidth)
+const SANS = "'Hanken Grotesk', 'Frank Ruhl Libre', Futura, sans-serif";
 const SERIF = "Newsreader, 'Frank Ruhl Libre', Garamond, serif";
+const MONO = "'DM Mono', 'Frank Ruhl Libre', ui-monospace, monospace";
 /**
  * The letterings. There is no script typeface on the site, so "script" is the italic of the house serif.
  * squeeze: the letters are drawn narrower; stencil: each letter is bridged by a fine gap; stacked: one letter above the other;
@@ -28,6 +31,12 @@ export const LETTERING = {
   stencil: { family: SANS, weight: 700, style: 'normal', spacing: 0.08, stencil: true },
   stacked: { family: SERIF, weight: 500, style: 'normal', spacing: 0, stacked: true },
   ringed: { family: SERIF, weight: 500, style: 'normal', spacing: 0.02, ringed: true },
+  // more hands, all from the faces the site carries: a typewriter, hair-fine capitals, heavy capitals, wide-set Roman capitals, a bold italic
+  mono: { family: MONO, weight: 400, style: 'normal', spacing: 0 },
+  hairline: { family: SANS, weight: 200, style: 'normal', spacing: 0.14 },
+  heavy: { family: SANS, weight: 900, style: 'normal', spacing: 0.03 },
+  roman: { family: SERIF, weight: 500, style: 'normal', spacing: 0.2 },
+  bolditalic: { family: SERIF, weight: 800, style: 'italic', spacing: 0 },
 };
 const TONE = { silver: '#d5d8de', gilt: '#d8b566', rose: '#d49a7a', black: '#1c1c22', white: '#f4f2ea', blue: '#27479c' };
 const BRIDGE = { rhodium: '#bfc3ca', gilt: '#cfa95a', rose: '#d0957a', black: '#3a3c44', blue: '#2a4a98' };
@@ -48,12 +57,25 @@ export const inlineUserText = (markup) => String(markup).replace(/ data-t="([0-9
 export const userTexts = (markup) => [...String(markup).matchAll(/data-(?:t|run)="([0-9a-f-]+)"/g)].map((m) => String.fromCodePoint(...m[1].split('-').map((h) => parseInt(h, 16))));
 
 const RTL = /[\u0590-\u08ff\ufb1d-\ufdff\ufe70-\ufefc]/;
+/** Letters that join to their neighbours (Arabic and its kin): a word of them is one piece, never set letter by letter. */
+export const JOINED = /[\u0600-\u06ff\u0750-\u077f\u08a0-\u08ff\ufb50-\ufdff\ufe70-\ufefc]/;
+const MARKS_ON = /^[\p{M}\u200c\u200d\ufe0e\ufe0f\u{1f3fb}-\u{1f3ff}]$/u;
+/** A run of text as the pieces that are set one by one: a letter with its accents, an emoji with all its parts, a whole word of joined letters. */
+export function pieces(text) {
+  const str = String(text);
+  let list;
+  try { list = [...new Intl.Segmenter(undefined, { granularity: 'grapheme' }).segment(str)].map((g) => g.segment); }
+  catch { list = []; for (const ch of str) { if (list.length && (MARKS_ON.test(ch) || /\u200d$/.test(list[list.length - 1]))) list[list.length - 1] += ch; else list.push(ch); } }
+  const out = [];
+  for (const g of list) { if (out.length && JOINED.test(g) && JOINED.test(out[out.length - 1])) out[out.length - 1] += g; else out.push(g); }
+  return out;
+}
 /**
- * The characters of a run in the order they are seen, left to right. Letters set one by one along a curve are placed
+ * The pieces of a run in the order they are seen, left to right. Letters set one by one along a curve are placed
  * by hand, so Hebrew is turned here: its letters run right to left, while numbers and Latin words inside it keep their own way.
  */
 export function visualOrder(text) {
-  const chars = [...String(text)];
+  const chars = pieces(text);
   if (!RTL.test(text)) return chars;
   const kinds = chars.map((ch) => (RTL.test(ch) ? 'R' : /[\p{L}\p{N}]/u.test(ch) ? 'L' : 'N')), base = kinds.find((k) => k !== 'N') ?? 'L';
   // a space or a sign between two runs of the same direction belongs to them; otherwise it follows the line
@@ -63,6 +85,12 @@ export function visualOrder(text) {
   for (const r of runs) if (r.dir === 'R') r.chars.reverse();
   if (base === 'R') runs.reverse();
   return runs.flatMap((r) => r.chars);
+}
+/** Where the fine gap of a stencil falls in each letter of a run: mm from the middle of the run, one for every letter that is not a space. */
+export function stencilCuts(text, font, letter, width = 0) {
+  const seen = visualOrder(text), own = seen.map((ch) => textWidth(ch, font, letter)), sum = own.reduce((a, v) => a + v, 0) || 1, k = width > 0 ? width / sum : 1;
+  let at = -(sum * k) / 2;
+  return seen.flatMap((ch, i) => { const mid = at + (own[i] * k) / 2; at += own[i] * k; return ch.trim() ? [mid] : []; });
 }
 
 /** The layers one mark is painted in, back to front: [colour, dx, dy, opacity]. Shared with the 3D skins (personal3d.js). */
@@ -91,7 +119,10 @@ export function glyph(p, o) {
   const paint = (col, width) => (o.outline ? `fill="none" stroke="${col}" stroke-width="${f(width)}" stroke-linejoin="round"` : `fill="${col}"`);
   const textAt = (text, tx, ty, letter, font, lone = false) => {
     const L = LETTERING[font] ?? LETTERING.serif, px = f(letter / 0.7);
-    const attrs = `font-size="${px}" font-family="${L.family}" font-weight="${L.weight}" font-style="${L.style}" letter-spacing="${f(px * L.spacing)}" text-anchor="middle"${o.width > 0 && !lone ? ` textLength="${f(o.width)}" lengthAdjust="spacing" style="font-optical-sizing:none"` : ''}`;
+    // every letter is drawn at the face's own design size (no optical sizing), so its width is the width the engine measured, on the dial as on the back
+    const joined = JOINED.test(text), gap = joined ? 0 : px * L.spacing;
+    const attrs = `font-size="${px}" font-family="${L.family}" font-weight="${L.weight}" font-style="${L.style}" letter-spacing="${f(gap)}" text-anchor="middle"${o.width > 0 && !lone ? ` textLength="${f(o.width)}" lengthAdjust="${joined ? 'spacingAndGlyphs' : 'spacing'}"` : ''} style="font-optical-sizing:none"`;
+    tx += o.width > 0 && !lone ? 0 : gap / 2; // the space after the last letter is not part of the word: the letters themselves are centred
     const say = (t) => (inline ? `>${esc(t)}<` : ` data-t="${hex(t)}"><`);
     if (arc && o.width > 0 && !lone) {
       // a fitted run: every letter is set on the curve by hand, at the width the engine measured, so the run is exactly as long as its field allows and never falls off its path
@@ -118,15 +149,15 @@ export function glyph(p, o) {
     let mask = '', ring = '';
     if (L.stencil && !lone) {
       // a fine upright gap through each letter, as a stencil has
-      const w = chars.length * 1.05 * letter, bar = letter * 0.1, top = ty - letter * 1.5, tall = letter * 3;
-      const cuts = chars.map((_, i) => tx - w / 2 + (i + 0.5) * 1.05 * letter), edges = [tx - w, ...cuts.flatMap((c) => [c - bar / 2, c + bar / 2]), tx + w];
+      const w = textWidth(text, font, letter) + letter, bar = letter * 0.1, top = ty - letter * 1.5, tall = letter * 3;
+      const cuts = stencilCuts(text, font, letter, o.width).map((c) => tx - gap / 2 + c), edges = [tx - w, ...cuts.flatMap((c) => [c - bar / 2, c + bar / 2]), tx + w];
       let strips = '';
       for (let k = 0; k < edges.length; k += 2) strips += `<rect x="${f(edges[k])}" y="${f(top)}" width="${f(edges[k + 1] - edges[k])}" height="${f(tall)}"/>`;
       defs += `<clipPath id="${id}s" clipPathUnits="userSpaceOnUse">${strips}</clipPath>`;
       mask = ` clip-path="url(#${id}s)"`;
     }
-    if (L.ringed && !lone) ring = layers((col, dx, dy, op) => `<circle cx="${f(tx + dx)}" cy="${f(ty + dy)}" r="${f(p.w / 2 - letter * 0.07)}" fill="none" stroke="${col}" stroke-width="${f(letter * 0.1)}" opacity="${op}"/>`);
-    const squeeze = L.squeeze && !lone ? [`<g transform="translate(${f(tx)} 0) scale(${L.squeeze} 1) translate(${f(-tx)} 0)">`, '</g>'] : ['', ''];
+    if (L.ringed && !lone) ring = layers((col, dx, dy, op) => `<circle cx="${f(tx - gap / 2 + dx)}" cy="${f(ty + dy)}" r="${f(p.w / 2 - letter * 0.07)}" fill="none" stroke="${col}" stroke-width="${f(letter * 0.1)}" opacity="${op}"/>`);
+    const squeeze = L.squeeze && !lone ? [`<g transform="translate(${f(tx - gap / 2)} 0) scale(${L.squeeze} 1) translate(${f(-(tx - gap / 2))} 0)">`, '</g>'] : ['', ''];
     return ring + squeeze[0] + layers((col, dx, dy, op) => `<text x="${f(tx + dx)}" y="${f(ty + dy + letter / 2)}" ${attrs} ${paint(col, letter * 0.07)} opacity="${op}"${mask}${say(text)}/text>`) + squeeze[1];
   };
   if (p.kind === 'text') body = textAt(p.text, x, y, p.letter, p.font);
@@ -259,14 +290,13 @@ const inkOn = (metal) => (luma(metal) < 0.3 ? { fill: '#c9ccd4', lip: '#000000' 
 
 /** Where each of the client's words and marks sits on the back, in mm from its centre (y down, seen from behind). */
 export function backItems(d, x) {
-  const P = x.personal, fr = P.frame, back = P.back, rr = fr.rr, out = [];
+  const P = x.personal, fr = P.frame, back = P.back, out = [];
   const marks = P.marks.filter((p) => p.ok && p.place === 'back');
   // the words, as the engine fitted them (personal.js backOf): each run with its own field, letter height and exact width
-  for (const it of back.set) out.push({ text: it.text, y: it.y, h: it.h, font: back.font, arc: it.arc, width: it.width, room: it.room });
+  for (const it of back.set) out.push({ text: it.text, y: it.y, h: it.h, font: back.font, arc: it.arc, width: it.width, room: it.room, turn: it.turn ?? 0 });
   for (const p of P.marks) if (p.ok && p.place === 'backFree') out.push({ p, x: p.x, y: p.y, rot: p.rot, arc: null });
   for (const p of marks) {
-    const y = fr.display ? p.y : !(back.on && back.ok) ? 0 : back.layout === 'arc' ? (back.set[2] ? -rr * 0.14 : 0) : Math.min(...back.set.map((it) => it.y)) - p.h / 2 - back.h * 1.4;
-    out.push({ p, y, arc: p.kind === 'text' ? p.arc : null });
+    out.push({ p, y: p.y, arc: p.kind === 'text' ? p.arc : null }); // personal.js derivePersonal has set where it stands among the words
   }
   return out;
 }
@@ -281,17 +311,8 @@ export function renderBack(design, { inline = false } = {}) {
   const lug = x.lugToLug / 2, lw = d.lugWidth / 2;
   let defs = metalDefs(u, metal, d) + `<radialGradient id="${u}q" cx=".38" cy=".32" r=".9">${stops([[0, mix(backMetal, '#ffffff', 0.45)], [0.5, backMetal], [1, mix(backMetal, '#000000', 0.32)]])}</radialGradient>`;
   let s = '';
-  // strap, seen from its lining
-  const lining = d.liningTint || mix(d.strapColor, '#000000', 0.35), metalBand = ['bracelet', 'milanese'].includes(d.strap);
-  for (const up of [-1, 1]) s += `<rect x="${f(-lw)}" y="${f(up < 0 ? -48 : B - 4)}" width="${f(2 * lw)}" height="${f(48 - B + 4)}" fill="${metalBand ? `url(#${u}m)` : lining}" stroke="#000" stroke-opacity=".4" stroke-width=".15"/>`;
-  // lugs
-  for (const sx of [-1, 1]) for (const sy of [-1, 1]) s += `<path d="M ${f(sx * (lw + 0.2))} ${f(sy * B * 0.55)} L ${f(sx * (lw + 0.2))} ${f(sy * lug)} Q ${f(sx * (lw + 1.4))} ${f(sy * (lug + 0.7))} ${f(sx * (lw + 2.5))} ${f(sy * lug)} L ${f(sx * Math.min(A * 0.86, lw + 4.2))} ${f(sy * B * 0.5)} Z" fill="url(#${u}m)" stroke="#000" stroke-opacity=".45" stroke-width=".12"/>`;
-  // crown, mirrored: from behind, 3 o'clock is on the left
-  const cr = fr.crownR, crownAt = d.crownPosition;
-  const crown = (tx, ty, rot) => `<g transform="translate(${f(tx)} ${f(ty)}) rotate(${rot})"><rect x="-.3" y="${f(-cr * 0.5)}" width="1.2" height="${f(cr)}" fill="${mix(metal, '#000000', 0.4)}"/><rect x=".8" y="${f(-cr)}" width="3" height="${f(2 * cr)}" rx=".7" fill="url(#${u}v)" stroke="#000" stroke-opacity=".5" stroke-width=".1"/>${[...Array(7)].map((_, i) => `<path d="M 1.1 ${f(-cr + (2 * cr * (i + 0.5)) / 7)} h 2.4" stroke="#000" stroke-opacity=".35" stroke-width=".1"/>`).join('')}</g>`;
-  s += crownAt === '12' ? crown(0, -B, -90) : crownAt === '4' ? crown(-A * Math.cos(rad(30)), A * Math.sin(rad(30)), 150) : crown(-A, 0, 180);
-  // case and back plate
-  s += `<path d="${outlinePath(d.caseShape, A, B)}" fill="url(#${u}m)" stroke="#000" stroke-opacity=".55" stroke-width=".16"/>`;
+  // the strap from its lining, the lugs, the crown and pushers on their mirrored side, the case band: the front drawing's own geometry, seen from behind
+  { const o = outerArt(d); defs += o.defs; s += o.strap + o.body; }
   s += `<path d="${outlinePath(d.caseShape, A - 1.6, B - 1.6)}" fill="none" stroke="#fff" stroke-opacity=".35" stroke-width=".12"/>`;
   const pA = A - 3.1, pB = B - 3.1, round = d.caseShape === 'round';
   s += `<path d="${outlinePath(d.caseShape, pA + 1.1, pB + 1.1)}" fill="${mix(backMetal, '#000000', 0.25)}" stroke="#000" stroke-opacity=".5" stroke-width=".1"/>`;
@@ -309,20 +330,10 @@ export function renderBack(design, { inline = false } = {}) {
   const line = (text, y, h, font, extra = {}) => own({ kind: 'text', text, font, letter: h }, { x: 0, y, ...ink, ...extra });
   if (fr.display) {
     // the glass, the movement behind it, and the metal ring that carries the words
-    const w = fr.windowR, auto = c.type === 'automatic', gold = '#cfa95a', steel = '#c9ccd3';
+    const w = fr.windowR;
     defs += `<clipPath id="${u}w"><circle r="${f(w)}"/></clipPath><radialGradient id="${u}g" cx=".35" cy=".3" r=".8">${stops([[0, '#fff', 0.28], [0.5, '#fff', 0.05], [1, '#fff', 0]])}</radialGradient>`;
     s += `<circle r="${f(w + 0.5)}" fill="${mix(backMetal, '#000000', 0.45)}"/><circle r="${f(w)}" fill="#15130f"/><g clip-path="url(#${u}w)">`;
-    if (c.type === 'quartz') s += `<circle r="${f(w * 0.8)}" fill="#b9bcc4"/><circle cx="${f(w * 0.2)}" cy="${f(w * 0.1)}" r="${f(w * 0.36)}" fill="#d9dbe0" stroke="#777" stroke-width=".12"/>`;
-    else {
-      s += `<circle r="${f(w * 0.97)}" fill="${steel}"/>`;
-      for (let i = 0; i < 26; i++) s += `<path d="M ${f(-w)} ${f(-w + i * w * 0.085)} L ${f(w)} ${f(-w * 0.45 + i * w * 0.085)}" stroke="${i % 2 ? '#fff' : '#000'}" stroke-width="${f(w * 0.03)}" opacity=".1"/>`;
-      s += `<circle cx="${f(w * 0.36)}" cy="${f(-w * 0.34)}" r="${f(w * 0.3)}" fill="${gold}" stroke="#7d6229" stroke-width=".1"/><circle cx="${f(-w * 0.42)}" cy="${f(-w * 0.3)}" r="${f(w * 0.24)}" fill="none" stroke="${gold}" stroke-width=".35"/><path d="M ${f(-w * 0.66)} ${f(-w * 0.3)} H ${f(-w * 0.18)} M ${f(-w * 0.42)} ${f(-w * 0.54)} V ${f(-w * 0.06)}" stroke="${gold}" stroke-width=".22"/>`;
-      for (const [jx, jy] of [[0, 0], [0.36, -0.34], [-0.42, -0.3], [-0.1, -0.62], [0.55, 0.1]]) s += `<circle cx="${f(w * jx)}" cy="${f(w * jy)}" r="${f(Math.max(0.28, w * 0.04))}" fill="#c4294c" stroke="#f0d596" stroke-width=".1"/>`;
-      if (auto) {
-        defs += `<linearGradient id="${u}r" x1="0" y1="0" x2="1" y2="1">${stops(d.rotorTint ? [[0, mix(d.rotorTint, '#ffffff', 0.45)], [0.5, d.rotorTint], [1, mix(d.rotorTint, '#000000', 0.35)]] : [[0, '#f4f5f8'], [0.5, '#c2c5cc'], [1, '#8e9199']])}</linearGradient>`;
-        s += `<path d="M ${f(-w * 0.95)} 0 A ${f(w * 0.95)} ${f(w * 0.95)} 0 0 0 ${f(w * 0.95)} 0 L ${f(w * 0.2)} 0 A ${f(w * 0.2)} ${f(w * 0.2)} 0 0 0 ${f(-w * 0.2)} 0 Z" fill="url(#${u}r)" stroke="#5c5e66" stroke-width=".1"/><path d="M ${f(-w * 0.95)} 0 A ${f(w * 0.95)} ${f(w * 0.95)} 0 0 0 ${f(w * 0.95)} 0 L ${f(w * 0.78)} 0 A ${f(w * 0.78)} ${f(w * 0.78)} 0 0 1 ${f(-w * 0.78)} 0 Z" fill="#d7b46a" opacity=".85"/><circle r="${f(w * 0.2)}" fill="url(#${u}r)" stroke="#5c5e66" stroke-width=".1"/><circle r="${f(w * 0.07)}" fill="#44464d"/>`;
-      }
-    }
+    { const m = backMovementArt(d, { u, w }); defs += m.defs; s += m.svg; } // the calibre as it is, finished as chosen (render.js)
     for (const p of P.marks) if (p.ok && p.place === 'rotor') s += `<g data-mark="${p.index}" data-place="rotor">${own(p, { ...markLook(d, p), x: 0, y: p.y, arc: p.kind === 'text' ? p.arc : null, image: d.markImage })}</g>`;
     s += `</g><circle r="${f(w)}" fill="url(#${u}g)" pointer-events="none"/><circle r="${f(w)}" fill="none" stroke="#fff" stroke-opacity=".4" stroke-width=".12"/>`;
     { const fig = backDetails(d, x, { u, ink: '#3a3c44', lip: '#ffffff' }, 'rotor'); if (fig.svg) { defs += fig.defs; s = s.replace(/<\/g>(<circle r="[^"]+" fill="url\(#[^)]+g\)" pointer-events="none"\/>)(?![\s\S]*<\/g><circle r="[^"]+" fill="url\()/, `${fig.svg}</g>$1`); } } // free design: a figure cut in the rotor
@@ -336,7 +347,7 @@ export function renderBack(design, { inline = false } = {}) {
   }
   // the client's own words and marks, laid out once for this drawing and for the 3D back (backItems)
   const items = backItems(d, x), words = items.filter((it) => it.text);
-  if (words.length) s += `<g data-back="text">${words.map((it, i) => `<g data-line="${i}">${line(it.text, it.y, it.h, it.font, { arc: it.arc, width: it.width, id: `${u}l${i}` })}</g>`).join('')}</g>`;
+  if (words.length) s += `<g data-back="text">${words.map((it, i) => `<g data-line="${i}">${line(it.text, it.y, it.h, it.font, { arc: it.arc, width: it.width, id: `${u}l${i}`, rot: it.turn })}</g>`).join('')}</g>`;
   for (const it of items) if (it.p) s += `<g data-mark="${it.p.index}" data-place="${it.p.place}"${fr.display ? '' : ` data-drag="${[it.x ?? 0, it.y, it.p.bw ?? it.p.w, it.p.bh ?? it.p.h].map((v) => f(v)).join(' ')}"`}>${own(it.p, { ...markLook(d, it.p), x: it.x ?? 0, y: it.y, rot: it.rot ?? 0, arc: it.arc, image: d.markImage })}</g>`;
   { const fig = backDetails(d, x, { u, ink: ink.fill, lip: ink.lip ?? '#ffffff' }, 'back'); defs += fig.defs; s += fig.svg; } // free design: a figure cut in the back
   return `<svg viewBox="-31 -48 62 96" role="img" aria-label="The back of the watch" xmlns="http://www.w3.org/2000/svg" text-rendering="geometricPrecision"><defs>${defs}</defs>${s}</svg>`;
@@ -348,6 +359,8 @@ export function renderSides(design, { inline = false } = {}) {
   const metal = caseColor(d), ink = inkOn(metal), T = x.thickness, mm = fr.mm;
   let defs = metalDefs(u, metal, d), s = '';
   const top12 = d.crownPosition === '12';
+  // with a mark on the buckle a third figure joins the two sides: they move up, so each figure and its caption has clear paper around it
+  const three = P.marks.some((p) => p.ok && p.place === 'buckle'), cyA = three ? -25 : -16, cyB = three ? 1 : 16;
   // heights, measured down from the top of the crystal
   const yBezel = mm.crystal, yCase = yBezel + mm.bezel, yLow = T - mm.back - 0.15, yFlat0 = yCase + 0.62, yFlat1 = yFlat0 + fr.band;
   const elevation = (cy, half, lugs, title, paint) => {
@@ -355,7 +368,7 @@ export function renderSides(design, { inline = false } = {}) {
     const lugLen = x.lugToLug / 2;
     if (lugs) for (const sx of [-1, 1]) {
       g += `<path d="M ${f(sx * half * 0.5)} ${f(yCase + 0.4)} L ${f(sx * (lugLen - 1))} ${f(yCase + 2.6)} Q ${f(sx * (lugLen + 0.2))} ${f(yCase + 3.4)} ${f(sx * (lugLen - 0.2))} ${f(yCase + 4.8)} L ${f(sx * half * 0.6)} ${f(yLow + 0.6)} Z" fill="url(#${u}v)" stroke="#000" stroke-opacity=".5" stroke-width=".1"/>`;
-      g += `<path d="M ${f(sx * (lugLen - 1.6))} ${f(yCase + 3.3)} Q ${f(sx * (lugLen + 3))} ${f(yCase + 5)} ${f(sx * (lugLen + 5))} ${f(T + 3)}" fill="none" stroke="${['bracelet', 'milanese'].includes(d.strap) ? metal : d.strapColor}" stroke-width="2.2" stroke-linecap="round" opacity=".9"/>`;
+      g += sideStrapArt(d, { sx, lugLen, yCase, T }); // the strap edge-on: its layers, links, pins or screws, drilled lugs (render.js)
     }
     const r = lugs && d.caseShape !== 'round' ? 0.8 : 1.4;
     // crystal, bezel, case band with its two chamfers, back
@@ -363,11 +376,12 @@ export function renderSides(design, { inline = false } = {}) {
     g += `<path d="M ${f(-open)} ${f(yBezel)} V ${f(dome)} Q 0 ${f(-dome * 0.6)} ${f(open)} ${f(dome)} V ${f(yBezel)} Z" fill="#cfe6f2" fill-opacity=".55" stroke="#fff" stroke-opacity=".7" stroke-width=".1"/>`;
     const bez = Math.min(half - 0.45, open + x.bezelWidth);
     g += `<path d="M ${f(-open - 0.2)} ${f(yBezel)} H ${f(open + 0.2)} L ${f(bez)} ${f(yCase)} H ${f(-bez)} Z" fill="url(#${u}v)" stroke="#000" stroke-opacity=".5" stroke-width=".1"/>`;
+    g += sideBezelArt(d, { open, bez, y0: yBezel, y1: yCase }); // the bezel's grip, flutes or stones, edge-on
     g += `<path d="M ${f(-half + 0.55)} ${f(yCase)} H ${f(half - 0.55)} L ${f(half)} ${f(yFlat0)} V ${f(yFlat1)} L ${f(half - 0.7)} ${f(yLow)} H ${f(-half + 0.7)} L ${f(-half)} ${f(yFlat1)} V ${f(yFlat0)} Z" fill="url(#${u}v)" stroke="#000" stroke-opacity=".55" stroke-width=".12" stroke-linejoin="round"/>`;
     g += `<path d="M ${f(-half)} ${f(yFlat0)} H ${f(half)} M ${f(-half)} ${f(yFlat1)} H ${f(half)}" stroke="#fff" stroke-opacity=".45" stroke-width=".08"/>`;
     g += `<path d="M ${f(-half + 2.2)} ${f(yLow)} H ${f(half - 2.2)} L ${f(half - 3.4)} ${f(T)} H ${f(-half + 3.4)} Z" fill="url(#${u}v)" stroke="#000" stroke-opacity=".5" stroke-width=".1"/>`;
     if (d.engravingMotif !== 'none' && d.engravingOn.startsWith('case')) for (let i = 0; i < Math.floor(half / 1.1); i++) for (const sx of [-1, 1]) g += `<circle cx="${f(sx * (half - 1.2 - i * 2.1))}" cy="${f((yFlat0 + yFlat1) / 2)}" r="${f(Math.min(0.7, fr.band * 0.22))}" fill="none" stroke="${ink.fill}" stroke-opacity=".5" stroke-width=".1"/>`;
-    { const side = sideDetails(d, x, { u: `${u}${lugs ? 'l' : 'c'}${Math.round(cy)}`, half, y0: yFlat0, y1: yFlat1, skip: cy > 0 ? [[d.crownPosition === '4' ? fr.B * 0.5 : 0, fr.crownR * 1.4]] : [] }); defs += side.defs; g += side.svg; } // free design: inlays and stones set into the side
+    { const side = sideDetails(d, x, { u: `${u}${lugs ? 'l' : 'c'}${Math.round(cy)}`, half, y0: yFlat0, y1: yFlat1, skip: cy === cyB ? [[d.crownPosition === '4' ? fr.B * 0.5 : 0, fr.crownR * 1.4]] : [] }); defs += side.defs; g += side.svg; } // free design: inlays and stones set into the side
     g += paint(r);
     g += `<text x="0" y="${f(T + 4.6)}" class="art-caption" font-size="1.7" font-family="${SANS}" fill="currentColor" text-anchor="middle" opacity=".75">${title}</text></g>`;
     return g;
@@ -375,7 +389,7 @@ export function renderSides(design, { inline = false } = {}) {
   const yMid = (yFlat0 + yFlat1) / 2;
   const own = (p, o) => { const made = glyph(p, { inline, image: d.markImage, ...o }); defs += made.defs; return made.svg; };
   // 1. the left flank (9 o'clock): the strap runs left and right
-  s += elevation(-16, fr.B, true, 'Left side of the case', () => {
+  s += elevation(cyA, fr.B, true, 'Left side of the case', () => {
     let g = '';
     for (const p of P.marks) if (p.ok && p.place === 'flank') {
       // a plain reserve, so decorative engraving never runs under the mark
@@ -386,9 +400,10 @@ export function renderSides(design, { inline = false } = {}) {
   });
   // 2. the crown side, the crown seen end-on
   const cr = fr.crownR * (fr.crownStyle === 'onion' ? 1.1 : fr.crownStyle === 'conical' ? 1.4 : 1), cyCrown = T - mm.back - fr.c.height * 0.5;
-  s += elevation(16, top12 ? fr.A : fr.B, !top12, top12 ? 'Crown side (seen from 12)' : `Crown side (seen from ${d.crownPosition})`, () => {
-    const cx = d.crownPosition === '4' ? fr.B * 0.5 : 0;
-    let g = `<circle cx="${f(cx)}" cy="${f(cyCrown)}" r="${f(cr)}" fill="url(#${u}p)" stroke="#000" stroke-opacity=".6" stroke-width=".12"/>`;
+  s += elevation(cyB, top12 ? fr.A : fr.B, !top12, top12 ? 'Crown side (seen from 12)' : `Crown side (seen from ${d.crownPosition})`, () => {
+    const cx = top12 ? 0 : -Math.cos((x.crown.at * Math.PI) / 180) * fr.B; // along the flank: toward 6 for a crown at 4, toward 12 for one at 2
+    let g = sideCrownArt(d, { cx, cy: cyCrown, cr, half: top12 ? fr.A : fr.B, u }); // crown guards and pushers, where the engine put them
+    g += `<circle cx="${f(cx)}" cy="${f(cyCrown)}" r="${f(cr)}" fill="url(#${u}p)" stroke="#000" stroke-opacity=".6" stroke-width=".12"/>`;
     for (let i = 0; i < 30; i++) g += `<path d="M 0 ${f(-cr)} v ${f(Math.min(0.5, cr * 0.16))}" transform="translate(${f(cx)} ${f(cyCrown)}) rotate(${i * 12})" stroke="#000" stroke-opacity=".45" stroke-width=".1"/>`;
     g += `<circle cx="${f(cx)}" cy="${f(cyCrown)}" r="${f(cr * 0.74)}" fill="url(#${u}p)" stroke="#fff" stroke-opacity=".5" stroke-width=".08"/>`;
     if (fr.crownStyle === 'cabochon' && !P.marks.some((p) => p.ok && p.place === 'crown')) g += `<circle cx="${f(cx)}" cy="${f(cyCrown)}" r="${f(cr * 0.5)}" fill="#1d3fa6" stroke="#fff" stroke-opacity=".6" stroke-width=".08"/>`;
@@ -397,7 +412,7 @@ export function renderSides(design, { inline = false } = {}) {
   });
   // 3. the buckle or clasp from above, to scale, when it carries a mark: the strap runs up to the watch
   for (const p of P.marks) if (p.ok && p.place === 'buckle') {
-    const B = p.buckle, tone = buckleOf(d).color, bInk = inkOn(tone), cy = 39.5, w = B.W / 2, band = B.band;
+    const B = p.buckle, tone = buckleOf(d).color, bInk = inkOn(tone), cy = Math.min(35, Math.max(29, cyB + T / 2 + 4.6 + 3.5 + 8)), w = B.W / 2, band = B.band;
     const strapFill = band ? `url(#${u}v)` : d.strapColor;
     defs += `<linearGradient id="${u}k" x1="0" y1="0" x2="1" y2="1">${stops([[0, mix(tone, '#ffffff', 0.55)], [0.4, tone], [0.7, mix(tone, '#000000', 0.3)], [1, mix(tone, '#ffffff', 0.25)]])}</linearGradient>`;
     const metalFill = `fill="url(#${u}k)" stroke="#000" stroke-opacity=".55" stroke-width=".1"`;
@@ -422,7 +437,7 @@ export function renderSides(design, { inline = false } = {}) {
       if (!band) { g += `<circle cx="0" cy="${f(-long / 2 + 2.2)}" r="1" ${metalFill}/>`; my = long / 2 - 2.4; }
     }
     g += `<g data-mark="${p.index}" data-place="buckle">${own(p, { ...markLook(d, p), ...(markLook(d, p).fill ? {} : bInk), x: p.x, y: my })}</g>`;
-    g += `<text x="0" y="${f(8.2)}" class="art-caption" font-size="1.7" font-family="${SANS}" fill="currentColor" text-anchor="middle" opacity=".75">${B.type === 'pin' ? 'Buckle, from above' : 'Clasp, from above'}</text></g>`;
+    g += `<text x="0" y="${f(10.4)}" class="art-caption" font-size="1.7" font-family="${SANS}" fill="currentColor" text-anchor="middle" opacity=".75">${B.type === 'pin' ? 'Buckle, from above' : 'Clasp, from above'}</text></g>`;
     s += g;
   }
   return `<svg viewBox="-31 -48 62 96" role="img" aria-label="The sides of the watch" xmlns="http://www.w3.org/2000/svg" text-rendering="geometricPrecision"><defs>${defs}</defs>${s}</svg>`;

@@ -84,8 +84,8 @@ test('a new choice changes the price, the drawing or the sheet: none is accepted
   }
   // the buckle and clasp are drawn now (in the 3D model), so a clasp no longer carries the tag
   const later = G.notShown(normalize({ ...DEFAULT_DESIGN, clasp: 'micro', strapBars: 'quick', movementDecor: 'decorated', caliber: 'sellita-sw200-1' }));
-  assert.deepEqual(later.map((n) => n.field).sort(), ['movementDecor', 'strapBars']);
-  assert.match(JSON.stringify(choiceRows(normalize({ ...DEFAULT_DESIGN, strapBars: 'quick' }))), /not shown in the drawing yet/);
+  assert.deepEqual(later.map((n) => n.field).sort(), [], 'quick-release bars and the movement decoration are drawn now too (Back view and 3D)');
+  assert.doesNotMatch(JSON.stringify(choiceRows(normalize({ ...DEFAULT_DESIGN, strapBars: 'quick' }))), /not shown in the drawing yet/);
   assert.doesNotMatch(JSON.stringify(choiceRows(normalize({ ...DEFAULT_DESIGN, clasp: 'micro' }))), /not shown in the drawing yet/);
   assert.equal(G.notShown(normalize(DEFAULT_DESIGN)).length, 0, 'a design on the defaults has nothing undrawn');
 });

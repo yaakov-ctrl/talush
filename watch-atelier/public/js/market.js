@@ -17,6 +17,20 @@ export const QUALITIES = ['standard', 'fine', 'haute'];
 export const MAX_IMAGE_BYTES = 2 * 1024 * 1024;
 const LIMITS = { designs: 400, commissions: 100, messages: 1000, messagesPerSender: 250, uploads: 400 };
 export const PENDING = 'Your workshop is waiting to be verified. You can see and quote commissions once it has been approved.';
+/** What Trait checks before it calls a watchmaker verified. The owner ticks each one; clients read the ticked ones as plain facts. */
+export const CHECKS = [
+  ['identity', 'Identity', 'Identity checked against an official document'],
+  ['workshop', 'Workshop', 'Workshop address and photographs checked'],
+  ['work', 'Sample work', 'Sample work seen'],
+  ['references', 'References', 'References checked'],
+];
+const REQUIRED_CHECKS = ['identity', 'workshop'];
+/** What Trait checked for this watchmaker and when: [{key, label, fact, ok, at}]. Empty unless they are verified now. */
+const checksOf = (db, u) => (u?.role === 'maker' && Boolean(u.verified) && db.openMakers !== true
+  ? CHECKS.map(([key, label, fact]) => ({ key, label, fact, ok: Boolean(u.checks?.[key]), at: u.checks?.[key] ?? null })) : []);
+/** Why an unverified watchmaker sees nothing: still waiting, turned down, or suspended. */
+const pendingWords = (u) => (u?.review?.state === 'suspended' ? `Trait has suspended your workshop: ${u.review.reason} You can still finish the orders that are already yours. Write to Trait to have it looked at again.`
+  : u?.review?.state === 'rejected' ? `Trait did not approve your workshop: ${u.review.reason} You can change your details and page, then write to Trait to be looked at again.` : PENDING);
 
 const text = (v, max) => (typeof v === 'string' || typeof v === 'number' ? String(v).trim().slice(0, max) : '');
 export const uid = () => (globalThis.crypto.randomUUID
@@ -27,11 +41,14 @@ let clock = () => Date.now();
 export const setClock = (fn) => { clock = typeof fn === 'function' ? fn : () => Date.now(); };
 const now = () => new Date(clock()).toISOString();
 const copy = (v) => JSON.parse(JSON.stringify(v));
+/** The same values, whatever order the keys were written in. */
+const sorted = (v) => (Array.isArray(v) ? v.map(sorted) : v && typeof v === 'object' ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, sorted(v[k])])) : v);
+const same = (a, b) => JSON.stringify(sorted(a)) === JSON.stringify(sorted(b));
 
 /** Add any missing collection to stored data. */
 export function prepare(db) {
   const out = db && typeof db === 'object' ? db : {};
-  for (const key of ['users', 'sessions', 'designs', 'commissions', 'uploads']) if (!Array.isArray(out[key])) out[key] = [];
+  for (const key of ['users', 'sessions', 'designs', 'commissions', 'uploads', 'gallery']) if (!Array.isArray(out[key])) out[key] = [];
   groupLegacy(out.designs);
   for (const c of out.commissions) legacyOrder(c);
   return out;
@@ -81,7 +98,7 @@ export const publicUser = (u) => (u ? {
   workshop: u.workshop ?? '', country: countryCode(u.country), bio: u.bio ?? '', verified: Boolean(u.verified),
   ...(u.role === 'maker' && {
     specialities: Array.isArray(u.specialities) ? u.specialities : [], years: Number.isInteger(u.years) ? u.years : null, availability: availability(u),
-    payoutReady: Boolean(u.payout?.ready),
+    payoutReady: Boolean(u.payout?.ready), review: u.review ? { state: u.review.state, reason: u.review.reason, at: u.review.at } : null,
   }),
 } : null);
 
@@ -107,11 +124,13 @@ const as = (user, role) => {
 // `openMakers` is a local-testing switch set by the server; it is never stored.
 const isVerified = (db, user) => Boolean(user?.verified) || db.openMakers === true;
 const assertVerified = (db, user) => {
-  if (user.role === 'maker' && !isVerified(db, user)) fail(403, PENDING);
+  if (user.role === 'maker' && !isVerified(db, user)) fail(403, pendingWords(user));
 };
 
 // ---------- saved designs ----------
 const designView = ({ ownerId, ...d }) => copy(d);
+/** Whose design this began as: {piece, makerId, maker, title}. The name is read fresh, so it follows the watchmaker's own. */
+const creditView = (db, b) => { const m = db.users.find((u) => u.id === b.makerId); return { piece: b.piece, makerId: b.makerId, title: b.title ?? '', maker: m?.workshop || m?.name || 'a watchmaker' }; };
 
 // Every saved version is a record of its own. Versions of one watch share a `watchId` and are numbered by `version`.
 const WATCH_ID = /^[\w-]{1,40}$/;
@@ -179,7 +198,9 @@ export function saveDesign(db, user, body) {
   if (given(body.version) && !isVersion(body.version)) fail(400, 'Invalid version');
   // Built in full before anything stored is touched.
   const at = now(), note = text(body.note, 140);
-  const fields = { name: text(body.name, 60) || 'Untitled piece', design: normalize(body.design), updatedAt: at, ...((note || given(body.note)) && { note }) };
+  // Begun from a watchmaker's gallery design: the credit stays with every version saved from it.
+  const from = given(body.basedOn) ? db.gallery.find((g) => g.id === (body.basedOn?.piece ?? body.basedOn)) : null;
+  const fields = { name: text(body.name, 60) || 'Untitled piece', design: normalize(body.design), updatedAt: at, ...((note || given(body.note)) && { note }), ...(from && { basedOn: creditView(db, { piece: from.id, makerId: from.makerId, title: from.title }) }) };
   if (existing) return designView(Object.assign(existing, fields)); // a saved version stays in its watch
   const watchId = body.watchId ?? uid();
   const version = body.version ?? Math.min(MAX_VERSION, 1 + Math.max(0, ...mine.filter((d) => d.watchId === watchId).map((d) => d.version ?? 1)));
@@ -258,10 +279,21 @@ export function addUpload(db, user, { id = uid(), mime, size, url }) {
  * A photo of past work on a watchmaker's profile: clients that watchmaker has written or made an offer to, and Trait.
  * A photo on a watchmaker's published page: any signed-in client, and Trait. Never other watchmakers, never the public.
  */
+/** A picture anybody may see: a photograph on an approved gallery piece, or the portrait of the watchmaker who published one. */
+export function publicUpload(db, id) {
+  const shown = shownPieces(db);
+  const upload = db.uploads.find((u) => u.id === id);
+  const open = upload && (shown.some((g) => g.photos.includes(upload.id)) || shown.some((g) => { const m = db.users.find((u) => u.id === g.makerId); return pageVisible(db, m) && m.page.portrait === upload.id; }));
+  return open ? upload : null;
+}
+
 export function getUpload(db, user, id) {
+  const open = publicUpload(db, id);
+  if (open) return open;
   signedIn(user);
   const upload = db.uploads.find((u) => u.id === id);
   const allowed = upload && (upload.ownerId === user.id
+    || (user.role === 'owner' && Boolean(upload.gp))
     || (user.role === 'owner' && Boolean(upload.at || upload.pf))
     || (user.role === 'maker' && db.commissions.some((c) => c.referenceId === upload.id && keepsAccess(db, c, user)))
     || (upload.at && inThread(db, user, upload.at))
@@ -276,7 +308,7 @@ function inThread(db, user, { c: id, k: key }) {
   return user.role === 'maker' && user.id === key && keepsAccess(db, c, user);
 }
 /** Images something still shows: these are never swept away. */
-export const usedUploads = (db) => new Set([...db.commissions.map((c) => c.referenceId), ...db.uploads.filter((u) => u.at || u.pf).map((u) => u.id)]);
+export const usedUploads = (db) => new Set([...db.commissions.map((c) => c.referenceId), ...db.uploads.filter((u) => u.at || u.pf || u.gp).map((u) => u.id)]);
 /** Tie the signed-in user's own fresh uploads to one conversation. Returns their ids. */
 function attach(db, user, c, key, ids, max = RULES.maxPhotos) {
   if (ids === undefined || ids === null) return [];
@@ -304,6 +336,9 @@ const invited = (c, user) => Array.isArray(c.invited) && c.invited.includes(user
 function canSee(db, c, user) {
   if (user.role === 'client') return c.clientId === user.id;
   if (user.role !== 'maker') return false; // Trait's own account reads orders through the owner functions only
+  // A watchmaker suspended in the middle of an order keeps that order, so the client is never left without an answer.
+  if (c.order && isChosen(c, user)) return true;
+  if (c.direct && !invited(c, user) && !myQuote(c, user)) return false; // asked of one watchmaker only
   return isVerified(db, user) && (Boolean(myQuote(c, user)) || (c.status === 'open' && (inRegion(c, user) || hasThread(c, user.id) || invited(c, user))));
 }
 /** Check a client's choice of countries. Nothing, 'anywhere' or an empty list means anywhere. */
@@ -321,14 +356,14 @@ const makerFacts = (db, makerId) => {
   return {
     makerCountry: countryCode(maker?.country), makerVerified: Boolean(maker?.verified) && db.openMakers !== true, makerAbout: text(maker?.bio, 600),
     makerYears: Number.isInteger(maker?.years) ? maker.years : null, makerSpecialities: Array.isArray(maker?.specialities) ? maker.specialities : [],
-    makerAvailability: availability(maker), makerWork: portfolioOf(db, maker), makerPage: pageVisible(db, maker),
+    makerAvailability: availability(maker), makerWork: portfolioOf(db, maker), makerPage: pageVisible(db, maker), makerChecks: checksOf(db, maker),
   };
 };
 /** Photos and new messages: the client, and makers while it is open; after the award only the chosen maker. */
 const keepsAccess = (db, c, user) => canSee(db, c, user) && (user.role === 'client' || c.status === 'open' || isChosen(c, user));
 const findCommission = (db, user, id) => {
-  assertVerified(db, user);
   const c = db.commissions.find((x) => x.id === id);
+  if (!(c?.order && user.role === 'maker' && isChosen(c, user))) assertVerified(db, user);
   if (!c || !canSee(db, c, user)) fail(404, 'Commission not found');
   return c;
 };
@@ -345,11 +380,12 @@ function view(db, c, user) {
     ...(client ? {
       quotes: c.quotes.map((q) => ({ ...quoteView(q), ...makerFacts(db, q.makerId), unread: unreadIn(c, q.makerId, user) })),
       // Watchmakers who asked a question before making an offer.
-      questions: Object.keys(c.threads).filter((key) => hasThread(c, key) && !c.quotes.some((q) => q.makerId === key)).map((key) => {
+      questions: Object.keys(c.threads).filter((key) => hasThread(c, key) && c.threads[key].some((m) => m.from !== 'system') && !c.quotes.some((q) => q.makerId === key)).map((key) => {
         const maker = db.users.find((u) => u.id === key);
         return { makerId: key, maker: maker?.workshop || maker?.name || 'Watchmaker', ...makerFacts(db, key), unread: unreadIn(c, key, user) };
       }),
     } : { myQuote: myQuote(c, user) ? quoteView(myQuote(c, user)) : null, unread: unreadIn(c, user.id, user), ...(invited(c, user) && { askedForYou: true }) }),
+    ...(c.direct && { direct: true }), ...(c.basedOn && { basedOn: creditView(db, c.basedOn) }),
     acceptedQuoteId: c.acceptedQuoteId ?? null, offersFrom: offersFrom(c), ...(client && c.invited?.length && { invited: db.users.find((u) => u.id === c.invited[0])?.workshop || db.users.find((u) => u.id === c.invited[0])?.name || 'A watchmaker' }), ...(db.openMakers === true && { openMakers: true }),
     order: party ? orderView(db, c) : null, payments: settings(db).provider, feePercent: settings(db).feePercent,
   });
@@ -379,6 +415,13 @@ export function createCommission(db, user, body) {
     if (!maker || !isVerified(db, maker)) fail(400, 'That watchmaker cannot be asked right now');
     invite = [maker.id];
   }
+  // Ordered straight from a watchmaker's gallery piece: the request goes to that watchmaker alone, and says which piece.
+  const direct = invite.length > 0 && body.only === true;
+  let basedOn = null;
+  if (body.piece !== undefined && body.piece !== null) {
+    const piece = shownPieces(db).find((g) => g.id === body.piece) ?? fail(400, 'That gallery design is no longer shown');
+    basedOn = { piece: piece.id, makerId: piece.makerId, title: piece.title };
+  }
   let referenceId = null;
   if (body.reference) {
     // Accepts the id or the url returned by upload(), and only for the client's own image.
@@ -386,9 +429,12 @@ export function createCommission(db, user, body) {
     if (!upload) fail(400, 'Reference image not found');
     referenceId = upload.id;
   }
+  // The same design is sent for offers once. It can be sent again when that commission is cancelled or the watch is delivered.
+  const twin = db.commissions.find((c) => c.clientId === user.id && same(c.design, design) && (c.status === 'open' || (c.order && !c.order.cancelled && !delivered(c))));
+  if (twin) throw Object.assign(new MarketError(409, `You have already sent this design for offers, as “${twin.title}”. Open that commission, or change the design first`), { code: 'duplicate' });
   const c = {
     id: uid(), clientId: user.id, createdAt: now(), status: 'open', title,
-    notes: text(body.notes, 500), design, referenceId, quotes: [], acceptedQuoteId: null, threads: {}, offersFrom: from, ...(invite.length && { invited: invite }),
+    notes: text(body.notes, 500), design, referenceId, quotes: [], acceptedQuoteId: null, threads: {}, offersFrom: from, ...(invite.length && { invited: invite }), ...(direct && { direct: true }), ...(basedOn && { basedOn }),
   };
   db.commissions.unshift(c);
   event(db, c, 'commission.created', user, invite.length ? { invited: invite[0] } : {});
@@ -397,8 +443,9 @@ export function createCommission(db, user, body) {
 
 export function listCommissions(db, user) {
   signedIn(user);
-  assertVerified(db, user);
-  return db.commissions.filter((c) => canSee(db, c, user)).map((c) => view(db, c, user));
+  const mine = db.commissions.filter((c) => canSee(db, c, user));
+  if (!mine.length) assertVerified(db, user); // an unverified watchmaker with no order of their own is told why they see nothing
+  return mine.map((c) => view(db, c, user));
 }
 
 /**
@@ -523,11 +570,44 @@ export function quoteCommission(db, user, id, body) {
   return quoteView(copy(quote));
 }
 
+/** A line nobody typed, in one watchmaker's conversation, before there is an order. */
+function note(c, key, words) {
+  const list = Object.hasOwn(c.threads, key) ? c.threads[key] : (c.threads[key] = []);
+  list.push({ id: uid(), from: 'system', text: words, createdAt: now() });
+}
+
+/** The client turns one offer down. The others stay; that watchmaker is told, and may send a new offer. */
+export function declineQuote(db, user, id, quoteId, reason) {
+  as(user, 'client');
+  const c = findCommission(db, user, id);
+  if (c.status !== 'open') fail(409, 'An offer has already been accepted');
+  const quote = c.quotes.find((q) => q.id === quoteId) ?? fail(404, 'Offer not found. It may have been revised or withdrawn');
+  if (quote.declined) fail(409, 'You have already declined this offer');
+  const why = text(reason, 300);
+  quote.declined = { at: now(), ...(why && { reason: maskContacts(why) }) };
+  note(c, quote.makerId, `The client declined this offer${why ? `: ${maskContacts(why)}` : '.'}`);
+  event(db, c, 'offer.declined', user, { quote: quote.id, thread: quote.makerId }, ['maker']);
+  return view(db, c, user);
+}
+
+/** The watchmaker takes their own offer back, while no offer has been accepted. The conversation stays. */
+export function withdrawQuote(db, user, id) {
+  as(user, 'maker');
+  const c = findCommission(db, user, id);
+  if (c.status !== 'open') fail(409, c.acceptedQuoteId && isChosen(c, user) ? 'The client has accepted your offer. Cancel the order instead' : 'This commission is closed');
+  const quote = myQuote(c, user) ?? fail(404, 'You have no offer on this commission');
+  c.quotes = c.quotes.filter((q) => q !== quote);
+  note(c, user.id, 'The watchmaker withdrew their offer.');
+  event(db, c, 'offer.withdrawn', user, { quote: quote.id, thread: user.id }, ['client']);
+  return view(db, c, user);
+}
+
 export function acceptQuote(db, user, id, quoteId) {
   as(user, 'client');
   const c = findCommission(db, user, id);
   if (c.status !== 'open') fail(409, 'An offer has already been accepted');
   const quote = c.quotes.find((q) => q.id === quoteId) ?? fail(404, 'Offer not found. It may have been revised');
+  if (quote.declined) fail(409, 'You declined this offer. Ask the watchmaker to send it again');
   const maker = db.users.find((u) => u.id === quote.makerId);
   if (!isVerified(db, maker)) fail(409, 'This watchmaker is not yet verified, so the offer cannot be accepted');
   const terms = quoteTerms(quote);
@@ -705,6 +785,23 @@ function moneyView(o) {
   };
 }
 
+// Carriers whose public tracking page takes the number in its address. Anything else is shown as text only.
+const CARRIERS = [
+  [/\bdhl\b/i, 'https://www.dhl.com/global-en/home/tracking.html?tracking-id='], [/fedex|federal express/i, 'https://www.fedex.com/fedextrack/?trknbr='],
+  [/\bups\b|united parcel/i, 'https://www.ups.com/track?tracknum='], [/\busps\b/i, 'https://tools.usps.com/go/TrackConfirmAction?tLabels='],
+  [/royal\s*mail/i, 'https://www.royalmail.com/track-your-item#/tracking-results/'], [/swiss\s*post|die\s+post|post\s*ch/i, 'https://service.post.ch/ekp-web/ui/entry/search/'],
+  [/japan\s*post/i, 'https://trackings.post.japanpost.jp/services/srv/search/direct?locale=en&reqCodeNo1='], [/la\s*poste|colissimo/i, 'https://www.laposte.fr/outils/suivre-vos-envois?code='],
+  [/deutsche\s*post/i, 'https://www.deutschepost.de/de/s/sendungsverfolgung.html?piececode='], [/\btnt\b/i, 'https://www.tnt.com/express/en_gc/site/shipping-tools/tracking.html?searchType=con&cons='],
+  [/israel\s*post/i, 'https://israelpost.co.il/en/itemtrace?itemcode='],
+];
+/** The carrier's own tracking page for this parcel, or null when the carrier is not one we know or the number is not a plain one. */
+export function trackingUrl(carrier, tracking) {
+  const number = String(tracking ?? '').replace(/[\s-]/g, '');
+  if (!/^[A-Za-z0-9]{6,40}$/.test(number)) return null;
+  const known = CARRIERS.find(([name]) => name.test(String(carrier ?? '')));
+  return known ? `${known[1]}${encodeURIComponent(number)}` : null;
+}
+
 /** What happens next, who must act, and by when. `late` once the time has passed: Trait is then alerted. */
 function nextAction(o) {
   if (o.cancelled) return { actor: null, key: 'cancelled', text: 'This order was cancelled.', due: null, late: false };
@@ -730,7 +827,7 @@ function orderView(db, c) {
       key: s.key, label: s.label, kind: s.kind, actor: actorOf(s), state: o.cancelled && o.at === i ? 'todo' : done(s, i), doneAt: rec.doneAt ?? null,
       ...(s.pay && { payment: s.pay }), ...(s.photo && { photo: true }), ...(s.readings && { readings: true }), ...(s.shipping && { shipping: true }),
       ...(s.of && { of: s.of }), ...(rec.auto && { auto: true }),
-      updates: (rec.updates ?? []).map((u) => ({ id: u.id, at: u.at, notes: u.notes, photos: photoList(db, u.photos), ...(u.readings && { readings: u.readings }), ...(u.shipping && { shipping: u.shipping }) })),
+      updates: (rec.updates ?? []).map((u) => ({ id: u.id, at: u.at, notes: u.notes, photos: photoList(db, u.photos), ...(u.readings && { readings: u.readings }), ...(u.shipping && { shipping: { ...u.shipping, trackUrl: trackingUrl(u.shipping.carrier, u.shipping.tracking) } }) })),
       asks: rec.asks ?? [],
     };
   });
@@ -738,7 +835,8 @@ function orderView(db, c) {
   return {
     makerId: o.makerId, maker: maker?.workshop || maker?.name || 'Watchmaker', makerPage: pageVisible(db, maker), acceptedAt: o.acceptedAt, terms: o.terms, weeks: o.weeks,
     review: o.review ? { rating: o.review.rating, text: o.review.text, at: o.review.at, reply: o.review.reply ?? null, ...(o.review.hidden && { hidden: true }) } : null,
-    step: STEPS[o.at].key, steps, next: nextAction(o), money: moneyView(o), shipBy: o.shipBy, shipping: o.shipping ?? null,
+    step: STEPS[o.at].key, steps, next: nextAction(o), money: moneyView(o), shipBy: o.shipBy, shipping: o.shipping ? { ...o.shipping, trackUrl: trackingUrl(o.shipping.carrier, o.shipping.tracking) } : null,
+    ...(!isVerified(db, maker) && { makerSuspended: true, ...(maker?.review?.state === 'suspended' && { makerSuspendedAt: maker.review.at }) }),
     revision: o.revision, warrantyUntil: o.warrantyUntil ?? null,
     changes: o.changes, dispute: o.dispute ?? null, cancelled: o.cancelled ?? null,
     messages: (Object.hasOwn(c.threads, o.makerId) ? c.threads[o.makerId] : []).length,
@@ -886,7 +984,7 @@ export function recordPaid(db, orderId, paymentId, { amount, currency, ref } = {
   p.paidAt = now();
   p.ref = String(ref ?? '');
   entry(o, 'charge', p, p.amount);
-  say(c, `${PAYMENT_NAMES[p.key]} paid: ${money(p.amount, o.currency)}. Held by Trait.`);
+  say(c, `${PAYMENT_NAMES[p.key]} paid: ${money(p.amount, o.currency)}. Held by Trait.${settings(db).provider === 'demo' ? ' (Demo payment: no money moved.)' : ''}`);
   event(db, c, 'money.paid', null, { payment: p.id, key: p.key, amount: p.amount, currency: o.currency, ref: p.ref }, ['maker', 'client']);
   if (o.cancelled) refund(db, c, p, p.amount, 'Paid after the order was cancelled');
   else if (disputed(o)) p.frozen = true;
@@ -933,6 +1031,57 @@ export function confirmOp(db, op, ref) {
     entry(c.order, 'payout', p, op.amount);
   }
   event(db, c, `provider.${op.kind}`, null, { payment: p.id, amount: op.amount, ref: String(ref ?? '') }, op.kind === 'payout' ? ['maker'] : []);
+}
+
+// ---------- receipts and statements: plain text a person can keep ----------
+const money2 = (amount, currency) => `${currency} ${(amount / 100).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+const dayOf = (iso) => (iso ? `${new Date(iso).toISOString().slice(0, 16).replace('T', ' ')} UTC` : 'not yet');
+const DEMO_LINE = 'DEMO PAYMENT: no money moved. This document shows what a real one would say.';
+const STATE_WORDS = { not_due: 'Not due yet', due: 'Due', held: 'Paid, held by Trait', released: 'Released to the watchmaker', paid_out: 'Paid out to the watchmaker', refunded: 'Refunded to the client', void: 'Not taken' };
+const person = (db, id) => db.users.find((u) => u.id === id);
+
+/** A receipt for one payment the client has made: {filename, text}. Only that client can ask for it. */
+export function receipt(db, user, id, paymentId) {
+  as(user, 'client');
+  const c = db.commissions.find((x) => x.id === id && x.clientId === user.id && x.order) ?? fail(404, 'Order not found');
+  const o = c.order, p = o.payments.find((x) => x.id === paymentId) ?? fail(404, 'Payment not found');
+  if (!p.paidAt) fail(409, 'This payment has not been made yet, so there is no receipt');
+  const maker = person(db, o.makerId), demo = settings(db).provider === 'demo';
+  const number = `R-${String(p.id).replace(/[^A-Za-z0-9]/g, '').slice(0, 10).toUpperCase()}`;
+  const lines = [
+    'TRAIT', 'Payment receipt', ...(demo ? ['', DEMO_LINE] : []), '',
+    `Receipt number:   ${number}`, `Paid on:          ${dayOf(p.paidAt)}`, `Paid by:          ${user.name}${user.email ? ` <${user.email}>` : ''}`, '',
+    `Order:            ${c.title}`, `Order number:     ${c.id}`, `Watchmaker:       ${maker?.workshop || maker?.name || 'Watchmaker'}`, '',
+    `Payment:          ${PAYMENT_NAMES[p.key]} (${o.payments.indexOf(p) + 1} of ${o.payments.length})`, `Amount paid:      ${money2(p.amount, o.currency)}`,
+    ...(p.refunded ? [`Refunded to you:  ${money2(p.refunded, o.currency)}`] : []), `Order total:      ${money2(o.total, o.currency)}`, `Status now:       ${STATE_WORDS[p.state] ?? p.state}${p.frozen ? ' (frozen by a dispute)' : ''}`,
+    ...(p.ref ? [`Reference:        ${p.ref}`] : []), '',
+    'You paid Trait, not the watchmaker. Trait holds each payment and releases it to the watchmaker when you approve the step it belongs to.',
+    'This receipt is not a tax invoice.',
+  ];
+  return { filename: `trait-receipt-${number}.txt`, text: `${lines.join('\n')}\n` };
+}
+
+/** The watchmaker's payout statement for one order: every payment, Trait's fee, what was paid out and when. Only that watchmaker. */
+export function statement(db, user, id) {
+  as(user, 'maker');
+  const c = db.commissions.find((x) => x.id === id && x.order?.makerId === user.id) ?? fail(404, 'Order not found');
+  const o = c.order, m = moneyView(o), demo = settings(db).provider === 'demo';
+  const row = (label, value) => `  ${label.padEnd(26)}${value}`;
+  const lines = [
+    'TRAIT', 'Payout statement', ...(demo ? ['', DEMO_LINE] : []), '',
+    `Watchmaker:       ${user.workshop || user.name}${user.email ? ` <${user.email}>` : ''}`, `Order:            ${c.title}`, `Order number:     ${c.id}`,
+    `Client:           ${String(person(db, c.clientId)?.name ?? 'Client')}`, `Made on:          ${dayOf(now())}`, `Order total:      ${money2(o.total, o.currency)}`, `Trait’s fee:      ${o.feePercent}% of each payment released to you`, '',
+    ...m.payments.flatMap((p) => [
+      `${p.name}: ${STATE_WORDS[p.state] ?? p.state}${p.frozen ? ' (frozen by a dispute)' : ''}`,
+      row('Paid by the client', `${money2(p.amount, o.currency)}${p.paidAt ? ` on ${dayOf(p.paidAt)}` : ' (not paid)'}`),
+      ...(p.refunded ? [row('Refunded to the client', money2(p.refunded, o.currency))] : []),
+      ...(['released', 'paid_out'].includes(p.state) ? [row('Released', `${money2(p.amount - p.refunded, o.currency)} on ${dayOf(p.releasedAt)}`), row(`Trait’s fee (${o.feePercent}%)`, `- ${money2(p.fee, o.currency)}`), row('You receive', money2(p.net, o.currency)),
+        row('Paid out to you', p.state === 'paid_out' ? dayOf(p.paidOutAt) : `not yet: ${settings(db).payoutHoldDays} days after release`)] : []), '']),
+    'Totals', row('Released to you so far', money2(m.released + m.paidOut, o.currency)), row('Trait’s fees', `- ${money2(m.fees, o.currency)}`), row('You receive', money2(m.toMaker, o.currency)),
+    row('Of which paid out', money2(m.payments.filter((p) => p.state === 'paid_out').reduce((t, p) => t + p.net, 0), o.currency)), row('Held by Trait now', money2(m.held, o.currency)), row('Refunded to the client', money2(m.refunded, o.currency)), '',
+    'This statement is not a tax invoice.',
+  ];
+  return { filename: `trait-payout-statement-${String(c.id).replace(/[^A-Za-z0-9]/g, '').slice(0, 10)}.txt`, text: `${lines.join('\n')}\n` };
 }
 
 // ---------- change orders ----------
@@ -1064,13 +1213,53 @@ const ownerCase = (db, c) => {
   });
 };
 
+/**
+ * Trait approves, turns down or suspends a watchmaker. Approving needs the checklist: identity and workshop at least.
+ * Turning down or suspending needs a reason, which the watchmaker reads. The `verified` mark itself is set by the server.
+ * @returns {{approve:boolean, state:string}}
+ */
+export function reviewMaker(db, user, makerId, body) {
+  as(user, 'owner');
+  const maker = db.users.find((u) => u.id === makerId && u.role === 'maker') ?? fail(404, 'Watchmaker not found');
+  if (body?.approve !== false) {
+    const ticked = body?.checks && typeof body.checks === 'object' ? body.checks : {};
+    const missing = REQUIRED_CHECKS.filter((key) => ticked[key] !== true && !maker.checks?.[key]);
+    if (missing.length) fail(400, `Tick what you checked first. Identity and workshop are needed before a watchmaker is verified (missing: ${missing.join(', ')})`);
+    const checks = {};
+    for (const [key] of CHECKS) if (ticked[key] === true || (ticked[key] === undefined && maker.checks?.[key])) checks[key] = maker.checks?.[key] ?? now();
+    maker.checks = checks;
+    delete maker.review;
+    event(db, null, 'maker.checked', user, { maker: maker.id, checks: Object.keys(checks) });
+    return { approve: true, state: 'verified' };
+  }
+  const reason = text(body?.reason, 300);
+  if (!reason) fail(400, 'Write the reason: the watchmaker will read it');
+  const state = maker.verified || maker.review?.state === 'suspended' ? 'suspended' : 'rejected';
+  maker.review = { state, reason, at: now() };
+  if (state === 'suspended') {
+    // Clients with an order in progress are told in the order's own conversation.
+    for (const c of db.commissions) if (c.order?.makerId === maker.id && !c.order.cancelled && !delivered(c)) say(c, 'Trait has suspended this watchmaker. Payments Trait holds stay protected. The watchmaker can still finish this order; if the work stops, open a dispute.');
+  }
+  event(db, null, state === 'suspended' ? 'maker.suspended' : 'maker.rejected', user, { maker: maker.id, reason });
+  return { approve: false, state };
+}
+
 /** Everything Trait must act on: workshops waiting for approval, open disputes, and steps that are late. */
 export function ownerOverview(db, user) {
   as(user, 'owner');
   const orders = db.commissions.filter((c) => c.order);
   const row = (c) => ({ id: c.id, title: c.title, status: c.status, next: nextAction(c.order), dispute: c.order.dispute ?? null, money: { currency: c.order.currency, held: moneyView(c.order).held } });
+  const makerRow = (u) => ({
+    id: u.id, name: u.name, workshop: u.workshop ?? '', email: u.email ?? '', country: countryCode(u.country), about: text(u.bio, 600), createdAt: u.createdAt ?? null,
+    checks: Object.keys(u.checks ?? {}), review: u.review ?? null, hasPage: Boolean(u.page),
+    activeOrders: orders.filter((c) => c.order.makerId === u.id && !c.order.cancelled && !delivered(c)).length,
+  });
   return copy({
-    waiting: db.users.filter((u) => u.role === 'maker' && !u.verified).map((u) => ({ id: u.id, name: u.name, workshop: u.workshop ?? '', email: u.email ?? '', country: countryCode(u.country), about: text(u.bio, 600), createdAt: u.createdAt ?? null })),
+    waiting: db.users.filter((u) => u.role === 'maker' && !u.verified && !u.review).map(makerRow),
+    rejected: db.users.filter((u) => u.role === 'maker' && !u.verified && u.review?.state === 'rejected').map(makerRow),
+    suspended: db.users.filter((u) => u.role === 'maker' && !u.verified && u.review?.state === 'suspended').map(makerRow),
+    verified: db.users.filter((u) => u.role === 'maker' && u.verified).map(makerRow),
+    checklist: CHECKS.map(([key, label, fact]) => ({ key, label, fact, required: REQUIRED_CHECKS.includes(key) })),
     disputes: orders.filter((c) => disputed(c.order)).map(row),
     late: orders.filter((c) => !c.order.cancelled && !disputed(c.order) && nextAction(c.order).late).map(row),
     orders: orders.length, payments: settings(db).provider, mail: settings(db).mail, feePercent: settings(db).feePercent,
@@ -1258,23 +1447,49 @@ export const PAGE = {
 const HONOURS = ['award', 'membership', 'press'];
 const VIDEO = /^https:\/\/(?:www\.)?(?:youtube\.com\/watch\?v=[\w-]{6,20}|youtu\.be\/[\w-]{6,20}|vimeo\.com\/\d{6,12})$/;
 // A page is not a place for contact details: clients reach a watchmaker through Trait.
+// Each finder returns the pieces of the words that are contact details: [{index, text}].
+const finder = (pattern, keep = () => true) => (s) => [...s.matchAll(pattern)].filter((m) => keep(m[0], s.slice(Math.max(0, m.index - 24), m.index), s.slice(m.index + m[0].length, m.index + m[0].length + 12))).map((m) => ({ index: m.index, text: m[0] }));
+/**
+ * A run of digits is a phone number when it is written like one. Reference numbers (311.30.42.30.01.005), sizes, weights,
+ * prices, serial and tracking numbers are part of talking about a watch and are left alone.
+ */
+function isPhone(match, before, after) {
+  const digits = match.replace(/\D/g, '');
+  if (/[a-z0-9]-?$/i.test(before) || /^[a-z]/i.test(after)) return false; // part of a longer code, such as an order number
+  if (/^(?:\+|00)/.test(match.trim())) return digits.length >= 8 && digits.length <= 17;
+  if (digits.length < 9 || digits.length > 15) return false;
+  if (/(?:\bref(?:erence)?|\bno|\bnr|\bcal(?:ibre|iber)?|\bserial|\bmodel|\border|\btracking|\bpart|\bsku|\bitem|#)[\s.:#]*$/i.test(before)) return false;
+  if (/^\s*(?:mm|cm|m|g|kg|bar|atm|hz|vph|bph|a\/h|s|sec|h|hrs?|hours?|days?|weeks?|jewels?|chf|usd|eur|ils|gbp|jpy|€|\$|₪|£|%)(?![a-z])/i.test(after)) return false;
+  if (/\d\.\d/.test(match)) return /^0\d(?:\.\d\d){4}$/.test(match) || /^\(?\d{3}\)?[.\s-]\d{3}\.\d{4}$/.test(match); // dotted: only the two usual phone shapes
+  if (/^\d{4,}(?:[\s-]\d{4,}){2,}$/.test(match) || /^(?:19|20)\d\d(?:[\s-](?:19|20)\d\d)+$/.test(match)) return false; // years, grouped sizes
+  return true;
+}
+const TLD = 'com|net|org|ch|de|fr|it|uk|io|co|jp|watch|shop|store';
 const CONTACT = [
-  [/[\w.+-]+@[\w-]+\.[a-z]{2,}/i, 'an e-mail address'],
-  [/\b(?:https?:\/\/|www\.)\S+|\b[\w-]+\.(?:com|net|org|ch|de|fr|it|uk|io|co|jp|watch|shop|store)\b/i, 'a web address'],
-  [/(?:\+|\b00)?\d(?:[\s().-]?\d){8,}/, 'a phone number'],
-  [/(?:^|\s)@\w{3,}|\b(?:whats\s?app|telegram|instagram|facebook|wechat|signal me|dm me|call me|e-?mail me)\b/i, 'a way to reach you outside Trait'],
+  [finder(/[\w.+-]+@[\w-]+\.[a-z]{2,}/gi), 'an e-mail address'],
+  // A bare name.tld counts only when the ending is written as one (all lower or all upper case): "polish it.It will" is a missing space.
+  [(s) => [...finder(/\b(?:https?:\/\/|www\.)\S+/gi)(s), ...finder(new RegExp(`\\b[\\w-]+\\.(?:${TLD})\\b`, 'gi'), (m) => { const end = m.slice(m.lastIndexOf('.') + 1); return end === end.toLowerCase() || end === end.toUpperCase(); })(s)], 'a web address'],
+  [finder(/(?:\+|\b00)?\(?\d(?:[\s().-]{0,2}\d){6,}/g, isPhone), 'a phone number'],
+  [finder(/(?:^|\s)@\w{3,}|\b(?:whats\s?app|telegram|instagram|facebook|wechat|signal me|dm me|call me|e-?mail me)\b/gi), 'a way to reach you outside Trait'],
 ];
 export const HIDDEN = '[hidden by Trait]';
 /** The same words with e-mail addresses, web addresses and phone numbers taken out. */
 export function maskContacts(words) {
   let s = String(words ?? '');
-  for (const [pattern] of CONTACT.slice(0, 3)) s = s.replace(new RegExp(pattern.source, `${pattern.flags.replace('g', '')}g`), HIDDEN);
+  for (const [find] of CONTACT.slice(0, 3)) {
+    const spans = [];
+    for (const hit of find(s).sort((x, y) => x.index - y.index)) {
+      const last = spans.at(-1), to = hit.index + hit.text.length;
+      if (last && hit.index <= last[1]) last[1] = Math.max(last[1], to); else spans.push([hit.index, to]); // two finds of one address are hidden once
+    }
+    for (const [from, to] of spans.reverse()) s = s.slice(0, from) + HIDDEN + s.slice(to);
+  }
   return s;
 }
 /** What in these words would take a client off the platform, or null. */
 export function contactIn(words) {
   const s = String(words ?? '');
-  for (const [pattern, what] of CONTACT) if (pattern.test(s)) return what;
+  for (const [find, what] of CONTACT) if (find(s).length) return what;
   return mentionsOutsidePayment(s) ? 'payment outside Trait' : null;
 }
 const longText = (v, max) => (typeof v === 'string' ? v.replace(/\r/g, '').replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim().slice(0, max) : '');
@@ -1337,37 +1552,138 @@ function pageMissing(user, page) {
   return [
     !countryCode(user.country) && 'your country',
     page.story.length < PAGE.storyMin && `your story (at least ${PAGE.storyMin} characters, a few sentences)`,
-    !(page.portrait || page.cover) && 'a portrait or a photo of your workshop',
-    !page.work.length && 'at least one piece of past work, with a photo',
+    !page.portrait && 'your portrait: a photo of you',
+    !(page.cover || page.bench.length) && 'a photo of your workshop',
   ].filter(Boolean);
 }
 /** How complete a page is, with a plain prompt for each thing still to add. */
 function pageProgress(page) {
+  // The page is about the person and the workshop: the portrait and the workshop photo come first. Past work is optional and is not counted.
   const checks = [
-    [page.portrait, 'Add a portrait: clients trust faces.'], [page.cover, 'Add a photo of your workshop.'], [page.headline, 'Write one line that says what you make.'],
-    [page.story.length >= PAGE.storyMin, 'Tell your story: how you came to watchmaking.'], [page.training.length, 'Add where you trained and worked.'],
-    [page.techniques.length, 'Choose your techniques.'], [page.work.length >= 3, 'Show at least three past pieces.'], [page.bench.length, 'Show your bench and tools.'],
-    [page.how, 'Say how you work with clients.'], [page.languages.length, 'Add the languages you speak.'],
-    [page.leadMin !== null || page.leadMax !== null, 'Give your usual lead time.'], [page.priceMin !== null || page.priceMax !== null, 'Give your usual price range.'], [page.city, 'Add your city.'],
+    [page.portrait, 'Add a portrait: clients trust faces.'], [page.cover, 'Add a photo of your workshop.'],
+    [page.story.length >= PAGE.storyMin, 'Tell your story: how you came to watchmaking.'], [page.bench.length, 'Show your bench and tools, and you at work.'],
+    [page.headline, 'Write one line about yourself.'], [page.city, 'Add your city.'], [page.training.length, 'Add where you trained and worked.'],
+    [page.techniques.length, 'Choose your techniques.'], [page.how, 'Say how you work with clients.'], [page.languages.length, 'Add the languages you speak.'],
+    [page.leadMin !== null || page.leadMax !== null, 'Give your usual lead time.'], [page.priceMin !== null || page.priceMax !== null, 'Give your usual price range.'],
   ];
-  return { percent: Math.round(checks.filter(([ok]) => ok).length / checks.length * 100), prompts: checks.filter(([ok]) => !ok).map(([, prompt]) => prompt) };
+  const percent = Math.round(checks.filter(([ok]) => ok).length / checks.length * 100);
+  // Without a portrait a page is never complete, whatever else it has.
+  return { percent: page.portrait ? percent : Math.min(percent, 90), complete: percent === 100 && Boolean(page.portrait), prompts: checks.filter(([ok]) => !ok).map(([, prompt]) => prompt) };
 }
 const EMPTY_PAGE = () => readPage({ uploads: [] }, { id: '' }, {});
 const pageOf = (u) => (u?.page && typeof u.page === 'object' ? { ...EMPTY_PAGE(), ...u.page } : null);
-/** A photo on a page: a stored upload, or (demo watchmakers only) one of the site's own drawings. */
+/** Neutral line drawings that stand where an example watchmaker has no photograph: never a watch, never a person. */
+export const PLACEHOLDERS = ['bench', 'tools', 'room'];
+/** A photo on a page: a stored upload, or (demo watchmakers only) one of the site's own drawings or a neutral placeholder. */
 const pagePhoto = (db, id) => {
-  if (id && typeof id === 'object') return id.art ? { art: id.art } : null;
+  if (id && typeof id === 'object') return id.art ? { art: id.art } : PLACEHOLDERS.includes(id.ph) ? { ph: id.ph } : null;
   const upload = db.uploads.find((u) => u.id === id);
   return upload ? { id: upload.id, url: uploadUrl(upload) } : null;
 };
 function pageContent(db, page) {
   return {
     ...page, portrait: pagePhoto(db, page.portrait), cover: pagePhoto(db, page.cover),
-    bench: page.bench.map((p) => ({ ...p, photo: pagePhoto(db, p.art ? p : p.id) })).filter((p) => p.photo),
+    bench: page.bench.map((p) => ({ ...p, photo: pagePhoto(db, p.ph ? p : p.id) })).filter((p) => p.photo),
     work: page.work.map((w) => ({ ...w, photo: pagePhoto(db, w.art ? w : w.id) })).filter((w) => w.photo),
   };
 }
 /** Clients see a page when it is published, not taken down, and the watchmaker is verified (in the demo nobody is checked). */
+// ---------- the gallery: a watchmaker's own designs, shown to everybody once Trait has approved them ----------
+export const GALLERY = { perMaker: 24, photos: 4, title: 60, text: 400 };
+const PIECE_STATES = { pending: 'Waiting for Trait to approve', approved: 'Shown in the gallery', rejected: 'Not approved', unpublished: 'Taken out by you' };
+/** Pieces anybody may see: approved, and by a watchmaker who is verified now. */
+const shownPieces = (db) => (db.gallery ?? []).filter((g) => g.state === 'approved' && isVerified(db, db.users.find((u) => u.id === g.makerId)));
+/** One piece as the public reads it. Never an e-mail address, never anything of the watchmaker's that is not on their page. */
+function pieceView(db, g) {
+  const m = db.users.find((u) => u.id === g.makerId), page = pageVisible(db, m) ? m.page : null;
+  const portrait = page?.portrait ? db.uploads.find((u) => u.id === page.portrait) : null;
+  return {
+    id: g.id, title: g.title, text: g.text, price: g.price, currency: g.currency, weeks: g.weeks, design: g.design ? copy(g.design) : null, photos: photoList(db, g.photos), ...(g.example && { example: true }),
+    maker: { id: m.id, name: m.name, workshop: m.workshop ?? '', city: page?.city ?? '', country: countryCode(m.country), portrait: portrait ? { id: portrait.id, url: uploadUrl(portrait) } : null, hasPage: Boolean(page), ...(db.openMakers === true && { demo: true }) },
+  };
+}
+const ownPieceView = (db, g) => ({ ...pieceView(db, g), state: g.state, stateWords: PIECE_STATES[g.state], note: g.note ?? '', createdAt: g.createdAt, updatedAt: g.updatedAt });
+/** The public gallery of watchmakers' own designs, newest first. No sign-in is needed. */
+export const publicGallery = (db) => shownPieces(db).map((g) => pieceView(db, g));
+export const galleryPiece = (db, id) => { const g = shownPieces(db).find((x) => x.id === id) ?? fail(404, 'This design is not in the gallery'); return pieceView(db, g); };
+/** The watchmaker's own list: every piece with where it stands, how many more fit, and whether new ones wait for approval. */
+export function myGallery(db, user) {
+  as(user, 'maker');
+  const mine = db.gallery.filter((g) => g.makerId === user.id);
+  return { pieces: mine.map((g) => ownPieceView(db, g)), limit: GALLERY.perMaker, left: Math.max(0, GALLERY.perMaker - mine.length), needsApproval: settings(db).galleryAuto !== true, verified: isVerified(db, user) };
+}
+/**
+ * A verified watchmaker adds a design to the gallery, or changes one of theirs. It costs nothing.
+ * A piece is a studio design (drawn and checked like any other), their own photographs of a watch they made, or both.
+ * A new or changed piece waits for Trait unless the server is set to show them at once.
+ */
+export function saveGalleryPiece(db, user, body) {
+  as(user, 'maker');
+  assertVerified(db, user);
+  const existing = body?.id ? db.gallery.find((g) => g.id === body.id && g.makerId === user.id) ?? fail(404, 'Design not found') : null;
+  if (!existing && db.gallery.filter((g) => g.makerId === user.id).length >= GALLERY.perMaker) fail(409, `You can show ${GALLERY.perMaker} designs. Remove one first`);
+  const title = text(body?.title, GALLERY.title), words = text(body?.text, GALLERY.text);
+  if (title.length < 3 || PLACEHOLDER_NAMES.test(title)) fail(400, 'Give the design a name of its own');
+  for (const [label, value] of [['name', title], ['description', words]]) if (contactIn(value)) fail(400, `Leave contact details out of the ${label}: clients reach you through Trait`);
+  let design = null;
+  if (body.design !== undefined && body.design !== null) {
+    if (typeof body.design !== 'object') fail(400, 'Invalid design');
+    design = normalize(body.design);
+    const errors = validate(design).filter((i) => i.level === 'error');
+    if (errors.length) fail(422, `This design cannot be made: ${errors[0].message}`);
+  }
+  const ids = Array.isArray(body.photos) ? [...new Set(body.photos.map((x) => String(x?.id ?? x)))] : [];
+  if (ids.length > GALLERY.photos) fail(400, `At most ${GALLERY.photos} photographs`);
+  const photos = ids.map((id) => db.uploads.find((u) => u.ownerId === user.id && !u.at && !u.pf && (!u.gp || u.gp === user.id) && (u.id === id || uploadUrl(u) === id)) ?? fail(400, 'Photo not found. Please add it again'));
+  if (!design && !photos.length) fail(400, 'Add a design from the studio, or at least one photograph of the watch');
+  const price = Number(body.price), weeks = whole(body.weeks), currency = ['USD', 'EUR', 'CHF', 'ILS'].includes(body.currency) ? body.currency : 'USD';
+  if (!Number.isFinite(price) || price <= 0 || price > 1e7) fail(400, 'Give your indicative price');
+  if (!Number.isInteger(weeks) || weeks < 1 || weeks > 260) fail(400, 'Give your lead time in weeks');
+  const at = now(), state = settings(db).galleryAuto === true ? 'approved' : 'pending';
+  const fields = { title, text: words, price: Math.round(price * 100) / 100, currency, weeks, design, photos: photos.map((u) => u.id), state, updatedAt: at };
+  const g = existing ? Object.assign(existing, fields) : { id: uid(), makerId: user.id, createdAt: at, ...fields };
+  delete g.note;
+  if (!existing) db.gallery.unshift(g);
+  for (const u of photos) u.gp = user.id;
+  event(db, null, existing ? 'gallery.changed' : 'gallery.added', user, { piece: g.id, state }, state === 'pending' ? ['owner'] : []);
+  return ownPieceView(db, g);
+}
+/** The watchmaker takes a piece out of the gallery, puts it back (it waits for approval again), or removes it for good. */
+export function setGalleryPiece(db, user, id, action) {
+  as(user, 'maker');
+  const g = db.gallery.find((x) => x.id === id && x.makerId === user.id) ?? fail(404, 'Design not found');
+  if (action === 'remove') {
+    db.gallery = db.gallery.filter((x) => x !== g);
+    for (const u of db.uploads) if (g.photos.includes(u.id) && !db.gallery.some((x) => x.photos.includes(u.id))) delete u.gp;
+    event(db, null, 'gallery.removed', user, { piece: g.id });
+    return myGallery(db, user);
+  }
+  if (action === 'unpublish') g.state = 'unpublished';
+  else if (action === 'publish') { assertVerified(db, user); if (g.state === 'unpublished' || g.state === 'rejected') g.state = settings(db).galleryAuto === true ? 'approved' : 'pending'; }
+  else fail(400, 'Unknown action');
+  g.updatedAt = now();
+  event(db, null, `gallery.${action}`, user, { piece: g.id, state: g.state });
+  return myGallery(db, user);
+}
+/** Trait's list: what waits for approval first, then everything else. */
+export function ownerGallery(db, user) {
+  as(user, 'owner');
+  const order = { pending: 0, approved: 1, rejected: 2, unpublished: 3 };
+  return { needsApproval: settings(db).galleryAuto !== true, pieces: [...db.gallery].sort((a, b) => order[a.state] - order[b.state]).map((g) => ({ ...ownPieceView(db, g), makerVerified: isVerified(db, db.users.find((u) => u.id === g.makerId)) })) };
+}
+/** Trait approves a piece, or turns it down with a reason the watchmaker reads. */
+export function reviewGalleryPiece(db, user, id, body) {
+  as(user, 'owner');
+  const g = db.gallery.find((x) => x.id === id) ?? fail(404, 'Design not found');
+  if (body?.approve === false) {
+    const reason = text(body.reason, 300);
+    if (!reason) fail(400, 'Write the reason: the watchmaker will read it');
+    g.state = 'rejected'; g.note = reason;
+  } else { g.state = 'approved'; g.approvedAt = now(); delete g.note; }
+  event(db, null, g.state === 'approved' ? 'gallery.approved' : 'gallery.rejected', user, { piece: g.id, maker: g.makerId });
+  return ownerGallery(db, user);
+}
+
 const pageVisible = (db, maker) => Boolean(maker?.role === 'maker' && maker.page?.status === 'published' && !maker.page.blocked && isVerified(db, maker));
 
 /** The watchmaker's own page, for the builder: the draft, what is missing, and how complete it is. */
@@ -1424,7 +1740,7 @@ function trackRecord(db, maker) {
 }
 const makerHead = (db, u) => ({
   id: u.id, name: u.name, workshop: u.workshop ?? '', country: countryCode(u.country), verified: Boolean(u.verified) && db.openMakers !== true,
-  ...(db.openMakers === true && { open: true }), years: Number.isInteger(u.years) ? u.years : null, availability: availability(u),
+  ...(db.openMakers === true && { open: true }), years: Number.isInteger(u.years) ? u.years : null, availability: availability(u), checks: checksOf(db, u),
 });
 /**
  * A watchmaker's page as others read it. Clients: only a published page of a verified watchmaker. The watchmaker: their own,
@@ -1436,7 +1752,7 @@ export function makerPage(db, user, makerId) {
   const page = pageOf(maker);
   const allowed = maker && page && (user.id === maker.id || user.role === 'owner' || (user.role === 'client' && pageVisible(db, maker)));
   if (!allowed) fail(404, 'This watchmaker has no page yet');
-  return copy({ ...makerHead(db, maker), bio: text(maker.bio, 600), page: pageContent(db, page), ...trackRecord(db, maker), live: pageVisible(db, maker) });
+  return copy({ ...makerHead(db, maker), bio: text(maker.bio, 600), page: pageContent(db, page), ...trackRecord(db, maker), live: pageVisible(db, maker), gallery: shownPieces(db).filter((g) => g.makerId === maker.id).map((g) => pieceView(db, g)) });
 }
 /** The directory, for signed-in clients (and Trait): verified watchmakers with a published page. */
 export function listMakers(db, user, filter = {}) {
@@ -1445,7 +1761,9 @@ export function listMakers(db, user, filter = {}) {
   const country = countryCode(text(filter.country, 60)), technique = text(filter.technique, 40).toLowerCase();
   return copy(db.users.filter((u) => pageVisible(db, u)).map((u) => {
     const page = pageContent(db, pageOf(u)), record = trackRecord(db, u);
-    return { ...makerHead(db, u), city: page.city, headline: page.headline, portrait: page.portrait, cover: page.cover ?? page.work[0]?.photo ?? null,
+    // A card is about the person: the portrait, and one line in their own words. Never a picture of a watch.
+    const line = page.headline || (page.story.split(/(?<=[.!?])\s/)[0] ?? '').slice(0, 160);
+    return { ...makerHead(db, u), city: page.city, headline: page.headline, line, portrait: page.portrait, cover: page.cover ?? null,
       techniques: page.techniques, builds: record.builds, rating: record.rating, reviews: record.reviews.length };
   }).filter((m) => (!country || m.country === country) && (!technique || m.techniques.some((t) => t.toLowerCase() === technique)))
     .sort((a, b) => b.reviews - a.reviews || b.builds - a.builds || (a.workshop || a.name).localeCompare(b.workshop || b.name)));

@@ -526,7 +526,7 @@ function personaliseEntries(key, d, ctx) {
   if (!ctx.onPersonalise || ctx.walk || !['case', 'dial'].includes(key)) return null;
   const marks = readMarks(d.marks), has = (test) => marks.some(test);
   const jobs = key === 'dial'
-    ? [['dial', has((m) => m.place.startsWith('dial') || ['plaque', 'bridge', 'ring', 'auto'].includes(m.place)) ? 'Change your mark' : 'Add your mark', 'Initials, a symbol or your logo']]
+    ? [['dial', has((m) => m.place.startsWith('dial') || ['plaque', 'bridge', 'ring', 'auto'].includes(m.place)) ? 'Change your mark' : 'Add your mark', 'Initials, a symbol or your logo'], ['drawings', 'Drawings', 'Choose from the drawings made for you']]
     : [['side', has((m) => m.place === 'flank') ? 'Change the side engraving' : 'Engrave the side', 'One short line on the side of the case'],
       ['back', d.engraving ? 'Change the back engraving' : 'Engrave the back', 'A name, a date, a few words']];
   return el('div', { class: 'pick own-entries', 'data-field': 'personalise' },

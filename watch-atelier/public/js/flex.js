@@ -242,7 +242,9 @@ function flexWishOne({ brief, words: given, base, current = true, last = null })
     const artCtx = words.match(new RegExp(`${ART_WORD.source}[^.;]{0,6}\\b(?:of|with|showing)\\b\\s+(?:a |an |the |my |some |two |three )?([a-z' -]{2,40}?)(?=\\s+(?:on|in|at|for|that|which|across|over|to|as|and)\\b|[.;,]|\\s*$)`));
     const placed = fig && new RegExp(`${said}[^.;]{0,30}\\b(?:on|in|across|onto|over)\\b (?:the |my )?(?:whole |entire |centre of the |center of the |middle of the )?(?:dial|face|back|case ?back|bezel|rotor)\\b|\\b(?:dial|face|back|case ?back|bezel|rotor)\\b[^.;]{0,24}\\b(?:with|to have|has|have|showing|shows|gets?)\\b[^.;]{0,20}${said}|\\b(?:engrave|draw|paint|print|emboss|stamp|carve)\\b[^.;]{0,16}${said}`).test(words);
     const sure = fig && fig.exact && SURE_FIGURES.includes(fig.id);
-    const wantsArt = Boolean(artCtx) || (placed && (sure || ART_WORD.test(words)));
+    // a making verb before the figure ("engrave a tree on the back") is a drawing wish even for an everyday word
+    const madeVerb = fig && new RegExp(`\\b(?:engrave|draw|paint|emboss|stamp|carve)\\b[^.;]{0,16}${said}`).test(words);
+    const wantsArt = Boolean(artCtx) || (placed && (sure || madeVerb || ART_WORD.test(words)));
     const question = /\b(change|move|make|turn|put|resize|shrink|enlarge)\b[^.;]{0,20}\b(the |my )?(lions?|figure|drawing|emblem|picture|artwork)\b/.test(words);
     const existing = details.findIndex((m) => m.kind === 'figure');
     if (fig && (asMarkers || (wantsArt && (fig.exact || artCtx)))) {

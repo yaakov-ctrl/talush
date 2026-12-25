@@ -273,10 +273,12 @@ test('B7 only physics refuses: nothing is "not offered", and a wish with no read
   // a wish the simple reader cannot translate is kept word for word instead of being turned away
   const odd = sketch({ brief: 'Put my daughter’s drawing of a bird on the dial', current: theirs });
   // their own picture cannot be seen here: a figure holds its place ON THE DRAWING, the reply says so and offers the upload, and the words go to the watchmaker
-  assert.deepEqual(differing(theirs, odd.options[0].design).sort(), ['customWork', 'details']);
-  assert.match(odd.options[0].design.customWork, /drawing of a bird/);
+  // drawings: nothing is placed from the sentence; the library's birds are offered on their watch and the upload is asked for
+  assert.equal(odd.ask.kind, 'drawing');
+  assert.notEqual(odd.inPlace, true);
+  assert.ok(odd.options.length >= 2 && odd.options.every((o) => JSON.parse(o.design.details).some((m) => m.kind === 'figure')));
   assert.equal(JSON.parse(odd.options[0].design.details).at(-1).figure, 'bird');
-  assert.match(odd.message, /holds its place.*upload yours/i);
+  assert.match(odd.message, /cannot see your own picture.*upload/i);
 });
 
 test('B7 what a skilled maker can do is no longer undone by the engine; it is drawn and flagged for a specialist', () => {

@@ -14,7 +14,7 @@ import { session, backend, signIn } from './session.js';
 import { zoomView, zoomState } from './zoom.js';
 import {
   ANGLES, angleOf, photoFingerprint, fileName, stillSize, dataUrlBytes,
-  referenceDrawing, drawingPngBlob, drawingSvgBlob, pictureBlob, saveBlob, sharePicture,
+  referenceDrawing, drawingPngBlob, drawingSvgBlob, pictureBlob, saveBlob, sharePicture, anglesPackage, drawingsPackage,
 } from '../photokit.js';
 
 export const PHOTO_LABEL = 'A photoreal picture made from your design. The drawing remains the build reference.';
@@ -292,7 +292,7 @@ export function downloadMenu(design, { name = 'Watch', watch = '', label = 'Down
   box.append(opener, list);
 
   const close = () => { if (list.hidden) return; list.hidden = true; opener.setAttribute('aria-expanded', 'false'); document.removeEventListener('pointerdown', outside, true); document.removeEventListener('keydown', keys, true); };
-  const outside = (e) => { if (!box.contains(e.target)) close(); };
+  const outside = (e) => { if (!box.contains(e.target) && !packing) close(); }; // while a package is being made the list stays open: its progress line and Cancel are in it
   const keys = (e) => {
     if (e.key === 'Escape') { e.stopPropagation(); close(); opener.focus(); return; }
     if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
@@ -318,6 +318,49 @@ export function downloadMenu(design, { name = 'Watch', watch = '', label = 'Down
   };
   const toBlob = (url) => { const { mime, bytes } = dataUrlBytes(url); return new Blob([bytes], { type: mime }); };
 
+  /**
+   * "Download 3D pictures (all angles)": one ZIP of studio stills from every side, close-ups, a contact sheet and a README.
+   * The pictures are made one after another; the line under the list says which, and Cancel stops it.
+   */
+  let packing = null;
+  function packItem() {
+    const button = el('button', { type: 'button', class: 'dl-item', role: 'menuitem', 'data-act': 'angles-zip' }, el('span', { class: 'dl-name' }, 'Download 3D pictures (all angles)'), el('span', { class: 'dl-hint' }, 'ZIP: front, sides, back, close-ups, contact sheet'));
+    const cancel = el('button', { type: 'button', class: 'quiet dl-cancel', 'data-act': 'angles-cancel', hidden: true, onclick: () => packing?.abort() }, 'Cancel');
+    button.addEventListener('click', async () => {
+      if (packing) return;
+      packing = new AbortController();
+      const { signal } = packing;
+      button.disabled = true; cancel.hidden = false;
+      status.classList.remove('form-status--error');
+      const say = (text) => { status.textContent = text; };
+      say('Preparing…');
+      let release = null;
+      try {
+        const three = await import('../render3d.js');
+        let made;
+        if (three.support()) {
+          release = three.releaseStills;
+          made = await anglesPackage(d, { name, signal, onProgress: (i, n, shot) => say(shot ? `Making picture ${i} of ${n}… (${shot.label})` : 'Packing the pictures…'),
+            still: (view) => studioStill(d, { view, width: 1500, height: 2000, scale: 1, texSize: 2048 }) });
+        } else {
+          say('This browser has no 3D, so the drawings are packed instead…');
+          made = await drawingsPackage(d, { name, signal, onProgress: (i, n, shot) => say(`This browser has no 3D. Making drawing ${i} of ${n}… (${shot.label})`) });
+        }
+        if (signal.aborted) throw Object.assign(new Error('Cancelled. Nothing was saved.'), { cancelled: true });
+        say('Saving…');
+        await saveBlob(made.blob, made.name);
+        say(three.support() ? `Saved: ${made.name} (${made.count} pictures, a contact sheet and a list).` : `Saved: ${made.name}. This browser has no 3D, so it holds the drawings (front, back and sides, PNG and SVG).`);
+      } catch (err) {
+        say(err?.message || 'That did not work. Please try again.');
+        if (!err?.cancelled) status.classList.add('form-status--error');
+      } finally {
+        release?.(); // the pictures' own 3D context and its textures are given back
+        packing = null; button.disabled = false; cancel.hidden = true;
+      }
+    });
+    return el('div', { class: 'dl-pack' }, button, cancel);
+  }
+
   function fill() {
     const angle = getAngle ? angleOf(getAngle()) : null;
     const pick = angle ? photoOf(d, watch, angle) : bestPhoto(d, watch);
@@ -337,7 +380,8 @@ export function downloadMenu(design, { name = 'Watch', watch = '', label = 'Down
       item(`Download drawing (${faceName})`, 'PNG, 3000 px', async () => saveBlob(await drawingPngBlob(d, { face: which }), fileName(name, `drawing-${which}`, 'png')), 'drawing-png'),
       item(`Download drawing (${faceName})`, 'SVG, any size', async () => saveBlob(await drawingSvgBlob(d, which), fileName(name, `drawing-${which}`, 'svg')), 'drawing-svg'),
       head('3D'),
-      item('Download 3D picture', getView() ? 'PNG, high resolution, from the angle on screen' : 'PNG, high resolution, studio still', async () => saveBlob(toBlob(await still()), fileName(name, '3d', 'png')), 'still-png'),
+      packItem(),
+      item('Download this view', getView() ? 'One PNG, high resolution, from the angle on screen' : 'One PNG, high resolution, the studio still', async () => { await saveBlob(toBlob(await still()), fileName(name, '3d', 'png')); }, 'still-png'),
       head('Share'),
       item('Share…', shot ? 'the photo' : 'the 3D picture', async () => {
         const blob = shot ? await pictureBlob(shot.url, { mark: marked() }) : toBlob(await still());
@@ -350,7 +394,7 @@ export function downloadMenu(design, { name = 'Watch', watch = '', label = 'Down
 
   opener.addEventListener('click', () => {
     if (!list.hidden) return close();
-    fill();
+    if (!packing) fill(); // a package being made keeps its progress line
     list.hidden = false;
     opener.setAttribute('aria-expanded', 'true');
     document.addEventListener('pointerdown', outside, true);

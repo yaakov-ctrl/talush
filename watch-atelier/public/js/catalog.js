@@ -197,7 +197,8 @@ export const MARK_OPTIONS = {
   kind: { text: 'Letters or a word', symbol: 'Symbol', logo: 'Your own logo' },
   symbol: Object.fromEntries(Object.entries(SYMBOLS).map(([k, v]) => [k, v.name])),
   place: { auto: 'Best place', dial12: 'Dial, under 12', dial6: 'Dial, above 6', dialCentre: 'Dial, centre line', bridge: 'On a bridge', plaque: 'On a small plaque', ring: 'Chapter ring, at 12', bezel: 'Bezel, at 6', flank: 'Side of the case', crown: 'End of the crown', buckle: 'Buckle or clasp', back: 'Back of the watch', rotor: 'On the rotor', free: 'Anywhere on the front', backFree: 'Anywhere on the back' },
-  font: { block: 'Block capitals', serif: 'Serif', script: 'Italic (script is drawn as italic serif)', condensed: 'Condensed capitals', stencil: 'Stencil capitals', stacked: 'Stacked initials', ringed: 'Monogram in a circle' },
+  font: { block: 'Block capitals', serif: 'Serif', script: 'Italic (script is drawn as italic serif)', condensed: 'Condensed capitals', stencil: 'Stencil capitals', stacked: 'Stacked initials', ringed: 'Monogram in a circle',
+    mono: 'Typewriter', hairline: 'Fine-line capitals', heavy: 'Heavy capitals', roman: 'Wide Roman capitals', bolditalic: 'Bold italic' },
   technique: { printed: 'Printed', applied: 'Applied metal', engraved: 'Engraved', cutout: 'Cut through', enamel: 'Enamel-filled', glass: 'Under the glass' },
   size: { small: 'Small', medium: 'Medium', bold: 'Bold' },
   color: { auto: 'Matched to the watch', silver: 'Polished steel', gilt: 'Gold tone', rose: 'Rose gold tone', blue: 'Blued steel', black: 'Black', white: 'White', contrast: 'Contrast with the case' },
@@ -207,7 +208,7 @@ export const MARK_OPTIONS = {
   relief: { auto: 'As it is made', flush: 'Flush', raised: 'Raised', sunk: 'Sunk' },
 };
 Object.assign(OPTIONS, {
-  engravingFont: { block: MARK_OPTIONS.font.block, serif: MARK_OPTIONS.font.serif, script: 'Script (drawn as italic serif)' }, engravingLayout: { straight: 'Straight lines', arc: 'On an arc' },
+  engravingFont: { block: MARK_OPTIONS.font.block, serif: MARK_OPTIONS.font.serif, script: 'Script (drawn as italic serif)', roman: MARK_OPTIONS.font.roman, hairline: MARK_OPTIONS.font.hairline, heavy: MARK_OPTIONS.font.heavy, mono: MARK_OPTIONS.font.mono, bolditalic: MARK_OPTIONS.font.bolditalic }, engravingLayout: { straight: 'Straight lines', arc: 'On an arc' },
 });
 // `marks` is a list of up to MARKS_MAX marks, kept as JSON text so that every design value stays a plain value; `markImage` is the client's one logo.
 Object.assign(DEFAULT_DESIGN, { engraving2: '', engraving3: '', engravingFont: 'serif', engravingLayout: 'straight', marks: '', markImage: '' });

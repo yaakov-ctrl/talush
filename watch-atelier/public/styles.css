@@ -64,7 +64,9 @@ body { margin: 0; color: var(--ink); font: 400 16px/1.5 var(--sans); -webkit-fon
 h1, h2, h3, h4 { font-family: var(--sans); font-weight: 700; line-height: 1.1; margin: 0; overflow-wrap: anywhere; letter-spacing: -.02em; }
 h1 { font-size: clamp(36px, 5.2vw, 64px); line-height: 1.02; letter-spacing: -.035em; }
 h1 em, h2 em { font-style: normal; }
-h2 { font-size: clamp(26px, 2.6vw, 34px); }
+h2, h1.page-title { font-size: clamp(26px, 2.6vw, 34px); }
+h1.page-title { line-height: 1.1; letter-spacing: -.02em; }
+.sr-only { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }
 h3 { font-size: 18px; font-weight: 650; letter-spacing: -.01em; }
 a { color: inherit; text-underline-offset: 4px; text-decoration-thickness: 1px; }
 button { font: inherit; color: inherit; }
@@ -1018,6 +1020,9 @@ dd .not-drawn { display: inline-block; max-width: 100%; margin-left: 0; white-sp
 .dl-none { margin: 0; padding: 4px var(--s2); font: 400 14px/1.4 var(--sans); color: var(--soft); display: flex; flex-wrap: wrap; align-items: center; gap: 0 var(--s2); }
 .dl-status { margin: var(--s1) var(--s2) 2px; font-size: 13.5px; min-height: 1.3em; }
 .dl-status:empty { display: none; }
+.dl-pack { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: var(--s1); }
+.dl-cancel { min-height: 40px; padding: 0 var(--s2); }
+.dl-cancel[hidden] { display: none; }
 /* A narrow screen: the watch's name keeps its own line above the buttons; the hint sits under the Look / Edit switch,
    not on it; the "can be built" mark moves under the five view tabs; the zoom level stays readable. */
 @media (max-width: 610px) {
@@ -1275,3 +1280,127 @@ button.build { cursor: pointer; }
 .viewer .strap-chip[open] > summary::after { content: ': close'; font-weight: 400; }
 .viewer .strap-chip .strap-flat--inset { position: absolute; left: 0; bottom: calc(100% + var(--s2)); width: min(300px, 70vw); pointer-events: none; }
 /* ==================== Free design: end ==================== */
+
+/* ==================== Studio on a phone (one calm column: name, watch, parts, ideas, details, chat): begin ==================== */
+.head-name { display: flex; align-items: center; gap: var(--s2); min-width: 0; }
+.head-name h2 { min-width: 0; }
+.head-build, .head-more { display: none; }
+/* "Overall": a label never breaks in two, at any width */
+.glance .overall label > span { white-space: nowrap; }
+.glance .overall select { min-width: 0; min-height: 44px; }
+@media (max-width: 987px) {
+  /* the page is as tall as what can be seen, so a keyboard never hides the message box */
+  body:has(> main > .studio:not([hidden])) { height: var(--seen, 100dvh); min-height: 320px; }
+  .canvas { min-height: 0; padding: 0 var(--s3) var(--s4); scroll-padding-top: var(--s2); }
+  .dialogue, .studio.chat-closed > .dialogue { max-height: calc(var(--seen, 100dvh) - var(--top) - 150px); }
+
+  /* 1. the name, one line; a tick when it can be built; then Undo, More and the one main action */
+  .canvas .head { flex-wrap: nowrap; gap: var(--s2); min-height: 60px; margin: 0; padding-block: var(--s2); position: relative; z-index: 6; }
+  .canvas .head .head-title { flex: 1 1 0; min-width: 0; gap: 0; grid-template-columns: minmax(0, 1fr); }
+  .canvas .head h2 { display: block; font-size: var(--t-lg); line-height: 1.3; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .kept-line { font-size: var(--t-xs); }
+  .head-build { position: relative; flex: none; display: grid; place-items: center; width: 22px; height: 22px; padding: 0; border: 0; border-radius: var(--r-full); background: var(--main); color: var(--on-main); font: 700 var(--t-xs)/1 var(--sans); cursor: pointer; }
+  .head-build::after { content: ''; position: absolute; inset: -11px; }
+  .head-build--yes::before { content: ''; width: 9px; height: 5px; margin-top: -2px; border-left: 2px solid currentColor; border-bottom: 2px solid currentColor; transform: rotate(-45deg); }
+  .head-build--no { background: var(--error); }
+  .canvas .head .head-actions { flex: none; flex-wrap: nowrap; gap: var(--s2); position: static; }
+  .head-actions > :last-child { margin-left: 0; }
+  .head-actions > .dl, .head-actions > .save-row { display: contents; }
+  .head-actions .dl-open, .head-actions .save-design { display: none; }
+  .head-actions .dl-menu, .head-actions .save-pop { left: 0; right: 0; top: calc(100% - var(--s1)); bottom: auto; width: auto; }
+  .head-actions .btn.primary { min-width: 0; padding-inline: var(--s4); }
+  #undo { width: 44px; min-width: 44px; padding: 0; font-size: 0; border-color: var(--hair); }
+  #undo::before { content: ''; width: 18px; height: 18px; background: currentColor; -webkit-mask: var(--icon-undo) center / contain no-repeat; mask: var(--icon-undo) center / contain no-repeat; }
+  #undo:disabled { display: none; }
+  .head-more { display: block; flex: none; }
+  .head-more > summary { display: grid; place-items: center; width: 44px; height: 44px; border: 1px solid var(--hair); border-radius: var(--r-full); background: var(--surface); color: var(--ink); font-size: 22px; line-height: 1; list-style: none; cursor: pointer; }
+  .head-more > summary::-webkit-details-marker { display: none; }
+  .head-more[open] > summary { background: var(--raise); }
+  .head-more-list { right: 0; top: calc(100% - var(--s1)); min-width: 216px; }
+
+  /* 2. the watch: edge to edge, with one row of controls and nothing over the dial */
+  .viewer { position: relative; top: auto; z-index: auto; box-shadow: none; margin-inline: calc(-1 * var(--s3)); border-radius: 0; height: clamp(200px, calc(100cqh - 236px), 560px); }
+  .view-switch { left: var(--s3); top: var(--s3); padding: 2px; }
+  .view-switch .chip { min-height: 36px; min-width: 40px; padding: 0 10px; font-size: var(--t-sm); }
+  .viewer:not(.viewer--full) .mode-switch, .viewer:not(.viewer--full) .build--yes { display: none; }
+  .viewer:not(.viewer--full) .build--no { top: calc(var(--s3) + 48px); left: var(--s3); right: auto; }
+  .viewer:not(.viewer--full) .zoom-bar { top: var(--s3); right: var(--s3); bottom: auto; padding: 0; }
+  .viewer:not(.viewer--full) .zoom-bar > :not(.zoom-button--full3d) { display: none; }
+  .viewer:not(.viewer--full) .zoom-button--full3d { width: 40px; min-width: 40px; height: 40px; min-height: 40px; padding: 0; font-size: 0; display: grid; place-items: center; }
+  .viewer:not(.viewer--full) .zoom-button--full3d::before { content: ''; width: 16px; height: 16px; background: currentColor; -webkit-mask: var(--icon-expand) center / contain no-repeat; mask: var(--icon-expand) center / contain no-repeat; }
+  .part-hint { top: auto; bottom: var(--s3); padding: var(--s2) var(--s4); background: var(--surface); color: var(--ink); box-shadow: var(--float); font-size: var(--t-sm); font-weight: 600; }
+  .viewer .strap-chip { left: var(--s3); bottom: var(--s3); }
+  /* a sheet is open (a part, or the conversation) or the keyboard is up: the watch takes what is left, and is never gone */
+  .studio:not(.chat-closed) .viewer, .keys-open .viewer { height: max(132px, calc(100cqh - 40px)); }
+  .studio.part-open .viewer { height: max(168px, calc(var(--seen, 100dvh) * .46 - 132px)); }
+
+  /* 3. the parts: one sliding row, Personalise first, fading where more wait */
+  .part-row { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; gap: var(--s2); margin: 0 calc(-1 * var(--s3)); padding: var(--s3) var(--s6) var(--s2) var(--s3); scroll-snap-type: x proximity; scroll-padding-left: var(--s3); -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 56px), transparent); mask-image: linear-gradient(90deg, #000 calc(100% - 56px), transparent); }
+  .part-row::-webkit-scrollbar, .ideas-list::-webkit-scrollbar { display: none; }
+  .part-row .chip { min-height: 44px; padding-inline: var(--s4); scroll-snap-align: start; }
+  .part-row .walk-start { margin: 0; padding-inline: var(--s3); white-space: nowrap; }
+  .part-bar .chip--own { order: -1; }
+
+  /* 4. ideas: whole cards that slide, the next one peeking */
+  .ideas { margin-top: var(--s2); gap: var(--s2) var(--s3); }
+  .ideas h3 { font-size: var(--t-lg); }
+  .ideas-actions .btn { min-height: 44px; padding-inline: var(--s3); font-size: var(--t-sm); }
+  .ideas-list { grid-auto-columns: min(84%, 328px); gap: var(--s2); margin-inline: calc(-1 * var(--s3)); padding: 2px var(--s3) var(--s2); scrollbar-width: none; scroll-snap-type: x mandatory; scroll-padding-left: var(--s3); }
+  .idea { scroll-snap-align: start; border-radius: var(--r3); }
+
+  /* 5. details: the measurements, folded away until asked for */
+  .below { margin-top: var(--s3); }
+  .glance { padding: 0; }
+  .glance .overall { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--s3); max-width: 560px; }
+  .glance .overall b { display: none; }
+  .glance .overall label { display: grid; gap: var(--s1); font-size: var(--t-sm); }
+  .glance .overall select { width: 100%; }
+  .glance .facts { grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: var(--s3) var(--s4); margin-top: var(--s4); }
+  .fold > summary { min-height: 52px; font-size: var(--t-base); }
+
+  /* 6. the chat: the last reply in one line over a message box that is always there; opened, a sheet of about half the screen */
+  .composer { padding: var(--s1) var(--s3) calc(var(--s2) + env(safe-area-inset-bottom, 0px)); }
+  .studio.chat-closed .composer { padding-top: 0; }
+  .studio.chat-closed .chat-peek { min-height: 44px; margin: 0; font-size: var(--t-sm); }
+  .chat-peek span { -webkit-line-clamp: 1; }
+  .chat-peek b { padding: var(--s1) var(--s3); font-size: var(--t-sm); }
+  .log { height: min(var(--sheet-tall, 30dvh), max(88px, calc(var(--seen, 100dvh) - 430px))); max-height: none; }
+  .keys-open .studio:not(.chat-closed) .chat-head, .keys-open .composer .chips, .keys-open .studio:not(.chat-closed) .composer-row { display: none; }
+  .keys-open .log { height: max(72px, calc(var(--seen, 100dvh) - 400px)); }
+
+  /* 7. a part's sheet: a grip to pull it down, the watch in view above it */
+  .part-panel { box-shadow: 0 -14px 28px -18px color-mix(in srgb, var(--shadow) 45%, transparent), 0 0 0 1px var(--hair); transition: transform var(--slide) var(--ease); }
+  .part-panel .panel-head { touch-action: none; padding-top: var(--s4); }
+  .part-panel .panel-head::before { content: ''; position: absolute; left: 50%; top: var(--s2); width: 44px; height: 5px; margin-left: -22px; border-radius: var(--r-pill); background: var(--edge); opacity: .7; }
+}
+:root {
+  --icon-undo: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 8h8a4.5 4.5 0 0 1 0 9H8M4 8l4-4M4 8l4 4'/%3E%3C/svg%3E");
+  --icon-expand: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23000' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M10 2h4v4M14 2 9.5 6.5M6 14H2v-4M2 14l4.5-4.5'/%3E%3C/svg%3E");
+}
+/* ==================== Studio on a phone: end ==================== */
+
+/* ---------- My drawings (ui/drawings.js): begin ---------- */
+.drawing-list { list-style: none; margin: var(--s3) 0 0; padding: 0; display: grid; gap: var(--s2); }
+.drawing-row { display: grid; grid-template-columns: 56px 1fr; gap: var(--s2) var(--s3); align-items: center; padding: var(--s2); border: 1px solid var(--line, rgba(0,0,0,.12)); border-radius: var(--r2, 8px); }
+.drawing-pic { width: 56px; height: 56px; color: var(--ink, #17140f); background: var(--paper, #f4f1ea); border-radius: 6px; }
+.drawing-text { display: grid; gap: 2px; min-width: 0; }
+.drawing-text strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.drawing-acts { grid-column: 2; display: flex; flex-wrap: wrap; gap: var(--s2, 8px); align-items: center; }
+.drawing-text strong { white-space: normal; }
+.idea--drawing .tile { overflow: hidden; }
+.idea--drawing .tile svg { transform: scale(2.3); transform-origin: 50% 47%; }
+@media (max-width: 520px) { .drawing-row { grid-template-columns: 44px 1fr; } .drawing-pic { width: 44px; height: 44px; } .drawing-acts { grid-column: 1 / -1; justify-content: flex-start; } }
+/* ---------- My drawings: end ---------- */
+
+/* ==================== Touch targets on a phone: begin ==================== */
+@media (max-width: 610px) {
+  .top--menu .nav-toggle:not([hidden]) { min-height: 44px; }
+  .chip.lock, .chip.photo-angle, .chip.region-more { min-height: 44px; }
+  .issues-what > summary, .spec-know summary { min-height: 44px; }
+  .term { margin-block: -11px; padding-block: 11px; }
+  .hero-dot { width: 44px; }
+  .hero-dot::before { left: 17px; right: 17px; }
+  .hero-dot[aria-pressed=true] { width: 56px; }
+  .hero-dot[aria-pressed=true]::before { left: 12px; right: 12px; }
+}
+/* ==================== Touch targets on a phone: end ==================== */

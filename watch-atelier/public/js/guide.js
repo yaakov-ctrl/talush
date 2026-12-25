@@ -762,7 +762,9 @@ let memo = blank();
 const copy = (s) => ({ budget: s.budget && typeof s.budget === 'object' ? { ...s.budget } : null, wrist: Number(s.wrist) > 0 ? Number(s.wrist) : null, asked: { ...blank().asked, ...s.asked }, build: { at: Object.hasOwn(PART_LABEL, s.build?.at) ? s.build.at : null, done: { ...(s.build?.done ?? {}) }, ...(Object.hasOwn(PART_LABEL, s.build?.detail) && { detail: s.build.detail }) },
   // knock-on effects: an open question about two parts that meet, and the one suggestion of the last turn
   ...(s.knock && typeof s.knock === 'object' && { knock: JSON.parse(JSON.stringify(s.knock)) }), ...(s.hint && typeof s.hint === 'object' && { hint: JSON.parse(JSON.stringify(s.hint)) }),
-  ...(s.flex && typeof s.flex === 'object' && { flex: JSON.parse(JSON.stringify(s.flex)) }) }); // free design: a pending WHERE, the last colour moved, the ideas already shown
+  ...(s.flex && typeof s.flex === 'object' && { flex: JSON.parse(JSON.stringify(s.flex)) }),
+  // plain words: what the last turn touched (for “more”, “no, silver”, “not that, the hands”), an open question (for “yes”), the next steps already offered
+  ...(s.last && typeof s.last === 'object' && { last: JSON.parse(JSON.stringify(s.last)) }), ...(s.ask && typeof s.ask === 'object' && { ask: JSON.parse(JSON.stringify(s.ask)) }), ...(Array.isArray(s.next) && { next: s.next.slice(0, 6).map(String) }), ...(s.waiting && typeof s.waiting === 'object' && { waiting: JSON.parse(JSON.stringify(s.waiting)) }), ...(Number(s.turns) > 0 && { turns: Number(s.turns) }) }); // free design: a pending WHERE, the last colour moved, the ideas already shown
 const clientSaid = (h) => (h && typeof h === 'object' ? (['me', 'client', 'user', 'you'].includes(h.who) || h.from === 'client' || h.role === 'user' ? String(h.text ?? h.content ?? '') : null) : String(h ?? ''));
 // Words that only the atelier's own invitations contain: finding one in the conversation means it was asked.
 export const INVITE = { level: 'at three levels', size: 'strip of paper', build: 'component by component' };
@@ -1031,7 +1033,10 @@ export function weightWords(design) {
  * How a choice shows in the picture: 'drawn', 'fact' (cannot be seen on the front of a real watch either, so it is stated) or 'later' (visible on the real watch, not in the drawing yet).
  */
 const FACTS = ['accuracy', 'hallmark', 'assembly', 'caseOrigin', 'dialOrigin', 'handsOrigin', 'strapOrigin', 'thicknessTarget', 'bezelClicks', 'gemGrade', 'gemCertificate', 'lumeGrade', 'braceletLinks', 'leatherGrade'];
-const LATER = { strapBars: 'standard', braceletFix: 'pins', strapLining: 'leather', strapMake: 'workshop', patternMake: 'auto', movementDecor: 'plain' };
+// Nothing is left here: quick-release and drilled bars, bracelet pins and screws, the strap lining, hand stitching, how a pattern is cut
+// and the movement's decoration are all drawn now (Back and Side views, the strap from its lining, and the 3D model). A new choice that is
+// not drawn yet goes here with its usual value, and is tagged for the client until it is.
+const LATER = {};
 export const NOT_SHOWN = 'Not shown in the drawing yet';
 /** The same tag as the client reads it: it is the picture that stops here, not the watch. */
 export const NOT_SHOWN_CLIENT = 'A limit of the drawing: the watchmaker makes it';

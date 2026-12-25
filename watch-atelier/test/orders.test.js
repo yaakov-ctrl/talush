@@ -24,8 +24,10 @@ function world({ feePercent = 10, payoutHoldDays = 0 } = {}) {
   const photo = (user) => market.addUpload(db, user, { id: `up${++n}`, mime: 'image/jpeg', size: 8 }).id;
   return { db, client, maker, other, stranger, owner, photo };
 }
+let pieces = 0;
 function accepted(w, terms, offer = OFFER) {
-  const c = market.createCommission(w.db, w.client, { title: 'Piece', design: {} });
+  // Each order is for a design of its own: the same design cannot be sent for offers twice.
+  const c = market.createCommission(w.db, w.client, { title: 'Piece', design: { caseDiameter: 36 + (pieces++ % 8) } });
   const quote = market.quoteCommission(w.db, w.maker, c.id, { ...offer, ...(terms && { terms }) });
   market.acceptQuote(w.db, w.client, c.id, quote.id);
   return c.id;
@@ -635,14 +637,16 @@ test('HTTP: the owner approves watchmakers; unverified ones cannot be chosen; li
   assert.deepEqual(waiting.map((m) => [m.id, m.country]), [[maker.user.id, 'CH']]);
   assert.equal((await owner('/api/owner/makers/nobody/verify', { approve: true })).status, 404);
   assert.equal((await owner(`/api/owner/makers/${client.user.id}/verify`, { approve: true })).status, 404);
-  assert.equal((await owner(`/api/owner/makers/${maker.user.id}/verify`, { approve: true })).data.waiting.length, 0);
+  assert.equal((await owner(`/api/owner/makers/${maker.user.id}/verify`, { approve: true })).status, 400, 'not without the checklist');
+  assert.equal((await owner(`/api/owner/makers/${maker.user.id}/verify`, { approve: true, checks: { identity: true, workshop: true } })).data.waiting.length, 0);
   assert.equal((await maker('/api/commissions')).status, 200);
   const { data: c } = await client('/api/commissions', { design: {} });
   const quote = (await maker(`/api/commissions/${c.id}/quotes`, OFFER)).data;
   for (let i = 0; i < 3; i += 1) assert.equal((await client(`/api/commissions/${c.id}/messages`, { text: `m${i}`, makerId: maker.user.id })).status, 201);
   assert.equal((await client(`/api/commissions/${c.id}/messages`, { text: 'too fast', makerId: maker.user.id })).status, 429);
   // Approval withdrawn: the offer can no longer be accepted.
-  await owner(`/api/owner/makers/${maker.user.id}/verify`, { approve: false });
+  assert.equal((await owner(`/api/owner/makers/${maker.user.id}/verify`, { approve: false })).status, 400, 'a reason is needed');
+  assert.equal((await owner(`/api/owner/makers/${maker.user.id}/verify`, { approve: false, reason: 'Complaints.' })).status, 200);
   assert.equal((await client(`/api/commissions/${c.id}/accept`, { quoteId: quote.id })).status, 409);
 });
 
@@ -850,6 +854,6 @@ test('the conversation’s own lines are whole sentences, with money written as 
   assert.ok(lines.includes('The case and dial are finished.') && lines.includes('The parts are ordered.') && lines.includes('The client approved the drawing.'));
   assert.ok(lines.includes('The watchmaker priced the change: CHF 180 and 1 week more.'), lines.join('\n'));
   assert.ok(lines.some((l) => l === 'Change accepted by both: CHF 180 added to the final payment, 1 week more.'));
-  assert.ok(lines.some((l) => /^Deposit paid: CHF 1,500\. Held by Trait\.$/.test(l)));
+  assert.ok(lines.some((l) => l === 'Deposit paid: CHF 1,500. Held by Trait. (Demo payment: no money moved.)'), 'and says plainly that the demo moved no money');
   for (const l of lines) assert.ok(!/\d (CHF|EUR)\b|1 (extra|more) weeks|^(Case and dial|Assembly|Final photos)\.$/.test(l), l);
 });

@@ -4,7 +4,7 @@ import { normalize, validate } from '../engine.js';
 import { renderTop } from '../render.js';
 import { productionRoute } from '../designer.js';
 import { RULES } from '../market.js';
-import { el, svg, loading, empty, failure, pageHead, statusLine, busyWhile, money, date } from './dom.js';
+import { el, svg, loading, empty, failure, pageHead, statusLine, busyWhile, confirmButton, money, date } from './dom.js';
 import { backend, session, selection, signIn } from './session.js';
 import { specList, specLine, checks, referenceFigure, sectionView, techSheet } from './spec.js';
 import { orderLine } from './timeline.js';
@@ -72,7 +72,14 @@ const sort = (list) => {
   };
 };
 
-const waitingCard = () => el('section', { class: 'dash-now' }, el('h3', {}, 'Waiting to be verified'),
+/** Trait said no, or stopped a workshop: the watchmaker reads the reason and what they can still do. */
+const reviewCard = (review) => el('section', { class: 'dash-now', 'data-review': review.state }, el('h3', {}, review.state === 'suspended' ? 'Trait has suspended your workshop' : 'Trait did not approve your workshop'),
+  el('p', {}, el('strong', {}, 'The reason: '), review.reason),
+  el('p', { class: 'meta' }, review.state === 'suspended' ? 'You get no new requests and your page is hidden. Orders that are already yours stay open: finish them from My orders. Write to Trait to have this looked at again.'
+    : 'You cannot see requests. You can change your workshop details and your page, then write to Trait to be looked at again.'),
+  el('div', { class: 'ord-buttons' }, el('a', { class: 'btn primary', href: '#mypage' }, 'My page'), el('a', { class: 'btn', href: '#workshop' }, 'Workshop details')));
+const waitingCard = () => (session.user?.review ? reviewCard(session.user.review) : waitingCardPlain());
+const waitingCardPlain = () => el('section', { class: 'dash-now' }, el('h3', {}, 'Waiting to be verified'),
   el('p', { class: 'meta' }, 'Trait approves each workshop by hand. Until then you cannot see requests. Use the time to build your page: it is what clients read before they choose, and it helps Trait know you.'),
   el('div', { class: 'ord-buttons' }, el('a', { class: 'btn primary', href: '#mypage' }, 'Build my page'), el('a', { class: 'btn', href: '#workshop' }, 'Workshop details')));
 async function withList(ctx, head, retry, show, waiting) {
@@ -83,7 +90,7 @@ async function withList(ctx, head, retry, show, waiting) {
   } catch (e) {
     if (!ctx.alive()) return;
     // A workshop Trait has not approved yet sees no designs. It is told so, and what it can do meanwhile.
-    if (session.user && !session.user.verified && /waiting to be verified/.test(e.message)) ctx.root.replaceChildren(...head, (waiting ?? waitingCard)());
+    if (session.user && !session.user.verified && /waiting to be verified|did not approve your workshop|has suspended your workshop/.test(e.message)) ctx.root.replaceChildren(...head, (waiting ?? waitingCard)());
     else ctx.root.replaceChildren(...head, failure(e, retry));
   }
 }
@@ -304,6 +311,7 @@ export async function drawJob(ctx) {
     const design = normalize(r.design), status = statusLine();
     status.textContent = message;
     const head = pageHead('', r.title, `${r.client?.name ?? 'Client'} · commissioned ${date(r.createdAt)}${r.notes ? `. Client’s note: ${r.notes}` : ''}`).filter(Boolean);
+    if (r.direct || r.basedOn) head.push(el('p', { class: 'ord-suspended', role: 'note' }, r.basedOn && el('strong', {}, r.basedOn.makerId === session.user?.id ? `From your gallery design “${r.basedOn.title}”. ` : `Based on a gallery design by ${r.basedOn.maker}. `), r.direct ? 'The client asked you alone: no other watchmaker sees this request.' : ''));
     const spec = [sectionView(design), techSheet(design, { title: r.title, notes: r.notes, issued: r.createdAt, expanded: !won, intro: 'The full build document for this commission, frozen when the client sent it out. Read it before you quote; print it for the bench.' })];
     const sheetFacts = [specList(design), checks(design),
       el('p', { class: 'eyebrow' }, `Route to production: ${productionRoute(design).name}`), el('p', { class: 'sub' }, productionRoute(design).note),
@@ -321,8 +329,11 @@ export async function drawJob(ctx) {
       return;
     }
 
+    const quoteStatus = statusLine();
     const work = r.status === 'open' ? el('section', { class: 'job-quote' }, el('h3', {}, r.myQuote ? 'Your sealed offer' : 'Make a sealed offer'),
-      r.myQuote ? [el('p', { class: 'meta' }, r.myQuote.expired ? 'This offer has passed its date. Send it again to confirm it.' : 'This is what the client sees. Sending the form again replaces it.'), offerFacts(r.myQuote)]
+      r.myQuote ? [r.myQuote.declined && el('p', { class: 'ord-suspended', role: 'note' }, el('strong', {}, 'The client declined this offer. '), r.myQuote.declined.reason ? `Their words: ${r.myQuote.declined.reason} ` : '', 'You can send a new one below, or leave it.'),
+        el('p', { class: 'meta' }, r.myQuote.expired ? 'This offer has passed its date. Send it again to confirm it.' : 'This is what the client sees. Sending the form again replaces it.'), offerFacts(r.myQuote),
+        el('p', { class: 'ord-docs' }, confirmButton('Withdraw my offer', 'Confirm: withdraw it', () => busyWhile(null, quoteStatus, async () => { await (await backend()).commissions.withdraw(r.id); await load('Your offer has been withdrawn. The client can no longer accept it.'); }), 'btn small'), quoteStatus)]
         : el('p', { class: 'meta' }, 'Only the client sees your offer. Other watchmakers never do. A question first? Write to the client below.'),
       demoNote(r.payments),
       r.myQuote ? el('details', { class: 'ord-more job-revise', open: r.myQuote.expired }, el('summary', {}, r.myQuote.expired ? 'Send the offer again' : 'Change my offer'), quoteForm(r, () => load('Your offer has been sent to the client.')))
@@ -370,18 +381,21 @@ export function drawWorkshop(ctx) {
   const u = session.user, demo = session.api?.mode === 'demo';
   ctx.root.replaceChildren(...pageHead('Workshop profile', u.workshop || u.name, 'Clients see this on every offer you send.').filter(Boolean),
     el('p', { class: 'workshop-id' }, el('span', { class: 'maker-country' }, countryName(u.country) || 'Country not given'),
-      el('span', { class: `badge badge--${demo ? 'demo' : u.verified ? 'verified' : 'unverified'}` }, demo ? 'Demo watchmaker' : u.verified ? '✓ Verified' : 'Waiting to be verified'),
+      el('span', { class: `badge badge--${demo ? 'demo' : u.verified ? 'verified' : 'unverified'}` }, demo ? 'Demo watchmaker' : u.verified ? '✓ Verified' : u.review?.state === 'suspended' ? 'Suspended by Trait' : u.review?.state === 'rejected' ? 'Not approved' : 'Waiting to be verified'),
       el('span', { class: 'badge' }, u.availability?.state === 'busy' ? `Busy until ${date(u.availability.until)}` : 'Accepting work')),
     u.country ? '' : el('p', { class: 'country-ask', role: 'note' }, 'Please add your country below. Clients choose where their offers come from.'),
     el('p', { class: 'sub verify-note' }, demo ? 'Demo only. Nobody checks watchmakers here, and clients are told so.' : u.verified
       ? 'Verified means Trait approved your workshop by hand before you could see designs or send offers. It is not a guarantee of any single piece of work.'
-      : 'Trait approves each workshop by hand. Until yours is approved you cannot see requests or client photos. Fill in your details below to help.'),
+      : u.review ? `${u.review.state === 'suspended' ? 'Trait has suspended your workshop' : 'Trait did not approve your workshop'}: ${u.review.reason}`
+        : 'Trait approves each workshop by hand. Until yours is approved you cannot see requests or client photos. Fill in your details below to help.'),
     el('section', { class: 'profile-card' }, el('h3', {}, 'Your details'),
       u.email && el('p', { class: 'meta' }, `Signed in as ${u.email}. The address cannot be changed here.`),
       profileForm(u, () => ctx.go('workshop'))),
     detailsForm(ctx),
     el('section', { class: 'profile-card' }, el('h3', {}, 'My page'), el('p', { class: 'meta' }, 'Your story, your portrait, your bench and your past work, on a page of your own. Clients read it before they choose.'),
       el('a', { class: 'btn primary', href: '#mypage' }, 'Build my page')),
+    el('section', { class: 'profile-card' }, el('h3', {}, 'My gallery designs'), el('p', { class: 'meta' }, 'Show your own designs in the public gallery under your name, free. A visitor can make one theirs, or order it straight from you.'),
+      el('a', { class: 'btn', href: '#mygallery' }, 'Add a design to the gallery')),
     demo ? el('p', { class: 'ord-demo', role: 'note' }, DEMO_PAYMENT) : '',
     el('button', { type: 'button', class: 'btn small profile-signout', onclick: () => ctx.signOut() }, 'Sign out'));
 }

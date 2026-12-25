@@ -1,6 +1,8 @@
-# Atelier
+# Trait
 
-Describe a watch, choose between three buildable directions, refine, and invite makers to quote.
+Describe a watch in a sentence or start from a photo in the gallery, change it by talking or by tapping its parts, keep every version in your own catalogue, and invite watchmakers to quote.
+
+Two ways to run it. `npm start` is the real site: accounts, a catalogue per user, orders. Serving `public/` as plain files (`python3 -m http.server` inside it, or a shared preview) is the demo: everything is kept in that browser, there are no passwords, and no server is needed.
 
 ```
 npm install
@@ -15,7 +17,7 @@ The designer uses Claude: set `ANTHROPIC_API_KEY` for the server, or open the sh
 - Dimensions come from catalogue and secondary sources and need checking against current drawings.
 - Drawings are to scale but schematic, not photographs.
 - Google sign-in has only been tested with a stand-in key, never with Google itself.
-- No real payments yet: orders run on the demo payment provider, labelled "Demo payment: no money moves" on every screen (see Orders and payments). No e-mail is sent, and there is no email verification or password reset. Data is stored in a JSON file (or in the browser for the preview); run one server process per data folder.
+- No real payments yet: orders run on the demo payment provider, labelled "Demo payment: no money moves" on every screen, in the conversation and on every receipt and payout statement (see Orders and payments). No e-mail is sent (each one is written to `mail.log` instead, the password link included) and there is no email verification. Data is stored in a JSON file (or in the browser for the preview); run one server process per data folder.
 
 ## Sign in with Google
 Off until you give the server an OAuth client ID. It never appears in the browser demo. Google renames these screens from time to time.
@@ -106,5 +108,17 @@ The Claude designer needs a signed-in user. All settings are optional environmen
 | `GOOGLE_CLIENT_ID` | off | enables Sign in with Google |
 
 Photos that no commission shows are deleted after an hour, and only the newest five per user are kept until then. Behind a proxy, set `TRUST_PROXY`, or all visitors share one rate limit.
+
+## Pages
+Addresses are `#` routes and each can be opened directly: `#home`, `#studio`, `#inspiration` (also `#gallery`), `#designs` (My designs: one card per watch), `#watch` (one watch and its versions), `#dossier` (finalise: specification, watchmaker's sheet, invite watchmakers), `#signin`, `#join`, `#reset`, `#commissions`, `#order`, `#watchmakers`, and for watchmakers `#makers`. The light or dark theme follows the device until the switch in the header is used, and is then remembered.
+
+On screens up to 987 px wide the studio is one column: the watch, one sliding row of parts, the ideas, a folded "Details" section, and the chat as a composer fixed to the bottom that opens as a sheet. Save, Download and Undo sit behind one "more" button beside Finalise.
+
+## Passwords
+- Forgot password: "Forgot password?" on the sign-in page asks for the address (`POST /api/password/forgot`). The answer is the same whether or not an account exists. For an account, a link that works once, for one hour, is written to `mail.log` in the data folder (the mail stub: connect a mail provider there before going live). Opening the link asks for a new password (`POST /api/password/reset`), signs in, and ends every other sign-in. Three requests per address in 15 minutes.
+- Change password: on the account page (`POST /api/password`), with the current password. Other devices are signed out. An account made with Google alone can set a password there.
+
+## Downloads
+Every file (pictures, drawings, ZIP packages, the watchmaker's sheet as one self-contained HTML file, receipts and payout statements) is saved through `saveBlob` in `public/js/photokit.js`, and the button says "Saved" only after the save has really finished. Inside a sandboxed preview frame, where download links, printing, the share sheet and the clipboard are blocked, the same function hands the file to the preview's own save dialog; "Print or save as PDF" is hidden there and "Share" saves the picture instead.
 
 See [PLAN.md](PLAN.md) and [docs/RESEARCH.md](docs/RESEARCH.md).

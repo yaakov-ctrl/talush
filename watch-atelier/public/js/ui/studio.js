@@ -10,6 +10,7 @@ import { estimate as estimateOf } from '../guide.js';
 import { buildPrompt, readReply, sketch, alternatives, applyLocks, undoReply, upgradeLocks } from '../designer.js';
 import { MOODS, INSPIRATION, inspirationDesign, filterInspiration } from '../inspiration.js';
 import { $, el, svg, storage, statusLine, busyWhile, pageHead } from './dom.js';
+import { makerGallery } from './makergallery.js'; // maker gallery hook
 import { session, ready, backend, signIn, selection } from './session.js';
 import { preparePhoto, isPhoto, toBlob, PHOTO_TYPES } from './photos.js';
 import { facts, checks } from './spec.js';
@@ -19,6 +20,8 @@ import { ground, flatPhoto } from './tint.js';
 import { mountHero } from './hero.js';
 import { watches } from '../market.js';
 import { properName, followName, versionNote, similarIdeas, bolderIdeas } from './catalogue.js';
+import { confirmDrawings, drawingTurn, useDrawing } from '../drawings.js'; // drawings: candidates first, placed only when chosen
+import { drawingsPanel, myDrawings } from './drawings.js';
 import { partPanel, whichPanel, choiceButtons, priceRange, partName, partNoun, partLabels, lockNames, isKept, lockIcon, OVERALL } from './parts.js';
 
 const MAX_PHOTOS = 2;
@@ -150,6 +153,15 @@ const OFFLINE = 'Offline: a simple reader answers.';
 const SIGNED_OUT = 'Sign in for the full designer. Until then a simple offline reader answers; it cannot see photos.';
 
 async function compose(brief, photos, history, signal, local = null) {
+  // drawings: words that answer the waiting candidates are settled here, whoever reads the rest; and no reader may place a new drawing unasked
+  const waiting = journey.state?.ask?.kind === 'drawing' && current() && !local ? drawingTurn(brief, journey.state.ask, current()) : null;
+  if (waiting) return { ...waiting, state: { ...journey.state, ask: waiting.ask ?? null, ...(waiting.placed && { last: { kind: 'drawing' } }) } };
+  const reply = await composeReply(brief, photos, history, signal, local);
+  if (local || reply.local) return reply;
+  const checked = confirmDrawings(reply, current(), brief);
+  return checked === reply ? reply : { ...checked, state: { ...(reply.state ?? journey.state), ask: checked.ask ?? null, ...(checked.waiting && { waiting: checked.waiting }) } };
+}
+async function composeReply(brief, photos, history, signal, local = null) {
   await ready;
   const locks = journey.locks, base = current(), state = journey.state;
   if (session.api?.ai) {
@@ -226,6 +238,8 @@ function shadesOf(input) {
 function takeExtras(reply) {
   journey.component = componentOf(reply.component);
   if (reply.state && typeof reply.state === 'object' && !Array.isArray(reply.state)) journey.state = { ...journey.state, ...reply.state };
+  if (reply.ask?.kind === 'drawing') journey.state = { ...journey.state, ask: reply.ask }; else if (journey.state.ask?.kind === 'drawing' && !reply.state?.ask) journey.state = { ...journey.state, ask: null };
+  if (reply.drawings?.items?.length) myDrawings().add(reply.drawings.items, reply.drawings.subject); // My drawings: every set that was made is kept
   if (reply.budget !== undefined && reply.budget !== null) journey.state = { ...journey.state, budget: reply.budget };
   if (reply.shades !== undefined) journey.shades = shadesOf(reply.shades);
   const total = rangeOf(reply.estimate) ?? rangeOf(reply.total);
@@ -242,17 +256,17 @@ function present(reply, { fresh = false, part = false, side = false } = {}) {
   const revised = !side && reply.inPlace === true && currentVersion();
   const applied = revised && typeof reply.applied === 'string' ? reply.applied.trim() : '';
   const asking = (Boolean(reply.ask) || side) && Boolean(currentVersion()); // knock-on effects: a question with its answers drawn; the watch stays until one is chosen
-  const ideas = (Array.isArray(reply.options) ? reply.options : []).filter((o) => o?.design).slice(0, asking ? 5 : 3).map((o, i) => ({
+  const ideas = (Array.isArray(reply.options) ? reply.options : []).filter((o) => o?.design).slice(0, reply.ask?.kind === 'drawing' ? 6 : asking ? 5 : 3).map((o, i) => ({
     name: properName(o.name, normalize(o.design)), story: String(o.story ?? ''), concept: String(o.concept || o.story || ''),
     why: list(o.why, 5), adjusted: list(o.adjusted, 6), changes: changesOf(o), design: normalize(o.design),
     ...(tierOf(o.tier) && { tier: tierOf(o.tier) }), ...(fitOf(o.fit) && { fit: fitOf(o.fit) }),
     ...(i === 0 && applied && { applied }),
-    ...(typeof o.price === 'string' && { price: o.price.slice(0, 60) }), // knock-on effects: what this way does to the price
+    ...(typeof o.price === 'string' && { price: o.price.slice(0, 60) }), ...(typeof o.pick === 'string' && { pick: o.pick.slice(0, 400) }), // knock-on effects: what this way does to the price
   })).filter((o, i, all) => all.findIndex((x) => same(x.design, o.design)) === i && !(side && same(o.design, current()))); // the same drawing twice is one idea
   // Their own watch keeps its name when only a detail changed.
   if (revised && ideas[0]) ideas[0].name = followName(revised.name, revised.design, ideas[0].design); // a name made from the watch follows the watch
-  if (part && currentVersion()) for (const idea of ideas) idea.watch = currentVersion().name;
-  journey.suggestions = list(reply.suggestions, 3);
+  if ((part || reply.ask?.kind === 'drawing') && currentVersion()) for (const idea of ideas) idea.watch = currentVersion().name; // a drawing placed on the watch does not rename it
+  journey.suggestions = list(reply.suggestions, reply.ask?.kind === 'drawing' ? 4 : 3);
   takeExtras(reply);
   // Asked for new ideas, the client must see one: an idea that repeats the watch already on screen is passed over.
   const differs = ideas.findIndex((o) => !same(o.design, current()));
@@ -263,7 +277,7 @@ function present(reply, { fresh = false, part = false, side = false } = {}) {
   // the client's own mark or words changed: the view that shows it comes up, zoomed in, and the reply says so
   const marked = reply.show != null && ideas.length && chosen === 0;
   const unchanged = side && !reply.local && ideas.length ? ' Your watch on screen is unchanged: tap an idea at the side to try it.' : '';
-  say('house', marked ? String(reply.message ?? '').replace(/(Look at [^.]*)\./, '$1: I zoomed in for you.') : `${String(reply.message ?? '')}${unchanged}`, { proposed, applied, feasibility: verdictsOf(reply), note: reply.note, signin: reply.signin, detail });
+  say('house', marked ? (view3d() && !photoTab ? String(reply.message ?? '').replace(/Look at [^.]*\./, 'I turned the watch to show it to you.') : String(reply.message ?? '').replace(/(Look at [^.]*)\./, '$1: I zoomed in for you.')) : `${String(reply.message ?? '')}${unchanged}`, { proposed, applied, feasibility: verdictsOf(reply), note: reply.note, signin: reply.signin, detail });
   if (!ideas.length) { if (PART_KEYS.includes(reply.openPart) && currentVersion() && !journey.walk) sel = { key: reply.openPart }; return; } // buckle and clasp: "change the buckle" opens its panel
   journey.ideas = ideas;
   if (asking && !revised) return; // the cards wait in Ideas; tapping one applies it in place
@@ -329,7 +343,7 @@ async function store(version, user) {
   if (!user || session.user?.id !== user || isSaved(version)) return; // signed out meanwhile, or nothing new
   const at = fingerprint(version);
   const note = noteOf(version);
-  const body = () => ({ name: version.name, design: version.design, watchId: version.watch, ...(note && { note }) });
+  const body = () => ({ name: version.name, design: version.design, watchId: version.watch, ...(note && { note }), ...(journey.credit?.piece && { basedOn: journey.credit.piece }) }); // maker gallery: the credit is kept with the saved design
   let id = version.saved?.by === user ? version.saved.id : undefined;
   let n = version.saved?.by === user ? version.saved.n : undefined; // its number in the catalogue
   if (!id) {
@@ -419,7 +433,15 @@ export async function syncDesigns() {
     for (const v of kept) rehome(v.watch, known.get(v.saved.id));
     save();
   }
-  for (const version of mine) await saveDesign(version);
+  try {
+    for (const version of mine) await saveDesign(version);
+    keepError = '';
+  } catch (e) {
+    keepError = e.message || 'the catalogue could not be reached';
+    throw e;
+  } finally {
+    drawKept(); // the line under the name stops saying "Keeping it…": it is kept now, or it says why not
+  }
 }
 
 /**
@@ -514,6 +536,7 @@ let photoTab = false; // photo: whether the Photo tab is on screen (a photoreal 
 export function showPhotoTab() { photoTab = true; }
 let spot = null; // a mark (its number) or 'back', to zoom to and ring once on the next draw
 function openPersonalise(job = null) {
+  if (job === 'drawings') { sel = { key: 'drawings' }; journey.walk = null; stopHint(); return drawStudio(); }
   personaliseStart(job, current());
   sel = { key: 'personalise' };
   journey.walk = null;
@@ -527,6 +550,8 @@ function showMark(target, { zoom = true } = {}) {
   if (!d || target == null) return;
   const view = target === 'back' ? 'back' : derive(normalize(d)).personal.marks[target]?.view;
   if (!view) return;
+  // looking at the model: it stays up, and the lens turns to the mark (the crown end, the back, the side) and moves in on it
+  if (view3d() && !photoTab) { face = view; lookAt3d = { mark: target }; return; }
   if (face !== view || view3d()) resetZoom(stageZoom);
   face = view;
   storage.set('atelier.view3d', false);
@@ -585,6 +610,7 @@ function openPart(key, { which = null } = {}) {
   sel = which ? { which } : { key };
   if (key) journey.scope = key;
   stopHint();
+  if (stacked()) $('canvas').scrollTop = 0; // the sheet rises under the watch, so the watch is brought into view first
   drawStudio();
   $('part-panel').querySelector('#part-panel-title')?.focus({ preventScroll: true });
 }
@@ -686,6 +712,7 @@ function walkNext(keepAsIs) {
 function drawPanel() {
   const panel = $('part-panel'), d = current();
   if (!panel) return;
+  $('view-studio').classList.toggle('part-open', Boolean(sel && d));
   if (!sel || !d || $('view-studio').hidden) {
     panel.hidden = true;
     panel.replaceChildren();
@@ -697,7 +724,10 @@ function drawPanel() {
   const had = panel.contains(document.activeElement) ? document.activeElement.dataset.focus ?? 'title' : null;
   const scroll = panel.querySelector('.panel-body')?.scrollTop ?? 0;
   const sheetScroll = panel.scrollTop; // on a phone the whole sheet scrolls, footer included (styles.css, second pass)
-  const inner = sel.key === 'personalise'
+  const useKept = (entry) => { const made = useDrawing(entry, current()); if (!made) return; addVersion({ name: currentVersion().name, design: made.design, ...(made.adjusted.length && { adjusted: made.adjusted }) }); say('house', `${made.message} Say “bigger”, “move it lower”, a colour, or another technique.`); journey.state = { ...journey.state, last: { kind: 'drawing' } }; save(); drawStudio(); };
+  const inner = sel.key === 'drawings'
+    ? drawingsPanel({ busy: Boolean(busy), onUse: useKept, onAsk: () => { closePart(); $('brief')?.focus(); }, onUpload: () => openPersonalise('dial'), onClose: () => closePart(), onRedraw: drawPanel })
+    : sel.key === 'personalise'
     ? personalisePanel({ design: d, busy: Boolean(busy), onApply: (patch, what, how) => applyPart(patch, what, how), onShow: (target, how) => { showMark(target, { zoom: !how?.quiet }); drawStudio(); }, onClose: () => closePart(), onRedraw: drawPanel })
     : sel.which
     ? whichPanel({ design: d, keys: sel.which, onPick: (k) => openPart(k), onClose: () => closePart() })
@@ -723,7 +753,19 @@ function drawPanel() {
   if (body) body.scrollTop = scroll;
   panel.scrollTop = sheetScroll;
   if (had) (had === 'title' ? panel.querySelector('#part-panel-title') : panel.querySelector(`[data-focus="${CSS.escape(had)}"]`) ?? panel.querySelector('#part-panel-title'))?.focus({ preventScroll: true });
-  placePanel();
+  placePanel();  pullToClose(panel);
+}
+/** On a phone a part's sheet is pulled down by its title to close it. */
+function pullToClose(panel) {
+  const head = panel.querySelector('.panel-head');
+  if (!head) return;
+  let from = null;
+  const rest = () => { panel.style.transform = ''; };
+  head.addEventListener('pointerdown', (e) => { if (!stacked() || e.pointerType === 'mouse' || (e.target instanceof Element && e.target.closest('button, a, input'))) return; from = e.clientY; panel.style.transition = 'none'; });
+  head.addEventListener('pointermove', (e) => { if (from == null) return; panel.style.transform = `translateY(${Math.max(0, e.clientY - from)}px)`; });
+  const drop = (e) => { if (from == null) return; const pulled = e.clientY - from; from = null; panel.style.transition = ''; rest(); if (e.type === 'pointerup' && pulled > 72) closePart({ focus: false }); };
+  head.addEventListener('pointerup', drop);
+  head.addEventListener('pointercancel', drop);
 }
 
 /** Put the panel beside the part it is about, never over it; where there is no room, the watch moves over and the panel docks at the side. */
@@ -829,9 +871,9 @@ function wireParts(box, picture, d) {
   if (sel?.key) for (const s of layer.children) if (s.dataset.part === sel.key && (s.dataset.region === sel.key || !layer.querySelector(`[data-region="${sel.key}"]`))) s.classList.add('part--on');
 
   // first visit: say it once, and show three places to try
-  if (!hinting && !storage.get('atelier.hint.parts', false) && !sel) { hinting = true; storage.set('atelier.hint.parts', true); hintTimer = setTimeout(stopHint, 9000); }
+  if (!hinting && !storage.get('atelier.hint.parts', false) && !sel) { hinting = true; storage.set('atelier.hint.parts', true); hintTimer = setTimeout(stopHint, stacked() ? 4000 : 9000); }
   if (hinting) {
-    box.append(el('p', { class: 'part-hint' }, 'Click any part of the watch to change it'));
+    box.append(el('p', { class: 'part-hint' }, stacked() ? 'Tap any part to change it' : 'Click any part of the watch to change it'));
     const NS = 'http://www.w3.org/2000/svg';
     for (const key of ['dial', 'crown', 'strap']) {
       const a = partAnchor(d, key);
@@ -913,7 +955,7 @@ function overallChoices(d) {
 // Edit: every part answers the pointer and opens when clicked. Each is remembered, separately for the whole-window view,
 // which opens on Look until the person chooses otherwise.
 const isFull = () => document.documentElement.classList.contains('has-full3d');
-const editMode = () => Boolean(journey.walk) || storage.get(isFull() ? 'atelier.mode.full' : 'atelier.mode', isFull() ? 'look' : 'edit') === 'edit';
+const editMode = () => Boolean(journey.walk) || (stacked() && !isFull()) || storage.get(isFull() ? 'atelier.mode.full' : 'atelier.mode', isFull() ? 'look' : 'edit') === 'edit';
 function setMode(mode) {
   storage.set(isFull() ? 'atelier.mode.full' : 'atelier.mode', mode);
   stopHint();
@@ -978,6 +1020,34 @@ function zoomBar3d(api) {
   show();
   return bar;
 }
+
+/** The promise in one word: what is on screen can be built, or what has to be fixed first. `small`: only a mark, beside the watch's name on a phone. */
+function buildStatus(d, small = false) {
+  const errors = validate(d).filter((i) => i.level === 'error');
+  const open = (what) => () => { folds.add('checks'); drawStudio(); const checked = $('canvas').querySelector('[data-fold=checks]'); if (what) checked?.querySelector('.issues-what')?.setAttribute('open', ''); checked?.scrollIntoView({ block: 'nearest', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' }); };
+  const cls = small ? 'head-build' : 'build';
+  const count = `${errors.length} ${errors.length === 1 ? 'thing' : 'things'} to fix`;
+  return errors.length
+    ? el('button', { type: 'button', class: `${cls} ${cls}--no`, title: errors.map((i) => i.message).join(' '), 'aria-label': small ? count : false, onclick: open(false) }, small ? String(errors.length) : count)
+    : el('button', { type: 'button', class: `${cls} ${cls}--yes`, title: 'Every part fits and works together. Click to see what was checked.', 'aria-label': small ? 'Buildable: see what was checked' : false, onclick: open(true) }, small ? '' : 'Buildable');
+}
+
+/** On a phone the name row has one main action; saving and downloading wait in one small "More" menu beside it. */
+function headMore(signedOut, canSave) {
+  const press = (selector) => () => { menu.open = false; $('canvas').querySelector(selector)?.click(); };
+  const menu = el('details', { class: 'head-more' }, el('summary', { 'aria-label': 'More: save, download', title: 'Save or download' }, el('span', { 'aria-hidden': 'true' }, '⋯')),
+    el('div', { class: 'card-menu-list head-more-list' },
+      canSave && el('button', { type: 'button', class: 'card-menu-item', onclick: press('.head-actions .save-design') }, signedOut ? 'Sign in to save' : 'Save to My designs'),
+      el('button', { type: 'button', class: 'card-menu-item', onclick: press('.head-actions .dl-open') }, 'Download or share')));
+  menu.addEventListener('toggle', () => {
+    if (!menu.open) return;
+    const shut = (e) => { if (e.type === 'keydown' ? e.key === 'Escape' : !menu.contains(e.target)) { menu.open = false; document.removeEventListener('pointerdown', shut, true); document.removeEventListener('keydown', shut, true); if (e.type === 'keydown') menu.querySelector('summary').focus(); } };
+    document.addEventListener('pointerdown', shut, true);
+    document.addEventListener('keydown', shut, true);
+  });
+  return menu;
+}
+const phone = () => stacked();
 
 /** The large watch, as the front drawing or a 3D model to turn. The choice is remembered. */
 function watchView(d) {
@@ -1045,11 +1115,7 @@ function watchView(d) {
       hint.textContent = '';
     }).catch((e) => { console.error('3D view:', e); fallBack(); });
   }
-  // the promise in one word: what is on screen can be built, or what has to be fixed first
-  const errors = validate(d).filter((i) => i.level === 'error');
-  const status = errors.length
-    ? el('button', { type: 'button', class: 'build build--no', title: errors.map((i) => i.message).join(' '), onclick: () => { folds.add('checks'); drawStudio(); $('canvas').querySelector('[data-fold=checks]')?.scrollIntoView({ block: 'nearest' }); } }, `${errors.length} ${errors.length === 1 ? 'thing' : 'things'} to fix`)
-    : el('button', { type: 'button', class: 'build build--yes', title: 'Every part fits and works together. Click to see what was checked.', onclick: () => { folds.add('checks'); drawStudio(); const checked = $('canvas').querySelector('[data-fold=checks]'); checked?.querySelector('.issues-what')?.setAttribute('open', ''); checked?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); } }, 'Buildable');
+  const status = buildStatus(d);
   box.append(el('div', { class: 'view-switch', role: 'group', 'aria-label': 'How the watch is shown' }, flat('Front', 'front', 'The front drawing, to scale'), flat('Back', 'back', 'The back of the watch, with your engraving'), flat('Side', 'side', 'The sides of the case and the end of the crown'), tab('3D', true, 'A model you can turn'),
     el('button', { type: 'button', class: 'chip view-tab view-tab--photo', 'aria-pressed': String(wantsPhoto), title: 'A photoreal picture of this watch, like the ones on the home page', onclick: () => { if (!wantsPhoto) { photoTab = true; drawStudio(); } } }, 'Photo')), // photo
   ...(wantsPhoto ? [] : [modeSwitch()]), status);
@@ -1061,7 +1127,8 @@ function watchView(d) {
         type: 'button', class: 'chip', 'data-part': key, 'aria-expanded': String(sel?.key === key), 'aria-haspopup': 'dialog',
         'aria-label': `${partName(key)}${kept(key) ? ', kept' : ''}`, title: partLabels(d)[key] ?? partName(key), onclick: () => { togglePart(key); if (key === 'buckle' && sel?.key === 'buckle' && view3d() && viewer) viewer.api.setView('buckle'); },
       }, kept(key) && lockIcon(), partName(key))),
-      el('button', { type: 'button', class: 'chip chip--own', 'data-part': 'personalise', 'aria-expanded': String(sel?.key === 'personalise'), 'aria-haspopup': 'dialog', title: 'Engrave your words, add your initials, a symbol or your logo', onclick: () => (sel?.key === 'personalise' ? closePart() : openPersonalise()) }, 'Personalise')),
+      el('button', { type: 'button', class: 'chip chip--own', 'data-part': 'personalise', 'aria-expanded': String(sel?.key === 'personalise'), 'aria-haspopup': 'dialog', title: 'Engrave your words, add your initials, a symbol or your logo', onclick: () => (sel?.key === 'personalise' ? closePart() : openPersonalise()) }, 'Personalise'),
+      el('button', { type: 'button', class: 'chip chip--own', 'data-part': 'drawings', 'aria-expanded': String(sel?.key === 'drawings'), 'aria-haspopup': 'dialog', title: 'Every drawing made for you: use one again, rename or delete', onclick: () => (sel?.key === 'drawings' ? closePart() : openPersonalise('drawings')) }, 'Drawings')),
       el('button', { type: 'button', class: 'quiet walk-start', 'aria-pressed': String(Boolean(journey.walk)), title: 'Go through every part, one at a time', onclick: () => (journey.walk ? closePart() : walkTo(0)) }, journey.walk ? 'Leave walk-through' : 'Walk me through it')));
 }
 
@@ -1081,9 +1148,9 @@ function ideasColumn() {
       el('button', { type: 'button', class: 'btn small', title: 'Three more daring takes on this watch, shown here. Your watch stays as it is.', onclick: () => fresh('A bolder, more daring take on this watch.', bolderIdeas) }, 'Bolder ideas')),
     el('div', { class: 'ideas-list' }, cards.map((o) => {
       const on = same(o.design, current()), facts = o.price ? [o.price] : ideaFacts(o);
-      return el('button', { type: 'button', class: 'idea', 'aria-pressed': String(on), title: o.concept || o.story || o.name, onclick: () => { if (!on) { show(o); save(); drawStudio(); } } },
+      return el('button', { type: 'button', class: `idea${o.pick ? ' idea--drawing' : ''}`, 'aria-pressed': String(on), title: o.concept || o.story || o.name, onclick: () => { if (!on) { show(o); if (o.pick) { say('house', o.pick); journey.state = { ...journey.state, ask: null, last: { kind: 'drawing' } }; journey.suggestions = ['Make it bigger', 'Move it lower', 'Engraved instead']; } save(); drawStudio(); } } },
         tile(o.design), el('span', { class: 'idea-text' }, el('strong', {}, o.name), o.story && el('span', { class: 'idea-story' }, o.story),
-          facts.map((t) => el('span', { class: 'idea-facts' }, t)), el('span', { class: 'idea-state' }, on ? 'On screen' : 'Try it')));
+          facts.map((t) => el('span', { class: 'idea-facts' }, t)), el('span', { class: 'idea-state' }, on ? 'On screen' : o.pick ? 'Use this one' : 'Try it')));
     })));
 }
 
@@ -1093,6 +1160,7 @@ const fold = (id, title, ...body) => el('details', { class: 'fold', 'data-fold':
 const budgetText = (b) => (typeof b === 'number' ? priceRange({ low: b, high: b }) : b && typeof b === 'object' ? priceRange(b.amount != null ? { low: b.amount, high: b.amount, currency: b.currency } : b) : '');
 
 function piece() {
+  const glance = (node) => (phone() ? fold('facts', 'Details', node) : node); // a phone keeps the measurements folded away under the watch
   const version = currentVersion(), d = version.design;
   const revise = (name, next, line) => { addVersion({ name, design: next }); say('house', line); save(); drawStudio(); };
   const canUndo = Boolean(undoTarget());
@@ -1110,17 +1178,18 @@ function piece() {
 
   return el('div', { class: 'bench', inert: Boolean(busy), 'aria-busy': String(Boolean(busy)) },
     el('div', { class: 'head' },
-      el('div', { class: 'head-title' }, el('h2', { title: version.name }, version.name), keptLine(version)),
+      el('div', { class: 'head-title' }, el('div', { class: 'head-name' }, el('h2', { title: version.name }, version.name), buildStatus(d, true)), keptLine(version)),
       el('div', { class: 'head-actions' },
         download,
         el('button', { type: 'button', class: 'btn small', id: 'undo', disabled: !canUndo, title: canUndo ? 'Bring back the watch you had before' : 'Nothing to undo yet', onclick: () => { if (undo()) { save(); drawStudio(); } } }, 'Undo'),
         saveButton(version, 'studio'),
+        headMore(!session.user, !session.user || session.user.role === 'client'),
         el('a', { class: 'btn small primary', href: '#dossier', title: 'See the full specification and invite watchmakers to quote' }, 'Finalise'))),
     el('div', { class: 'workbench' }, watchView(d), ideasColumn()),
     el('div', { class: 'below' },
-      el('div', { class: 'glance', role: 'group', 'aria-label': 'This watch at a glance' }, overallChoices(d), facts(d),
+      glance(el('div', { class: 'glance', role: 'group', 'aria-label': 'This watch at a glance' }, overallChoices(d), facts(d),
         (estimate || budget) && el('p', { class: 'estimate' }, estimate && [el('span', {}, 'Estimate '), estimate, version.tier?.label && el('span', {}, ` · ${version.tier.label}`)], estimate && budget && el('span', {}, ' · '), budget && [el('span', {}, 'Budget '), budget]),
-        null),
+        null)),
       hasAbout && fold('about', 'What changed', el('div', { class: 'about' },
         version.applied && el('p', { class: 'about-applied' }, version.applied),
         version.concept && el('p', { class: 'about-concept' }, version.concept),
@@ -1283,12 +1352,20 @@ function initChat() {
     setChat({ tall: Math.max(96, tallNow() + step) });
   });
   $('chat-close').addEventListener('click', () => {
-    if (stacked()) { setChat({ sheet: !chat.sheet }); if (chat.sheet) drawLog(); return; }
+    if (stacked()) { setChat({ sheet: !chat.sheet }); if (chat.sheet) { $('canvas').scrollTop = 0; drawLog(); } return; }
     setChat({ closed: true });
     $('chat-open').focus();
   });
-  $('chat-peek').addEventListener('click', () => { setChat({ sheet: true }); drawLog(); });
+  $('chat-peek').addEventListener('click', () => { setChat({ sheet: true }); $('canvas').scrollTop = 0; drawLog(); });
   addEventListener('resize', () => { setChat({}, false); placePanel(); });
+  // A phone's keyboard covers the bottom of the page without telling it: the studio is fitted to what can really be seen,
+  // so the message box stays above the keyboard and a strip of the watch stays above the message box.
+  const seen = window.visualViewport;
+  let tallest = 0, fitWide = 0; // the keyboard is up when much less can be seen than before, at the same width
+  const fit = () => { const h = Math.round(seen.height); document.documentElement.style.setProperty('--seen', `${h}px`); if (innerWidth !== fitWide) { fitWide = innerWidth; tallest = 0; } tallest = Math.max(tallest, h); document.documentElement.classList.toggle('keys-open', h < tallest - 150 && stacked()); if (seen.offsetTop) scrollTo(0, 0); placePanel(); };
+  if (seen) { seen.addEventListener('resize', fit); seen.addEventListener('scroll', fit); fit(); }
+  // the page is laid out differently on a phone (the measurements fold away): crossing that width draws it again
+  matchMedia('(max-width: 987px)').addEventListener('change', () => drawStudio());
   $('canvas').addEventListener('scroll', placePanel, { passive: true });
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && sel && !$('view-studio').hidden && !document.querySelector('dialog[open]')) { e.preventDefault(); closePart(); } });
   $('chat-open').addEventListener('click', () => { setChat({ closed: false }); $('brief').focus(); });
@@ -1434,8 +1511,11 @@ export function drawInspiration(ctx) {
       : [el('div', { class: 'state state--empty' }, el('p', {}, 'Nothing matches. Try fewer filters.'),
         el('a', { class: 'btn small', href: '#studio' }, 'Describe it instead'))]));
   }
-  ctx.root.replaceChildren(...pageHead('', 'Gallery', 'Pick one to start from. Everything about it can change.'),
-    el('div', { class: 'gallery-filters' }, moods, el('div', { class: 'filters' }, search, selects, clear)), count, grid);
+  const siteFilters = el('div', { class: 'gallery-filters' }, moods, el('div', { class: 'filters' }, search, selects, clear));
+  // maker gallery (begin): watchmakers' own designs and the filter between theirs and Trait's. See ui/makergallery.js.
+  const byMakers = makerGallery(ctx, (show) => { for (const node of [siteFilters, count, grid]) node.hidden = !show; });
+  // maker gallery (end)
+  ctx.root.replaceChildren(...pageHead('', 'Gallery', 'Pick one to start from. Everything about it can change.'), byMakers, siteFilters, count, grid);
   draw();
 }
 

@@ -1,5 +1,5 @@
 import { createServer } from 'node:http';
-import { readFile, writeFile, rename, mkdir, unlink, stat } from 'node:fs/promises';
+import { readFile, writeFile, rename, mkdir, unlink, stat, appendFile } from 'node:fs/promises';
 import { randomBytes, scrypt, timingSafeEqual, createHash } from 'node:crypto';
 import { promisify } from 'node:util';
 import { dirname, join, resolve, extname, sep } from 'node:path';
@@ -141,6 +141,9 @@ const cookie = (req, value, maxAge, name = COOKIE, path = '/') => {
   return `${name}=${value}; Path=${path}; HttpOnly; SameSite=Strict; Max-Age=${maxAge}${secure ? '; Secure' : ''}`;
 };
 
+/** Reached over HTTPS, directly or through a proxy that says so. */
+const isSecure = (req) => Boolean(req.socket.encrypted) || req.headers['x-forwarded-proto'] === 'https';
+
 function checkSameOrigin(req) {
   const site = req.headers['sec-fetch-site'];
   const { origin, host } = req.headers;
@@ -160,7 +163,7 @@ function checkSameOrigin(req) {
 export async function createApp({
   dataFile = join(root, 'data', 'db.json'), uploadDir, designer = null, visualiser = null, limits = {},
   openMakers = false, trustProxy = 0, allowedHosts = [], googleClientId = '', fetchJwks,
-  payments = demoPayments(), feePercent = market.RULES.feePercent, payoutHoldDays = market.RULES.payoutHoldDays, ownerEmail = '', ownerPassword = '', publicUrl = '',
+  payments = demoPayments(), feePercent = market.RULES.feePercent, payoutHoldDays = market.RULES.payoutHoldDays, ownerEmail = '', ownerPassword = '', publicUrl = '', galleryAuto = false,
 } = {}) {
   const clientId = String(googleClientId ?? '').trim() || null;
   const verifyGoogle = clientId && createGoogleVerifier({ clientId, fetchJwks });
@@ -171,9 +174,10 @@ export async function createApp({
   const renders = join(dirname(dataFile), 'renders'); // generated pictures, apart from clients' own uploads
   const db = await loadDb(dataFile);
   if (!Array.isArray(db.renders)) db.renders = [];
+  if (!Array.isArray(db.resets)) db.resets = []; // password reset links: {hash, userId, expires}; the link itself is never stored
   Object.defineProperty(db, 'openMakers', { value: openMakers }); // not enumerable, so never saved
   // Orders: the fee and the payment provider are settings, and the audit trail goes to a file of its own. None is saved with the data.
-  Object.defineProperty(db, 'config', { value: { feePercent, payoutHoldDays, provider: payments.name, requirePayout: payments.live === true, mail: false } });
+  Object.defineProperty(db, 'config', { value: { feePercent, payoutHoldDays, provider: payments.name, requirePayout: payments.live === true, mail: false, galleryAuto: galleryAuto === true } });
   Object.defineProperty(db, 'audit', { value: [], writable: true });
   const verifiedFile = join(dirname(dataFile), VERIFIED_FILE);
   let verifiedStamp = null;
@@ -201,6 +205,7 @@ export async function createApp({
   const writeLimit = limiter(max.write);
   const loginLimit = limiter(max.loginPerEmail, 15 * 60_000, 'Too many sign-in attempts for this address, try again later');
   const nonceLimit = limiter(max.write);
+  const resetLimit = limiter(3, 15 * 60_000, 'Too many reset requests for this address, try again later');
   let designing = 0;
   const imageLimit = limiter(max.design);
   const picturing = new Map(); // owner and design hash -> the request in flight, so a double click pays once
@@ -364,6 +369,69 @@ export async function createApp({
     return startSession(req, res, user);
   }
 
+  // ---------- passwords: forgotten, and changed ----------
+  const RESET_MS = 3600 * 1000;
+  const checkPassword = (password) => {
+    if (typeof password !== 'string' || password.length < 8 || password.length > 200) throw new MarketError(400, 'Password must be 8 to 200 characters');
+    return password;
+  };
+  const setPassword = async (user, password) => {
+    user.salt = randomBytes(16).toString('hex');
+    user.hash = await hashPassword(password, user.salt);
+  };
+  const siteOrigin = (req) => String(publicUrl ?? '').replace(/\/+$/, '')
+    || `${req.socket.encrypted || req.headers['x-forwarded-proto'] === 'https' ? 'https' : 'http'}://${req.headers.host}`;
+  /**
+   * "Forgot password": the answer is the same whether or not the address has an account, so it reveals nothing.
+   * The mail with the link goes through the mail stub: it is written to mail.log in the data folder.
+   */
+  async function forgotPassword(req, body) {
+    const email = typeof body.email === 'string' ? body.email.trim().toLowerCase().slice(0, 200) : '';
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new MarketError(400, 'Enter a valid email address');
+    resetLimit(email);
+    const user = db.users.find((u) => u.email && u.email === email && u.role !== 'owner');
+    if (user) {
+      const token = randomBytes(32).toString('base64url');
+      const now = Date.now();
+      db.resets = [...db.resets.filter((r) => r.userId !== user.id && r.expires > now), { hash: sha(token), userId: user.id, expires: now + RESET_MS }]; // one live link per account
+      await save();
+      const mail = { at: new Date(now).toISOString(), sent: false, to: email, subject: 'Choose a new Trait password', link: `${siteOrigin(req)}/?reset=${token}#reset`, expires: new Date(now + RESET_MS).toISOString() };
+      await mkdir(dirname(dataFile), { recursive: true });
+      await appendFile(join(dirname(dataFile), 'mail.log'), `${JSON.stringify(mail)}\n`, { mode: 0o600 }); // EMAIL STUB: replace this line with a real mail provider
+    }
+    return { ok: true };
+  }
+  /** The link from the mail: it works once, for an hour. Every earlier sign-in of the account ends. */
+  async function resetPassword(req, res, body) {
+    const password = checkPassword(body.password);
+    const hash = sha(typeof body.token === 'string' ? body.token.slice(0, 200) : '');
+    const entry = db.resets.find((r) => r.hash === hash && r.expires > Date.now());
+    const user = entry && db.users.find((u) => u.id === entry.userId);
+    if (!user) throw new MarketError(400, 'This link has expired or was already used. Ask for a new one.');
+    db.resets = db.resets.filter((r) => r.userId !== user.id);
+    await setPassword(user, password);
+    db.sessions = db.sessions.filter((x) => x.userId !== user.id);
+    loginLimit.clear(user.email);
+    return startSession(req, res, user);
+  }
+  /** Signed in: the current password is asked for again; an account made with Google alone has none and may set one. */
+  async function changePassword(req, res, user, body) {
+    if (!user) throw new MarketError(401, 'Please sign in');
+    if (user.role === 'owner') throw new MarketError(403, 'Trait’s own password is set on the server');
+    const next = checkPassword(body.next);
+    if (user.hash) {
+      loginLimit(user.email);
+      const current = typeof body.current === 'string' ? body.current.slice(0, 200) : '';
+      const hash = await hashPassword(current, user.salt);
+      if (!timingSafeEqual(Buffer.from(hash, 'hex'), Buffer.from(user.hash, 'hex'))) throw new MarketError(403, 'Your current password is not correct');
+      loginLimit.clear(user.email);
+    }
+    await setPassword(user, next);
+    db.sessions = db.sessions.filter((x) => x.userId !== user.id); // every other device is signed out; this one gets a fresh sign-in
+    db.resets = db.resets.filter((r) => r.userId !== user.id);
+    return startSession(req, res, user);
+  }
+
   const assertRoom = (user, size) => {
     const total = (list) => list.reduce((sum, u) => sum + u.size, 0);
     if (total(db.uploads.filter((u) => u.ownerId === user.id)) + size > max.userBytes) throw new MarketError(409, 'You have reached your photo storage limit');
@@ -516,7 +584,7 @@ export async function createApp({
 
   async function api(req, res, path, query) {
     const send = (status, body) => {
-      res.writeHead(status, { 'content-type': TYPES['.json'], 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' });
+      res.writeHead(status, { 'content-type': TYPES['.json'], 'cache-control': 'no-store', 'x-content-type-options': 'nosniff', ...(isSecure(req) && { 'strict-transport-security': 'max-age=31536000; includeSubDomains' }) });
       res.end(JSON.stringify(body));
     };
     const m = req.method;
@@ -561,6 +629,18 @@ export async function createApp({
       const handler = path === '/api/register' ? register : login;
       return send(path === '/api/register' ? 201 : 200, await handler(req, res, await body()));
     }
+    if (path === '/api/password/forgot' && m === 'POST') {
+      authLimit(clientIp(req));
+      return send(200, await forgotPassword(req, await body()));
+    }
+    if (path === '/api/password/reset' && m === 'POST') {
+      authLimit(clientIp(req));
+      return send(200, await resetPassword(req, res, await body()));
+    }
+    if (path === '/api/password' && m === 'POST') {
+      authLimit(clientIp(req));
+      return send(200, await changePassword(req, res, user, await body()));
+    }
     if (path === '/api/logout' && m === 'POST') {
       endSession(req);
       await save();
@@ -585,8 +665,8 @@ export async function createApp({
     }
     // How many verified watchmakers there are in each country: counts only, so a client can choose where offers come from.
     if (path === '/api/makers' && m === 'GET') return send(200, market.makerCounts(db));
-    if (await orders.handle({ req, path, m, user, send, body, change })) return undefined;
-    if ((match = path.match(/^\/api\/commissions\/([\w-]+)(?:\/(quotes|accept|messages|region))?$/))) {
+    if (await orders.handle({ req, res, path, m, user, send, body, change })) return undefined;
+    if ((match = path.match(/^\/api\/commissions\/([\w-]+)(?:\/(quotes|accept|decline|withdraw|messages|region))?$/))) {
       const [, id, action] = match;
       if (m === 'GET' && !action) return send(200, market.getCommission(db, user, id));
       if (m === 'GET' && action === 'messages') return send(200, market.listMessages(db, user, id, query.get('maker') || undefined));
@@ -594,6 +674,8 @@ export async function createApp({
         const data = await body();
         if (action === 'quotes') return change(201, market.quoteCommission, id, data);
         if (action === 'accept') return change(200, market.acceptQuote, id, data.quoteId);
+        if (action === 'decline') return change(200, market.declineQuote, id, data.quoteId, data.reason);
+        if (action === 'withdraw') return change(200, market.withdrawQuote, id);
         if (action === 'region') return change(200, market.setOffersFrom, id, data.offersFrom);
         if (user) orders.messageLimit(user.id);
         return change(201, market.sendMessage, id, data.text, data.makerId || undefined, data.photos);
@@ -639,13 +721,16 @@ export async function createApp({
       res.writeHead(200, {
         'content-type': TYPES[extname(file)] ?? 'application/octet-stream', 'x-content-type-options': 'nosniff',
         'referrer-policy': referrerPolicy(clientId, host), 'x-frame-options': 'SAMEORIGIN', 'content-security-policy': csp(clientId),
+        // security headers (orders/security pass): no device features are used; Google's sign-in pop-up needs the looser opener policy
+        'permissions-policy': 'camera=(), microphone=(), geolocation=(), payment=(), usb=()', 'cross-origin-opener-policy': clientId ? 'same-origin-allow-popups' : 'same-origin',
+        ...(isSecure(req) && { 'strict-transport-security': 'max-age=31536000; includeSubDomains' }),
       });
       res.end(body);
     } catch (err) {
       const status = err instanceof MarketError ? err.status : err instanceof URIError || err.code?.startsWith?.('ERR_INVALID') ? 400 : 500;
       if (status === 500) console.error(err);
       if (res.headersSent) return res.end();
-      res.writeHead(status, { 'content-type': TYPES['.json'], 'cache-control': 'no-store' });
+      res.writeHead(status, { 'content-type': TYPES['.json'], 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' });
       res.end(JSON.stringify({ error: status === 500 ? 'Server error' : err.message, ...(err instanceof MarketError && err.code && { code: err.code }) }));
     }
   });
@@ -679,7 +764,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   if (fee !== undefined && fee !== '' && !(/^\d+(\.\d+)?$/.test(fee) && Number(fee) <= 50)) throw new Error('PLATFORM_FEE_PERCENT must be a number from 0 to 50');
   console.log(`Payments: ${paying.note}. E-mail notifications: off (intended mail is written to mail.log in the data folder).`);
   const options = {
-    payments: paying.provider, ...(fee && { feePercent: Number(fee) }), ...(hold && { payoutHoldDays: Number(hold) }), ownerEmail: process.env.OWNER_EMAIL, ownerPassword: process.env.OWNER_PASSWORD, publicUrl: process.env.PUBLIC_URL,
+    payments: paying.provider, ...(fee && { feePercent: Number(fee) }), ...(hold && { payoutHoldDays: Number(hold) }), galleryAuto: process.env.GALLERY_AUTO_APPROVE === '1', ownerEmail: process.env.OWNER_EMAIL, ownerPassword: process.env.OWNER_PASSWORD, publicUrl: process.env.PUBLIC_URL,
     designer, visualiser, dataFile, limits, googleClientId: process.env.GOOGLE_CLIENT_ID, openMakers: process.env.OPEN_MAKERS === '1',
     trustProxy: Number(process.env.TRUST_PROXY) || 0, allowedHosts: [process.env.ALLOWED_HOSTS, process.env.RENDER_EXTERNAL_HOSTNAME].filter(Boolean).join(',').split(','),
   };

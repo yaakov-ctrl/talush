@@ -148,7 +148,7 @@ export async function drawWatch(ctx) {
         const next = name.value.trim() || watch.name;
         busyWhile(rename, status, async () => { await renameWatch(api, watch, next); drawWatch(ctx); });
       },
-    }, name, edit, rename);
+    }, el('h1', { class: 'sr-only' }, watch.name), name, edit, rename);
 
     // Two versions side by side: the drawings, and every line of the specification that differs.
     const picked = compare.watch === watch.id ? compare.ids.filter((id) => watch.versions.some((v) => v.id === id)) : [];

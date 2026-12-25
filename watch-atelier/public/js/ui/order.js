@@ -11,7 +11,7 @@ export const cash = (amount, currency) => {
   try { return new Intl.NumberFormat('en-US', { style: 'currency', currency, minimumFractionDigits: amount % 100 ? 2 : 0, maximumFractionDigits: 2 }).format(value); } catch { return `${value} ${currency ?? ''}`; }
 };
 
-export const DEMO_PAYMENT = 'Demo payment: no money moves.';
+export const DEMO_PAYMENT = 'Demo payment: no money moves. No card is asked for or charged, and nobody is paid: the amounts only show how a real order would run.';
 export const demoNote = (provider) => (provider === 'demo' ? el('p', { class: 'ord-demo', role: 'note' }, DEMO_PAYMENT) : '');
 
 const PAYMENT_STATE = { not_due: 'Not due yet', due: 'Due now', held: 'Paid. Held by Trait', released: 'Released to the watchmaker', paid_out: 'Paid out to the watchmaker', refunded: 'Refunded to the client', void: 'Not taken' };
@@ -65,12 +65,21 @@ export function photoPicker(max = RULES.maxPhotos, label = 'Add photos') {
   return { node: el('div', { class: 'ord-picker' }, list, button, input, status), ids: () => items.map((item) => item.id), busy: () => working > 0, clear: () => { items = []; draw(); } };
 }
 
+/** A link to the carrier's own tracking page, when the carrier is one Trait knows. Opens outside Trait. */
+const trackLink = (shipping) => (shipping?.trackUrl ? [' ', el('a', { class: 'ord-doc', href: shipping.trackUrl, target: '_blank', rel: 'noopener noreferrer' }, `Track on ${shipping.carrier}’s site`)] : '');
+
+/** Hand the reader a text document to keep. */
+async function saveText({ filename, text }) {
+  const { saveBlob } = await import('../photokit.js'); // the one way a file is saved: it also works inside a preview frame, where plain downloads are blocked
+  await saveBlob(new Blob([text], { type: 'text/plain;charset=utf-8' }), filename);
+}
+
 /** What a watchmaker posted on a step: notes, photos, the test readings, the shipping details. */
 function updateView(u, currency) {
   return el('div', { class: 'ord-update' },
     u.notes && el('p', { class: 'ord-update-notes' }, u.notes),
     u.readings && el('p', { class: 'ord-facts' }, `Accuracy ${u.readings.rate >= 0 ? '+' : ''}${u.readings.rate} s/day`, ' · ', u.readings.waterBar ? `Water tested to ${u.readings.waterBar} bar` : 'Water not tested', u.readings.reserve != null ? ` · Power reserve ${u.readings.reserve} h` : ''),
-    u.shipping && el('p', { class: 'ord-facts' }, `${u.shipping.carrier} · tracking ${u.shipping.tracking} · insured for ${cash(u.shipping.insuredValue, currency)}${u.shipping.signature ? ' · signature on delivery' : ''}`),
+    u.shipping && el('p', { class: 'ord-facts' }, `${u.shipping.carrier} · tracking ${u.shipping.tracking}`, trackLink(u.shipping), ` · insured for ${cash(u.shipping.insuredValue, currency)}${u.shipping.signature ? ' · signature on delivery' : ''}`),
     photoRow(u.photos), el('p', { class: 'meta' }, date(u.at, true)));
 }
 
@@ -120,10 +129,11 @@ export function moneyStrip(m) {
 /** Gross, fee and net in one line, so the order page and the watchmaker's money page never seem to disagree. */
 export const feeLine = (m) => (m.fees ? `Of ${cash(m.released + m.paidOut, m.currency)} released, Trait keeps its ${m.feePercent}% fee (${cash(m.fees, m.currency)}) and the watchmaker receives ${cash(m.toMaker, m.currency)}.` : '');
 
-function paymentList(m, role) {
+function paymentList(m, role, receipt) {
   if (!m.payments.length) return el('p', { class: 'meta' }, 'This order began before payments were handled here. No payment is taken for it on Trait.');
   return el('ul', { class: 'ord-payments' }, m.payments.map((p) => el('li', { class: `ord-payment ord-payment--${p.state}` },
     el('span', { class: 'ord-payment-name' }, p.name), el('span', { class: 'ord-payment-amount' }, cash(p.amount, m.currency)),
+    receipt && p.paidAt && el('button', { type: 'button', class: 'btn small ord-doc', 'data-doc': 'receipt', onclick: (e) => receipt(e.target, p) }, 'Receipt'),
     el('span', { class: 'ord-payment-state' }, `${PAYMENT_STATE[p.state] ?? p.state}${p.frozen ? ' · frozen' : ''}${p.refunded && p.state !== 'refunded' ? ` · ${cash(p.refunded, m.currency)} refunded` : ''}`),
     el('span', { class: 'meta ord-payment-rule' }, p.state === 'held' && p.frozen ? 'Frozen until Trait decides.'
       : p.state === 'held' || p.state === 'due' || p.state === 'not_due' ? `Released ${role === 'client' ? yours(p.releases) : p.releases}.`
@@ -169,6 +179,16 @@ export function orderPanel({ r, role, reload }) {
     await action(api.orders, api);
     await reload();
   });
+
+  // ---------- documents to keep: a receipt per payment (client), one payout statement (watchmaker) ----------
+  const keep = (control, fetchDoc) => busyWhile(control, status, async () => { await saveText(await fetchDoc((await backend()).orders)); status.textContent = 'Saved to your downloads.'; });
+  const receipt = (control, p) => keep(control, (orders) => orders.receipt(r.id, p.id));
+  const docs = role === 'maker' && m.payments.some((p) => p.paidAt) ? el('p', { class: 'ord-docs' },
+    el('button', { type: 'button', class: 'btn small', 'data-doc': 'statement', onclick: (e) => keep(e.target, (orders) => orders.statement(r.id)) }, 'Download the payout statement'),
+    o.payments === 'demo' && el('span', { class: 'meta' }, 'A demo document: no money was paid out.')) : '';
+  const suspended = o.makerSuspended && !o.cancelled && o.step !== 'warranty' ? el('p', { class: 'ord-suspended', role: 'note' }, el('strong', {}, role === 'maker' ? 'Trait has suspended your workshop. ' : 'Trait has suspended this watchmaker. '),
+    role === 'maker' ? 'You get no new requests, but you can finish this order: keep posting your work here.'
+      : role === 'client' ? 'The payments Trait holds stay protected, and the watchmaker can still finish this order. If the work stops, open a dispute below and Trait will decide.' : 'They can still finish this order. Watch it.') : '';
 
   // ---------- the one action ----------
   let action = '';
@@ -290,8 +310,9 @@ export function orderPanel({ r, role, reload }) {
     el('div', { class: `ord-next${mine ? ' ord-next--mine' : ''}${o.next.late ? ' ord-next--late' : ''}`, role: 'status' },
       el('p', { class: 'ord-next-who' }, whose(o, role)), el('p', { class: 'ord-next-text' }, nextWords(o, role)),
       byWhen(o) && el('p', { class: 'meta ord-next-when' }, byWhen(o)), action, status),
-    dispute || '',
-    el('section', { class: 'ord-block' }, el('h3', {}, 'Money'), !mine || o.next.kind !== 'pay' ? demoNote(o.payments) : '', moneyStrip(m), feeLine(m) && el('p', { class: 'meta ord-fee-line' }, feeLine(m)), paymentList(m, role), protectedNote(role),
+    dispute || '', suspended,
+    o.shipping && el('p', { class: 'ord-facts ord-shipping' }, `Sent with ${o.shipping.carrier} · tracking ${o.shipping.tracking}`, trackLink(o.shipping)),
+    el('section', { class: 'ord-block' }, el('h3', {}, 'Money'), !mine || o.next.kind !== 'pay' ? demoNote(o.payments) : '', moneyStrip(m), feeLine(m) && el('p', { class: 'meta ord-fee-line' }, feeLine(m)), paymentList(m, role, role === 'client' && receipt), docs, protectedNote(role),
       howPaymentWorks({ terms: o.terms, currency: m.currency, total: m.total, feePercent: m.feePercent, provider: o.payments, role: role === 'owner' ? 'maker' : role })),
     el('section', { class: 'ord-block' }, el('h3', {}, 'Steps'), el('ol', { class: 'ord-steps' }, o.steps.map(stepRow))),
     review, changes || '', trouble || '');

@@ -75,8 +75,14 @@ export function drawDossier(ctx) {
   let sure = '', wait = false;
   const nameInput = el('input', { type: 'text', maxlength: 60, required: true, value: PLACEHOLDER_NAMES.test(version.name ?? '') ? '' : version.name ?? '', placeholder: 'For example: Lagoon at Noon', 'aria-label': 'Name of this watch' });
   const asked = selection.get().askMaker;
-  const askedNote = asked?.id && session.user?.role === 'client' && el('p', { class: 'wide meta asked-maker', role: 'note' }, `You are asking ${asked.name} for an offer. Other watchmakers in the countries you choose can answer too. `,
-    el('button', { type: 'button', class: 'quiet', onclick: (e) => { selection.set({ askMaker: null }); e.target.parentNode.remove(); } }, 'Ask everyone instead'));
+  // maker gallery (begin): ordered from a watchmaker's gallery design, the request goes to that watchmaker alone unless the client says otherwise
+  const others = el('input', { type: 'checkbox', 'aria-label': 'Also ask other watchmakers' });
+  const creditNote = journey.credit?.maker && el('p', { class: 'wide meta design-credit', role: 'note' }, `Based on a design by ${journey.credit.maker}.`);
+  const askedNote = asked?.id && (asked.only || session.user?.role === 'client') && el('p', { class: 'wide meta asked-maker', role: 'note' },
+    asked.only ? [`Your request goes to ${asked.name} alone. `, el('label', { class: 'asked-others' }, others, ' Also ask other watchmakers')]
+      : [`You are asking ${asked.name} for an offer. Other watchmakers in the countries you choose can answer too. `,
+        el('button', { type: 'button', class: 'quiet', onclick: (e) => { selection.set({ askMaker: null }); e.target.parentNode.remove(); } }, 'Ask everyone instead')]);
+  // maker gallery (end)
   const maker = session.user?.role === 'maker';
   const blocked = validate(d).some((i) => i.level === 'error');
   const submit = el('button', { class: 'btn primary wide', disabled: maker || blocked },
@@ -98,7 +104,8 @@ export function drawDossier(ctx) {
         if (journey.reference && journey.shareReference !== false) url = (await api.upload(journey.reference)).url;
         let made;
         const ask = selection.get().askMaker;
-        const body = { title, notes: journey.notes ?? '', design: version.design, reference: url, offersFrom: journey.offersFrom ?? [], ...(ask?.id && { invite: ask.id }), ...(wait && { wait: true }) };
+        const body = { title, notes: journey.notes ?? '', design: version.design, reference: url, offersFrom: journey.offersFrom ?? [], ...(ask?.id && { invite: ask.id }), ...(wait && { wait: true }),
+          ...(ask?.only && !others.checked && { only: true, wait: true }), ...((ask?.piece ?? journey.credit?.piece) && { piece: ask?.piece ?? journey.credit.piece }) }; // maker gallery: direct order, credit kept
         try { made = await api.commissions.create(body); } catch (err) {
           if (/No watchmaker in the countries/.test(err.message)) { wait = true; throw new Error('No watchmaker in the countries you chose can send offers yet. Choose Anywhere above, or press the button again to send it and wait.'); }
           throw err;
@@ -120,7 +127,7 @@ export function drawDossier(ctx) {
   field('Note to the watchmaker, optional', el('textarea', { class: 'plain-text', rows: 3, maxlength: 500, placeholder: 'Anything the drawing does not say. No personal details, please.', oninput: (e) => { journey.notes = e.target.value; save(); } }, journey.notes ?? ''), true),
   reference,
   regionPicker({ value: Array.isArray(journey.offersFrom) ? journey.offersFrom : [], onchange: (codes) => { journey.offersFrom = codes; wait = false; save(); } }),
-  askedNote,
+  askedNote, creditNote,
   el('p', { class: 'wide meta region-note' }, 'Verified watchmakers send prices and timelines. You choose who, and from where.'),
   blocked && el('p', { class: 'wide form-status form-status--error' }, 'This design has a contradiction (marked above). Fix it first, then it can be sent to watchmakers.'),
   submit,
@@ -143,7 +150,7 @@ export function drawDossier(ctx) {
 
   ctx.root.replaceChildren(
     el('p', { class: 'back-links' }, el('a', { href: '#studio' }, '← Back to the studio')),
-    el('div', { class: 'head' }, el('div', {}, el('h2', {}, version.name),
+    el('div', { class: 'head' }, el('div', {}, el('h1', { class: 'page-title' }, version.name),
       validate(d).some((i) => i.level === 'error')
         ? el('p', { class: 'sub dossier-sub' }, 'Fix what is listed under the specification, then invite offers.')
         : el('p', { class: 'sub dossier-sub checked' }, 'Checked: every part fits and works together. Ready for watchmakers’ offers.')), kept),

@@ -9,7 +9,7 @@ import { el } from './dom.js';
 const NS = 'http://www.w3.org/2000/svg';
 const count = (t) => [...String(t ?? '')].length;
 const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
-const FONT_NAME = { block: 'Block', serif: 'Serif', script: 'Italic', condensed: 'Narrow', stencil: 'Stencil', stacked: 'Stacked', ringed: 'In a circle' };
+const FONT_NAME = { block: 'Block', serif: 'Serif', script: 'Italic', condensed: 'Narrow', stencil: 'Stencil', stacked: 'Stacked', ringed: 'In a circle', mono: 'Typewriter', hairline: 'Fine line', heavy: 'Heavy', roman: 'Wide Roman', bolditalic: 'Bold italic' };
 const WAY_NAME = { printed: 'Printed', applied: 'Applied metal', engraved: 'Engraved', cutout: 'Cut through', enamel: 'Enamel-filled', glass: 'Under the glass' };
 const BLANK = { kind: 'text', text: '', symbol: 'star', place: 'auto', font: 'serif', technique: 'engraved', size: 'small', color: 'auto' };
 
@@ -44,19 +44,44 @@ async function decodeLogo(file) {
  * A picture file to a single-colour PNG data URL: white where the logo is, clear elsewhere, at most 256 px and MARK_IMAGE_MAX characters.
  * A picture with a clear background keeps its shape; one on a plain background has that background removed.
  */
+/**
+ * A vector picture with everything that is not drawing taken out: scripts, embedded pages, pictures and links from elsewhere, and
+ * every "on..." handler. (It is only ever shown as a flat picture and kept as a PNG, so none of that could run; what is taken out
+ * here would otherwise make the browser refuse to read the picture back.)
+ */
+export function cleanSvg(text) {
+  const doc = new DOMParser().parseFromString(String(text ?? ''), 'image/svg+xml'), root = doc.documentElement;
+  if (!root || root.localName !== 'svg' || doc.getElementsByTagName('parsererror').length) throw new Error('not a picture');
+  for (const n of [...root.querySelectorAll('*')]) {
+    const name = n.localName.toLowerCase();
+    if (['script', 'foreignobject', 'iframe', 'object', 'embed', 'audio', 'video', 'handler', 'listener', 'set', 'animate', 'animatetransform', 'animatemotion'].includes(name)) { n.remove(); continue; }
+    for (const at of [...n.attributes]) {
+      const k = at.name.toLowerCase(), v = at.value.trim();
+      if (k.startsWith('on')) n.removeAttribute(at.name);
+      else if ((k === 'href' || k.endsWith(':href') || k === 'src') && !v.startsWith('#') && !/^data:image\/(png|jpeg|webp|gif);/i.test(v)) n.removeAttribute(at.name);
+      else if (/url\(\s*['"]?\s*(?!#)/i.test(v) || /javascript:/i.test(v)) n.removeAttribute(at.name);
+    }
+    if (name === 'style') n.textContent = n.textContent.replace(/@import[^;]*;?/gi, '').replace(/url\(\s*['"]?\s*(?!#)[^)]*\)/gi, 'none');
+  }
+  for (const at of [...root.attributes]) if (at.name.toLowerCase().startsWith('on')) root.removeAttribute(at.name);
+  return new XMLSerializer().serializeToString(root);
+}
+async function safeSvg(file) { return new Blob([cleanSvg(await file.text())], { type: 'image/svg+xml' }); }
 export async function logoFromFile(file) {
   if (!file || !(LOGO_TYPES.test(file.type) || (!file.type && LOGO_NAMES.test(file.name ?? '')))) throw new Error('Please choose a PNG, JPEG or SVG picture.');
   if (file.size > LOGO_BYTES) throw new Error('That file is larger than 25 MB. Please choose a smaller one.');
   let image;
-  try { image = await decodeLogo(file); } catch { throw new Error('That picture could not be read. Please try a PNG, JPEG or SVG.'); }
+  const vector = file.type === 'image/svg+xml' || (!file.type && /\.svg$/i.test(file.name ?? ''));
+  try { image = await decodeLogo(vector ? await safeSvg(file) : file); } catch { throw new Error('That picture could not be read. Please try a PNG, JPEG or SVG.'); }
   const w0 = image.naturalWidth || 256, h0 = image.naturalHeight || 256;
   for (const max of [256, 200, 160, 128, 96, 64, 48]) {
-    const k = file.type === 'image/svg+xml' ? max / Math.max(w0, h0) : Math.min(1, max / Math.max(w0, h0)); // a vector logo is drawn at full size
+    const k = vector ? max / Math.max(w0, h0) : Math.min(1, max / Math.max(w0, h0)); // a vector logo is drawn at full size
     const w = Math.max(1, Math.round(w0 * k)), h = Math.max(1, Math.round(h0 * k));
     const c = document.createElement('canvas'); c.width = w; c.height = h;
     const g = c.getContext('2d', { willReadFrequently: true });
     g.drawImage(image, 0, 0, w, h);
-    const px = g.getImageData(0, 0, w, h), a = px.data;
+    let px; try { px = g.getImageData(0, 0, w, h); } catch { throw new Error('That picture holds something from another place on the internet, so it cannot be read here. Save it as a plain PNG and choose that.'); }
+    const a = px.data;
     let clear = 0;
     for (let i = 3; i < a.length; i += 4) if (a[i] < 128) clear++;
     const cutout = clear > (w * h) / 50; // it already has a clear background: its own shape is the mark
@@ -213,7 +238,7 @@ export function personalisePanel(ctx) {
     back.on && back.ok && el('p', { class: 'pick-plain own-fitted', role: 'status' }, backSentence(back).replace(/ Look at the Back view[^.]*\.$/, '')),
     back.on && el('div', { class: 'own-row' },
       el('p', { class: 'pick-sub', id: 'own-font' }, 'Lettering'),
-      pills('own-font', Object.entries(OPTIONS.engravingFont).map(([k, name]) => pill(`font:${k}`, name.split(' ')[0], d.engravingFont === k, () => ctx.onApply({ engravingFont: k }, `Back lettering: ${name.toLowerCase()}`, { show: 'back', thread: 'own:back' }), { hint: name }))),
+      pills('own-font', Object.entries(OPTIONS.engravingFont).map(([k, name]) => pill(`font:${k}`, k === 'script' ? 'Script' : FONT_NAME[k] ?? name.split(' ')[0], d.engravingFont === k, () => ctx.onApply({ engravingFont: k }, `Back lettering: ${name.toLowerCase()}`, { show: 'back', thread: 'own:back' }), { hint: name }))),
       d.engravingFont === 'script' && el('p', { class: 'pick-plain own-script' }, 'Script is drawn here in italic serif letters, at the true size and place. Your engraver cuts it in a flowing hand and sends a proof first.'),
       !fr.display && el('p', { class: 'pick-sub', id: 'own-layout' }, 'Layout'),
       !fr.display && pills('own-layout', Object.entries(OPTIONS.engravingLayout).map(([k, name]) => pill(`layout:${k}`, name, d.engravingLayout === k, () => ctx.onApply({ engravingLayout: k }, `Back layout: ${name.toLowerCase()}`, { show: 'back', thread: 'own:back' })))),

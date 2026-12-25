@@ -6,7 +6,7 @@
 // engraving, raised for applied metal). Nothing is extruded, nothing floats, nothing casts a shadow of its own.
 import * as THREE from '../vendor/three.module.js';
 import { SYMBOLS } from './catalog.js';
-import { LETTERING, markLook, backItems, platePath, armSpans, visualOrder } from './personalart.js';
+import { LETTERING, markLook, backItems, platePath, armSpans, visualOrder, stencilCuts, JOINED } from './personalart.js';
 
 // ---------- the uploaded logo, decoded once ----------
 const images = new Map();
@@ -24,20 +24,30 @@ export function whenLogo(url, then) {
 
 // ---------- painting, in millimetres, y down ----------
 function words(g, str, x, y, letter, font, arc, { outline = false, lone = false, w = 0, width = 0 } = {}) {
-  const L = LETTERING[font] ?? LETTERING.serif, size = letter / 0.7, gap = size * L.spacing;
-  g.font = `${L.style} ${L.weight} ${size}px ${L.family}`;
-  g.textBaseline = 'alphabetic'; g.textAlign = 'center';
-  g.lineWidth = letter * 0.07; g.lineJoin = 'round';
-  const put = (t, px, py) => (outline ? g.strokeText(t, px, py) : g.fillText(t, px, py));
+  const L = LETTERING[font] ?? LETTERING.serif, size = letter / 0.7, joined = JOINED.test(str), gap = joined ? 0 : size * L.spacing;
+  // the letters are set at the face's own design size (16) and scaled to their true height, so they are the very shapes
+  // and widths of the flat drawings (which switch optical sizing off) whatever the size of the skin
+  const S = size / 16;
+  g.font = `${L.style} ${L.weight} 16px ${L.family}`;
+  g.textBaseline = 'alphabetic'; g.textAlign = 'center'; g.lineJoin = 'round';
+  const wide = (t) => g.measureText(t).width * S;
+  const put = (t, px, py, space = 0, sx = 1) => {
+    g.save(); g.translate(px, py); g.scale(S * sx, S); g.lineWidth = (letter * 0.07) / S;
+    if ('letterSpacing' in g) g.letterSpacing = `${space / S}px`;
+    if (outline) g.strokeText(t, 0, 0); else g.fillText(t, 0, 0);
+    if ('letterSpacing' in g) g.letterSpacing = '0px';
+    g.restore();
+  };
   if (arc) {
-    const chars = visualOrder(str), own = chars.map((ch) => g.measureText(ch).width + gap), sum = own.reduce((s, v) => s + v, 0);
+    const chars = visualOrder(str), own = chars.map((ch) => wide(ch) + gap), sum = own.reduce((s, v) => s + v, 0);
     // a fitted run takes exactly the width the engine gave it, as in the flat drawing
-    const widths = width > 0 && sum > 0 ? own.map((v) => v + (width - sum) / chars.length) : own, total = width > 0 && sum > 0 ? width : sum;
+    const widths = width > 0 && sum > 0 ? own.map((v) => (v * width) / sum) : own, total = width > 0 && sum > 0 ? width : sum;
     const cx = arc.cx ?? 0, cy = arc.cy ?? 0, r = arc.r + (arc.top ? -letter / 2 : letter / 2);
     let at = -total / 2;
     chars.forEach((ch, i) => {
       const t = (at + widths[i] / 2) / r;
       at += widths[i];
+      if (!ch.trim()) return;
       g.save();
       if (arc.top) { g.translate(cx + r * Math.sin(t), cy - r * Math.cos(t)); g.rotate(t); } else { g.translate(cx + r * Math.sin(t), cy + r * Math.cos(t)); g.rotate(-t); }
       put(ch, 0, 0);
@@ -53,20 +63,21 @@ function words(g, str, x, y, letter, font, arc, { outline = false, lone = false,
   }
   g.save();
   if (L.stencil && !lone) {
-    // a fine upright gap through each letter, as a stencil has
-    const wide = chars.length * 1.05 * letter, bar = letter * 0.1, clip = new Path2D();
-    let from = x - wide;
-    chars.forEach((_, i) => { const mid = x - wide / 2 + (i + 0.5) * 1.05 * letter; clip.rect(from, y - letter * 1.5, mid - bar / 2 - from, letter * 3); from = mid + bar / 2; });
-    clip.rect(from, y - letter * 1.5, x + wide - from, letter * 3);
+    // a fine upright gap through each letter, as a stencil has: where the flat drawing cuts it
+    const far = wide(str) + letter * 2 + Math.abs(width), bar = letter * 0.1, clip = new Path2D();
+    let from = x - far;
+    for (const c of stencilCuts(str, font, letter, width)) { clip.rect(from, y - letter * 1.5, x + c - bar / 2 - from, letter * 3); from = x + c + bar / 2; }
+    clip.rect(from, y - letter * 1.5, x + far - from, letter * 3);
     g.clip(clip);
   }
-  if (L.ringed && !lone) { g.lineWidth = letter * 0.1; g.beginPath(); g.arc(x, y, w / 2 - letter * 0.07, 0, Math.PI * 2); g.stroke(); g.lineWidth = letter * 0.07; }
+  if (L.ringed && !lone) { g.lineWidth = letter * 0.1; g.beginPath(); g.arc(x, y, w / 2 - letter * 0.07, 0, Math.PI * 2); g.stroke(); }
   if (L.squeeze && !lone) { g.translate(x, 0); g.scale(L.squeeze, 1); g.translate(-x, 0); }
-  let space = gap;
-  if (width > 0 && !lone && chars.length) { g.letterSpacing = `${gap}px`; const now = g.measureText(str).width; if (now > 0) space = gap + (width - now) / chars.length; }
-  if ('letterSpacing' in g) g.letterSpacing = `${space}px`;
-  put(str, x, y + letter / 2);
-  if ('letterSpacing' in g) g.letterSpacing = '0px';
+  const n = chars.length, natural = wide(str) + gap * n;
+  if (joined && width > 0 && !lone && natural > 0) put(str, x, y + letter / 2, 0, width / natural); // joined letters are stretched as one piece, never pulled apart
+  else {
+    const space = width > 0 && !lone && n ? gap + (width - natural) / n : gap;
+    put(str, x + (width > 0 && !lone ? 0 : space / 2), y + letter / 2, space); // the space after the last letter is not part of the word
+  }
   g.restore();
 }
 function sign(g, name, x, y, k, outline) {
@@ -156,6 +167,27 @@ export function crownCap(style, r) {
 
 /** Where every mark of the last watch built was laid: for the geometric checks (test/personal.test.js). */
 export const laid = [];
+/** Where the lens should go to show each mark of the last watch built (its number, or 'back' for the words on the back): { centre, normal, r }. */
+const aims = new Map();
+/**
+ * The view that shows one mark of the watch just built, for the model's setView: the lens turns until it faces the surface the
+ * mark is on, a little off square so a cut shows its depth, and moves in until the mark and what carries it fill the picture.
+ * `target` is a mark's number or 'back'. Returns null when that mark is not on the model.
+ */
+export function markAim(target) {
+  const a = aims.get(target);
+  if (!a) return null;
+  if (a.place === 'buckle') return 'buckle';
+  return { ...aimAngles(a.normal), ...(a.place === 'flank' && { roll: Math.PI / 2 }), zoom: 1, look: true, target: { at: a.centre, r: a.r } }; // (the side is read with the dial up: the watch is laid over so its lettering runs across the picture)
+}
+/** Yaw, pitch and roll that turn the watch so `normal` (model axes: x to 3, y to 12, z out of the dial) points at the lens, eased a little off square. */
+export function aimAngles(normal) {
+  const [nx, ny, nz] = normal, flat = Math.hypot(nx, nz);
+  let yaw = Math.atan2(-nx, nz), pitch = Math.atan2(ny, flat);
+  if (Math.abs(nz) > 0.8) { yaw += nz > 0 ? 0.22 : -0.22; pitch += -0.3 * Math.sign(nz); } // dial and back: from a little below and beside, as one tilts a watch to read an engraving
+  else if (flat > 0.5) yaw += yaw < 0 ? 0.3 : -0.3; // the side and the crown: turned a little towards the dial, so the watch is still recognised
+  return { yaw, pitch: Math.max(-1.3, Math.min(1.3, pitch)), roll: 0 };
+}
 
 /**
  * Lay every mark and the back engraving on the built watch.
@@ -166,7 +198,7 @@ export function addPersonal(env) {
   const { d, x, root, bag, texture, texSize = 2048, zBack, zFlank, ctx = {} } = env;
   const P = x.personal, fr = P.frame, image = d.markImage ? load(d.markImage) : null;
   const items = backItems(d, x);
-  laid.length = 0;
+  laid.length = 0; aims.clear();
   if (!P.marks.some((p) => p.ok) && !items.length) return;
   root.updateMatrixWorld(true);
   const group = new THREE.Group(); group.userData.personal = true; group.userData.moving = true; // kept as it is, never merged
@@ -242,16 +274,17 @@ export function addPersonal(env) {
   /** Note where a mark was laid, and how it sits on what carries it: the gap to the surface under its centre, and the angle to that surface. */
   const note = (p, centre, normal, extra = {}) => {
     const n = new THREE.Vector3(...normal).normalize(), c = new THREE.Vector3(...centre);
-    const hit = strike(root, c.clone().addScaledVector(n, extra.from ?? 6).toArray(), n.clone().negate().toArray());
+    let hit = strike(root, c.clone().addScaledVector(n, extra.from ?? 6).toArray(), n.clone().negate().toArray());
     let gap = null, tilt = null;
+    if (hit && c.distanceTo(hit.point) > 9) hit = null; // far beyond the mark: another part of the watch seen through an opening, not what carries it
     if (hit) {
-      gap = c.clone().sub(hit.point).dot(n);
+      gap = c.clone().sub(hit.point).dot(n) - (extra.thick ?? 0); // a plate or a raised letter stands on the surface by its own thickness
       const fn = hit.face?.normal?.clone().transformDirection(hit.object.matrixWorld);
       if (fn) tilt = (Math.acos(Math.min(1, Math.abs(fn.dot(n)))) * 180) / Math.PI;
     }
     laid.push({ index: p.index, place: p.place, centre: c.toArray(), normal: n.toArray(), gap, tilt, host: hit ? partTag(hit.object) ?? env.partAt?.(hit) ?? null : null, ...extra });
   };
-  const top = (px, py, fallback, highest) => { const hit = touch(root, [px, py, 40], [0, 0, -1]); return hit ? Math.min(hit.z, highest) : fallback; };
+  const top = (px, py, fallback, highest) => { const hit = touch(root, [px, py, 40], [0, 0, -1]); return hit && hit.z > -1.5 ? Math.min(hit.z, highest) : fallback; }; // (through an open movement the ray can go on to the strap under the watch: that is not the surface the mark stands on)
 
   for (const p of P.marks) {
     if (!p.ok) continue;
@@ -301,8 +334,19 @@ export function addPersonal(env) {
         if (p.arms) arms(g, p, heights ? '#e0e0e0' : look.fill, cx);
         cut(g, p, look, heights, { x: p.x - cx, y: 0, image, rot: p.rot, outline: look.outline, alpha: heights ? 1 : look.opacity ?? 1 });
       }, { metal: look.metalHost || p.technique === 'applied', rough: glass ? 0.6 : 0.4, solid: !glass && (look.opacity ?? 1) >= 1 });
-      flat(w, h, mat, [cx, -p.y, z], null, glass ? 'crystal' : fr.skel ? 'movement' : 'dial');
-      if (!glass) note(p, [p.x, -p.y, z], [0, 0, 1], { flat: true });
+      // a plate, a bridge and a raised letter are things with a thickness: a plate gets a body of its own metal under its face,
+      // a raised letter (applied metal, a cut-out letter on its arms) is built up in fine layers, so both show their sides when the watch is turned
+      const part = glass ? 'crystal' : fr.skel ? 'movement' : 'dial';
+      const thick = glass ? 0 : look.plate ? (fr.skel ? 0.45 : 0.25) : p.arms ? 0.4 : look.relief === 'raised' && (look.opacity ?? 1) >= 1 ? 0.22 : 0;
+      if (thick && !(look.plate && fr.skel)) z += thick; // (over the open movement the plate already stands at its full height: the body fills what was air)
+      if (look.plate) {
+        const body = new THREE.Mesh(plateBody(look.plate, thick - 0.02), new THREE.MeshStandardMaterial({ color: new THREE.Color(look.tone).multiplyScalar(0.82), metalness: 0.85, roughness: 0.32 }));
+        bag.push(body.material, body.geometry);
+        body.position.set(p.x, -p.y, z - thick); body.rotation.z = (-(p.rot || 0) * Math.PI) / 180;
+        body.castShadow = true; body.receiveShadow = true; body.userData.part = part; group.add(body);
+      } else if (thick) for (let i = 1; i <= 5; i++) flat(w, h, mat, [cx, -p.y, z - (thick * i) / 5], null, part);
+      flat(w, h, mat, [cx, -p.y, z], null, part);
+      if (!glass) note(p, [p.x, -p.y, z], [0, 0, 1], { flat: true, thick });
       else laid.push({ index: p.index, place: p.place, centre: [p.x, -p.y, z], normal: [0, 0, 1], gap: 0, tilt: 0, host: 'crystal' });
     } else if (p.place === 'flank') {
       const w = p.w + 1.2, h = Math.max(p.h * 1.8, 1.2) + 0.3;
@@ -383,11 +427,25 @@ export function addPersonal(env) {
     const mat = skin(side, side, (g, heights) => {
       for (const it of items) {
         if (it.p) { const look = markLook(d, it.p, ctx); cut(g, it.p, look, heights, { x: it.x ?? 0, y: it.y, arc: it.arc, image, rot: it.rot ?? 0, outline: look.outline }); }
-        else shape(g, { kind: 'text', text: it.text, font: it.font, letter: it.h }, tones(words, heights), { x: 0, y: it.y, arc: it.arc, width: it.width });
+        else shape(g, { kind: 'text', text: it.text, font: it.font, letter: it.h }, tones(words, heights), { x: 0, y: it.y, arc: it.arc, width: it.width, rot: it.turn ?? 0 });
       }
     }, { metal: true, rough: 0.5 });
     drape(side, side, mat, [0, 0, zBack], [[-1, 0, 0], [0, 1, 0], [0, 0, -1]], { cols: 20, rows: 20, reach: 0.7, lift: 0.035 }, 'case');
     for (const it of items) if (it.p) { const px = -(it.x ?? 0), py = -it.y, hit = touch(root, [px, py, zBack - 20], [0, 0, 1]); note(it.p, [px, py, (hit && Math.abs(hit.z - zBack) < 0.7 ? hit.z : zBack) - 0.035], [0, 0, -1], { wrapped: true }); }
   }
+  for (const l of laid) { const p = P.marks[l.index]; aims.set(l.index, { centre: l.centre, normal: l.normal, place: l.place, r: Math.max(Math.max(p.bw ?? p.w, p.bh ?? p.h, p.plate?.w ?? 0) * 1.5, l.place === 'crown' ? 3.4 : 4.5) }); }
+  if (items.some((it) => it.text)) aims.set('back', { centre: [0, 0, zBack], normal: [0, 0, -1], place: 'back', r: Math.min(fr.A, fr.B) });
   root.add(group);
+}
+/** The body of a plate: its outline (as the flat drawing has it, personalart.js platePath) with a thickness, lying on z = 0 and rising to `depth`. */
+function plateBody({ shape: kind, w, h }, depth) {
+  const sh = new THREE.Shape(), a = w / 2, b = h / 2;
+  if (kind === 'oval' || kind === 'round') sh.absellipse(0, 0, a, b, 0, Math.PI * 2, false, 0);
+  else if (kind === 'shield') { sh.moveTo(-a, b); sh.lineTo(a, b); sh.lineTo(a, -0.08 * h); sh.quadraticCurveTo(a, -0.32 * h, 0, -b); sh.quadraticCurveTo(-a, -0.32 * h, -a, -0.08 * h); sh.closePath(); }
+  else {
+    const q = Math.min(kind === 'bridge' ? b : 0.5, a, b);
+    sh.moveTo(-a + q, b); sh.lineTo(a - q, b); sh.absarc(a - q, b - q, q, Math.PI / 2, 0, true); sh.lineTo(a, -b + q); sh.absarc(a - q, -b + q, q, 0, -Math.PI / 2, true);
+    sh.lineTo(-a + q, -b); sh.absarc(-a + q, -b + q, q, -Math.PI / 2, -Math.PI, true); sh.lineTo(-a, b - q); sh.absarc(-a + q, b - q, q, Math.PI, Math.PI / 2, true);
+  }
+  return new THREE.ExtrudeGeometry(sh, { depth, bevelEnabled: false, curveSegments: 20 });
 }

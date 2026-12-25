@@ -1,7 +1,7 @@
 // A watchmaker's own page: what may be written, who may read it, publishing, and reviews after delivery.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp } from 'node:fs/promises';
+import { mkdtemp, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createApp } from '../server.js';
@@ -69,7 +69,7 @@ test('a page keeps only checked values: caps, own photos, plain lists, a safe vi
   assert.deepEqual([w.db.uploads.some((u) => u.id === second), w.db.uploads.some((u) => u.id === mine), market.usedUploads(w.db).has(mine)], [false, true, true]);
 });
 
-test('publishing needs a country, a story and a photo, and no contact details; the meter says what to add', () => {
+test('publishing needs a country, a story, a portrait and a workshop photo, and no contact details; the meter says what to add', () => {
   const w = world();
   const save = (page, publish) => market.savePage(w.db, w.maker, { page, publish });
   const empty = market.myPage(w.db, w.maker);
@@ -78,31 +78,36 @@ test('publishing needs a country, a story and a photo, and no contact details; t
   assert.equal(status(() => save({ story: 'Too short.' }, true)), 400);
   assert.equal(status(() => save({ story: STORY }, true)), 400, 'no photo');
   let portrait = w.photo(w.maker);
-  assert.equal(status(() => save({ portrait, story: STORY }, true)), 400, 'no past work');
+  assert.equal(status(() => save({ portrait, story: STORY }, true)), 400, 'no workshop photo');
   const work = [{ id: w.photo(w.maker), title: 'First watch' }];
-  assert.equal(status(() => save({ story: STORY, work }, true)), 400, 'no portrait and no workshop photo');
+  assert.equal(status(() => save({ story: STORY, work }, true)), 400, 'a picture of a watch is not a portrait or a workshop');
+  assert.equal(status(() => save({ story: STORY, cover: w.photo(w.maker), work }, true)), 400, 'a workshop photo alone: still no portrait');
   portrait = w.photo(w.maker);
+  const cover = w.photo(w.maker);
+  // Past work is optional: a portrait, a workshop photo and a story are enough.
+  assert.equal(save({ portrait, cover, story: STORY }, true).published, true);
+  save({ portrait, cover, story: STORY }, false);
   for (const [field, words] of [['headline', 'Write to me: avi@example.com'], ['story', `${STORY} See www.my-atelier.ch`], ['how', 'Call +41 79 123 45 67'], ['how', 'Find me on Instagram'], ['how', 'Pay by bank transfer and save the fee']]) {
-    const page = { portrait, work, story: STORY, [field]: words };
+    const page = { portrait, cover, work, story: STORY, [field]: words };
     const kept = save(page);
     assert.equal(kept.warnings.length, 1, words); // a draft is kept, with a warning
     assert.equal(status(() => save(page, true)), 400, words);
   }
   // Years and prices are not phone numbers.
-  assert.equal(save({ portrait, work, story: `${STORY} From 1998 to 2012 I made 120 watches, priced 4500 to 12000.`, training: [{ text: 'School', years: '1998–2002' }] }).warnings.length, 0);
-  const live = save({ portrait, work, story: STORY }, true);
+  assert.equal(save({ portrait, cover, work, story: `${STORY} From 1998 to 2012 I made 120 watches, priced 4500 to 12000.`, training: [{ text: 'School', years: '1998–2002' }] }).warnings.length, 0);
+  const live = save({ portrait, cover, work, story: STORY }, true);
   assert.deepEqual([live.published, live.missing, live.percent > 0], [true, [], true]);
-  assert.equal(save({ portrait, work, story: STORY }).published, true, 'saving keeps it published');
-  assert.equal(save({ portrait, work, story: STORY }, false).published, false);
+  assert.equal(save({ portrait, cover, work, story: STORY }).published, true, 'saving keeps it published');
+  assert.equal(save({ portrait, cover, work, story: STORY }, false).published, false);
   // Without a country there is nothing to publish.
   w.maker.country = '';
-  assert.equal(status(() => save({ portrait, work, story: STORY }, true)), 400);
+  assert.equal(status(() => save({ portrait, cover, work, story: STORY }, true)), 400);
 });
 
 test('who may read a page and its photos: clients when it is published and verified; the maker; Trait; never other watchmakers', () => {
   const w = world();
   const portrait = w.photo(w.maker), piece = w.photo(w.maker);
-  const page = { portrait, story: STORY, headline: 'One at a time', city: 'Bienne', techniques: ['Guilloché'], work: [{ id: piece, title: 'First', year: 2024, text: 'A watch' }] };
+  const page = { portrait, cover: w.photo(w.maker), story: STORY, headline: 'One at a time', city: 'Bienne', techniques: ['Guilloché'], work: [{ id: piece, title: 'First', year: 2024, text: 'A watch' }] };
   market.savePage(w.db, w.maker, { page });
   const read = (who) => status(() => market.makerPage(w.db, who, w.maker.id));
   const see = (who) => status(() => market.getUpload(w.db, who, piece));
@@ -143,7 +148,7 @@ test('who may read a page and its photos: clients when it is published and verif
 
 test('reviews: only the client, only after delivery, once; the maker answers once; Trait can hide one', () => {
   const w = world();
-  market.savePage(w.db, w.maker, { page: { portrait: w.photo(w.maker), work: [{ id: w.photo(w.maker), title: 'First' }], story: STORY }, publish: true });
+  market.savePage(w.db, w.maker, { page: { portrait: w.photo(w.maker), cover: w.photo(w.maker), work: [{ id: w.photo(w.maker), title: 'First' }], story: STORY }, publish: true });
   const early = deliveredOrder(w, 'delivered');
   const good = { rating: 5, text: 'Careful, honest and on time. The watch is lovely.' };
   assert.equal(status(() => market.leaveReview(w.db, w.client, early, good)), 409, 'shipped is not delivered');
@@ -177,7 +182,7 @@ test('reviews: only the client, only after delivery, once; the maker answers onc
   assert.equal(status(() => market.leaveReview(w.db, w.client, c.id, good)), 409);
 });
 
-test('the demo’s example watchmakers: invented, complete, published, drawn with the site’s own art', () => {
+test('the demo’s example watchmakers: invented, complete, published; no watch stands in for a person or a workshop', () => {
   const db = market.prepare({});
   seedDemoMakers(db);
   seedDemoMakers(db);
@@ -193,7 +198,12 @@ test('the demo’s example watchmakers: invented, complete, published, drawn wit
     const seeded = db.users.find((u) => u.id === m.id);
     assert.equal(market.contactIn(JSON.stringify(seeded.page)), null, m.workshop);
     assert.ok(full.page.story.length > market.PAGE.storyMin && full.page.work.length >= 2 && full.page.training.length >= 3);
-    for (const piece of [full.page.cover, ...full.page.work.map((x) => x.photo)]) assert.ok(piece.art === 'default' || PRESETS[piece.art], `art ${piece.art}`);
+    for (const piece of full.page.work.map((x) => x.photo)) assert.ok(piece.art === 'default' || PRESETS[piece.art], `art ${piece.art}`);
+    // The portrait is left empty (a monogram is drawn), and the workshop pictures are neutral placeholders: never a watch drawing.
+    assert.equal(full.page.portrait, null);
+    assert.ok(market.PLACEHOLDERS.includes(full.page.cover.ph) && !full.page.cover.art);
+    assert.ok(full.page.bench.length >= 1 && full.page.bench.every((b) => market.PLACEHOLDERS.includes(b.photo.ph) && !b.photo.art));
+    assert.deepEqual([m.portrait, m.cover.art, typeof m.line], [null, undefined, 'string'], 'the directory card shows no watch');
   }
   assert.equal(market.makerCounts(db).total, 5, 'example watchmakers answer in the demo, so they are counted');
 });
@@ -225,7 +235,7 @@ test('HTTP: page, directory, photos and owner tools answer only to those allowed
   assert.equal((await owner('/api/login', { email: 'owner@example.com', password: 'a long owner password' })).status, 200);
   const photo = (await maker('/api/uploads', { dataUrl: JPEG })).data.id;
   const piece = (await maker('/api/uploads', { dataUrl: JPEG })).data.id;
-  const page = { portrait: photo, work: [{ id: piece, title: 'First' }], story: STORY, headline: 'By hand' };
+  const page = { portrait: photo, cover: (await maker('/api/uploads', { dataUrl: JPEG })).data.id, work: [{ id: piece, title: 'First' }], story: STORY, headline: 'By hand' };
   // The builder is the watchmaker's own.
   assert.deepEqual([(await anon('/api/profile/page')).status, (await client('/api/profile/page')).status, (await client('/api/profile/page', { page })).status, (await anon('/api/profile/page', { page })).status], [401, 403, 403, 401]);
   assert.equal((await rival('/api/profile/page', { page })).status, 400, 'another watchmaker’s photo is refused');
@@ -235,7 +245,8 @@ test('HTTP: page, directory, photos and owner tools answer only to those allowed
   // Published but not yet verified: nobody but the maker and Trait reads it, and it is not listed.
   assert.deepEqual([(await client(at)).status, (await maker(at)).status, (await owner(at)).status, (await rival(at)).status, (await anon(at)).status], [404, 200, 200, 404, 401]);
   assert.deepEqual([(await client('/api/watchmakers')).data, (await client(`/api/uploads/${photo}`)).status], [[], 404]);
-  assert.equal((await owner(`/api/owner/makers/${maker.user.id}/verify`, {})).status, 200);
+  assert.equal((await owner(`/api/owner/makers/${maker.user.id}/verify`, {})).status, 400, 'the checklist comes first');
+  assert.equal((await owner(`/api/owner/makers/${maker.user.id}/verify`, { checks: { identity: true, workshop: true } })).status, 200);
   assert.deepEqual([(await client(at)).status, (await client(`/api/uploads/${photo}`)).status, (await rival(at)).status, (await rival(`/api/uploads/${photo}`)).status, (await anon(`/api/uploads/${photo}`)).status], [200, 200, 404, 404, 401]);
   const listed = await client('/api/watchmakers?country=CH');
   assert.deepEqual([listed.status, listed.data.length, listed.data[0].headline, (await client('/api/watchmakers?country=JP')).data.length], [200, 1, 'By hand', 0]);
@@ -281,8 +292,8 @@ test('a commission needs a name of its own, and countries where somebody can ans
   assert.equal(market.createCommission(w.db, w.client, { title: 'Lagoon at Noon', design: {} }).title, 'Lagoon at Noon');
   // The only verified watchmakers are in Switzerland: Japan alone is refused unless the client chooses to wait.
   assert.equal(status(() => market.createCommission(w.db, w.client, { title: 'Second', design: {}, offersFrom: ['JP'] })), 409);
-  assert.deepEqual(market.createCommission(w.db, w.client, { title: 'Second', design: {}, offersFrom: ['JP', 'CH'] }).offersFrom, ['JP', 'CH']);
-  assert.deepEqual(market.createCommission(w.db, w.client, { title: 'Third', design: {}, offersFrom: ['JP'], wait: true }).offersFrom, ['JP']);
+  assert.deepEqual(market.createCommission(w.db, w.client, { title: 'Second', design: { caseDiameter: 38 }, offersFrom: ['JP', 'CH'] }).offersFrom, ['JP', 'CH']);
+  assert.deepEqual(market.createCommission(w.db, w.client, { title: 'Third', design: { caseDiameter: 37 }, offersFrom: ['JP'], wait: true }).offersFrom, ['JP']);
 });
 
 test('a client can ask one watchmaker by name: they see the request whatever countries were chosen', () => {
@@ -322,4 +333,46 @@ test('demo: the example watchmakers send sample offers and do their steps, so on
   assert.equal(demoMakersAct(w.db, market, later), true);
   assert.deepEqual([order().step, order().next.actor], ['drawing_ok', 'client']);
   assert.equal(demoMakersAct(w.db, market, later + DEMO_WAIT * 2), false, 'it waits for the client');
+});
+
+// ---------- the page is about the person and the workshop ----------
+test('a page without a portrait is never complete, however much else it has', () => {
+  const w = world();
+  const save = (page) => market.savePage(w.db, w.maker, { page });
+  const rest = { cover: w.photo(w.maker), bench: [{ id: w.photo(w.maker), caption: 'Lathe' }], story: STORY, headline: 'By hand', city: 'Bienne', training: [{ text: 'School', years: '1998–2002' }],
+    techniques: ['Guilloché'], how: 'We talk first.', languages: ['French'], leadMin: 10, priceMin: 4000 };
+  const without = save(rest);
+  assert.deepEqual([without.complete, without.percent < 100, without.missing.some((m) => /portrait/.test(m))], [false, true, true]);
+  assert.match(without.prompts[0], /portrait/);
+  assert.equal(status(() => market.savePage(w.db, w.maker, { page: rest, publish: true })), 400);
+  const withPortrait = save({ ...rest, portrait: w.photo(w.maker) });
+  assert.deepEqual([withPortrait.complete, withPortrait.percent, withPortrait.missing], [true, 100, []], 'past work is optional and not counted');
+});
+
+test('the public page leads with the person, then the story, the workshop and experience; past work is near the end', async () => {
+  const source = await readFile(new URL('../public/js/ui/makerpage.js', import.meta.url), 'utf8');
+  const order = /export const PAGE_ORDER = \[([^\]]+)\]/.exec(source)[1].replace(/['\s]/g, '').split(',');
+  assert.deepEqual(order, ['hero', 'trait', 'story', 'workshop', 'how', 'experience', 'work', 'reviews']);
+  // The hero is the portrait and the person's name; the workshop photo and past work are never drawn there.
+  const hero = source.slice(source.indexOf('hero: el('), source.indexOf('trait: el('));
+  assert.match(hero, /portrait\(m, p\.portrait/);
+  assert.match(hero, /el\('h2', \{\}, m\.name\)/);
+  assert.doesNotMatch(hero, /p\.cover|p\.work/);
+});
+
+test('a directory card shows the portrait and one line of the story, never a watch', async () => {
+  const w = world();
+  const portrait = w.photo(w.maker), piece = w.photo(w.maker);
+  market.savePage(w.db, w.maker, { page: { portrait, cover: w.photo(w.maker), story: STORY, work: [{ id: piece, title: 'First' }] }, publish: true });
+  const [card] = market.listMakers(w.db, w.client);
+  assert.equal(card.portrait.id, portrait);
+  assert.notEqual(card.cover?.id, piece);
+  assert.equal(card.line, 'I learned at my grandfather’s bench and trained for four years before working on complications for a decade.');
+  // Without a workshop photo the card never falls back to a picture of past work.
+  w.maker.page.cover = null;
+  assert.equal(market.listMakers(w.db, w.client)[0].cover, null);
+  const source = await readFile(new URL('../public/js/ui/makerpage.js', import.meta.url), 'utf8');
+  const cardCode = source.slice(source.indexOf("class: 'mp-card'"), source.indexOf('No watchmaker matches'));
+  assert.match(cardCode, /portrait\(m, m\.portrait/);
+  assert.doesNotMatch(cardCode, /m\.cover|renderTop/);
 });

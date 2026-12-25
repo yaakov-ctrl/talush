@@ -8,6 +8,7 @@ import { drawDesigns, drawWatch } from './ui/designs.js';
 import { drawCommissions, drawOrder } from './ui/orders.js';
 import { drawMakerWelcome, drawDashboard, drawOpen, drawOrders, drawMoney, drawJob, drawWorkshop } from './ui/maker.js';
 import { drawOwner, drawCase } from './ui/owner.js';
+import { drawPiece, drawMyGallery } from './ui/makergallery.js'; // maker gallery: watchmakers' own designs
 import { drawPageBuilder, drawMakerPage, drawDirectory } from './ui/makerpage.js';
 import { leavingVersions } from './ui/catalogue.js';
 
@@ -17,6 +18,7 @@ const PAGES = {
   inspiration: { draw: drawInspiration },
   signin: { draw: (ctx) => drawAuth(ctx, 'signin') },
   join: { draw: (ctx) => drawAuth(ctx, 'join') },
+  reset: { draw: (ctx) => drawAuth(ctx, 'reset') },
   designs: { role: 'client', draw: drawDesigns },
   watch: { role: 'client', draw: drawWatch },
   commissions: { role: 'client', draw: drawCommissions },
@@ -30,10 +32,13 @@ const PAGES = {
   mypage: { role: 'maker', draw: drawPageBuilder },
   watchmakers: { role: 'client', draw: drawDirectory },
   maker: { draw: drawMakerPage },
+  piece: { draw: drawPiece }, // maker gallery: one watchmaker's design, open to everybody
+  mygallery: { role: 'maker', draw: drawMyGallery }, // maker gallery: the watchmaker's own list
   owner: { role: 'owner', draw: drawOwner },
   case: { role: 'owner', draw: drawCase },
 };
-const PARENT = { watch: 'designs', order: 'commissions', job: 'orders', join: 'signin', case: 'owner', mypage: 'makers' };
+const ALIAS = { gallery: 'inspiration', login: 'signin', signup: 'join', register: 'join', 'my-designs': 'designs', mydesigns: 'designs', finalise: 'dossier', finalize: 'dossier', orders: 'orders', account: 'signin', forgot: 'reset' };
+const PARENT = { piece: 'inspiration', mygallery: 'makers', watch: 'designs', order: 'commissions', job: 'orders', join: 'signin', reset: 'signin', case: 'owner', mypage: 'makers' };
 
 let visit = 0, leaving = [], synced = null;
 
@@ -129,8 +134,9 @@ function go(hash) { if (location.hash === `#${hash}`) route(); else location.has
 async function route() {
   const mine = ++visit;
   leaving.splice(0).forEach((stop) => stop());
-  const name = location.hash.slice(1);
-  if (name === 'signatures') return;
+  const asked = location.hash.slice(1);
+  if (asked === 'signatures') return;
+  const name = ALIAS[asked] ?? asked; // other words people type or link to for the same page
   const view = name === 'studio' || Object.hasOwn(PAGES, name) ? name : 'home';
   $('view-home').hidden = view !== 'home';
   $('view-studio').hidden = view !== 'studio';
@@ -157,7 +163,7 @@ async function route() {
   if (page.role && session.user?.role !== page.role) {
     const maker = page.role === 'maker', kind = page.role === 'owner' ? 'Trait’s own' : maker ? 'watchmaker' : 'client';
     root.replaceChildren(el('div', { class: 'state state--gate' },
-      el('h2', {}, maker ? 'For watchmakers' : 'Your account'),
+      el('h1', { class: 'page-title' }, maker ? 'For watchmakers' : 'Your account'),
       el('p', {}, session.user ? `This page is for ${kind} accounts. Sign out to switch.` : page.role === 'owner' ? 'Sign in with Trait’s own account to continue.' : `Sign in as a ${kind} to continue.`),
       session.user ? el('button', { type: 'button', class: 'btn small', onclick: signOut }, 'Sign out')
         : el('button', { type: 'button', class: 'btn primary', onclick: () => signIn(view, page.role) }, 'Sign in')));

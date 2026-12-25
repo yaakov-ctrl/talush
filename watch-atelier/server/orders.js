@@ -14,6 +14,7 @@ const WEBHOOK_BODY = 256_000;
 
 // What each event would say in an e-mail. Words typed by people are never put in a subject.
 const SUBJECTS = {
+  'offer.declined': 'The client declined your offer', 'offer.withdrawn': 'A watchmaker withdrew their offer',
   'offer.sent': 'A watchmaker sent you an offer', 'offer.revised': 'A watchmaker revised their offer', 'offer.accepted': 'Your offer was accepted',
   'step.current': 'Your order is waiting for you', 'step.approved': 'The client approved your work', 'step.change_asked': 'The client asked for a change',
   'step.late': 'A step on an order is late', 'money.paid': 'A payment was received and is held', 'money.released': 'A payment was released to you',
@@ -180,7 +181,7 @@ export function createOrders({ db, save, dataDir, payments, limiter, limits, own
   /**
    * @returns {Promise<boolean>} true when the request was one of ours and has been answered
    */
-  async function handle({ req, path, m, user, send, body, change }) {
+  async function handle({ req, res, path, m, user, send, body, change }) {
     let match;
     if (path === '/api/owner' && m === 'GET') return send(200, market.ownerOverview(db, user)), true;
     if ((match = path.match(/^\/api\/owner\/orders\/([\w-]+)$/)) && m === 'GET') return send(200, market.ownerOrder(db, user, match[1])), true;
@@ -189,12 +190,30 @@ export function createOrders({ db, save, dataDir, payments, limiter, limits, own
     if ((match = path.match(/^\/api\/owner\/makers\/([\w-]+)\/verify$/)) && m === 'POST') {
       if (user?.role !== 'owner') throw new MarketError(user ? 403 : 401, user ? 'Only Trait can do this' : 'Please sign in');
       const maker = db.users.find((u) => u.id === match[1] && u.role === 'maker' && u.email) ?? (() => { throw new MarketError(404, 'Watchmaker not found'); })();
-      const approve = (await body()).approve !== false;
+      // The checklist (approve) or the reason (turn down, suspend) is recorded first; without it nothing changes.
+      const { approve, state } = market.reviewMaker(db, user, maker.id, await body());
       await save(); // the approval is read from the data file
       await verifyMaker(dataDir, maker.email, approve);
       await syncVerified();
-      await append(AUDIT_FILE, [{ at: new Date().toISOString(), type: approve ? 'maker.verified' : 'maker.unverified', order: null, by: user.id, role: 'owner', data: { maker: maker.id } }]);
+      await after();
+      await append(AUDIT_FILE, [{ at: new Date().toISOString(), type: approve ? 'maker.verified' : 'maker.unverified', order: null, by: user.id, role: 'owner', data: { maker: maker.id, state } }]);
       return send(200, market.ownerOverview(db, user)), true;
+    }
+    // ---- the gallery of watchmakers' own designs. Reading it needs no session; everything else checks who asks.
+    if (path === '/api/gallery' && m === 'GET') return send(200, market.publicGallery(db)), true;
+    if ((match = path.match(/^\/api\/gallery\/([\w-]+)$/)) && m === 'GET') return send(200, market.galleryPiece(db, match[1])), true;
+    if (path === '/api/profile/gallery' && m === 'GET') return send(200, market.myGallery(db, user ?? (() => { throw new MarketError(401, 'Please sign in'); })())), true;
+    if (path === '/api/profile/gallery' && m === 'POST') return await change(201, market.saveGalleryPiece, await body()), true;
+    if ((match = path.match(/^\/api\/profile\/gallery\/([\w-]+)\/(publish|unpublish|remove)$/)) && m === 'POST') return await change(200, market.setGalleryPiece, match[1], match[2]), true;
+    if (path === '/api/owner/gallery' && m === 'GET') return send(200, market.ownerGallery(db, user ?? (() => { throw new MarketError(401, 'Please sign in'); })())), true;
+    if ((match = path.match(/^\/api\/owner\/gallery\/([\w-]+)\/review$/)) && m === 'POST') return await change(200, market.reviewGalleryPiece, match[1], await body()), true;
+    // A receipt (client) and a payout statement (watchmaker): JSON for the page, or the file itself with ?as=file.
+    if ((match = path.match(/^\/api\/orders\/([\w-]+)\/(?:receipt\/([\w-]+)|statement)$/)) && m === 'GET') {
+      const doc = match[2] ? market.receipt(db, user, match[1], match[2]) : market.statement(db, user, match[1]);
+      if (new URL(req.url, 'http://localhost').searchParams.get('as') !== 'file') return send(200, doc), true;
+      res.writeHead(200, { 'content-type': 'text/plain; charset=utf-8', 'content-disposition': `attachment; filename="${doc.filename.replace(/[^\w.-]/g, '')}"`, 'cache-control': 'private, no-store', 'x-content-type-options': 'nosniff' });
+      res.end(doc.text);
+      return true;
     }
     if ((match = path.match(/^\/api\/orders\/([\w-]+)\/(step|review|deliver|pay|change|answer|cancel|dispute|read)$/)) && m === 'POST') {
       const [, id, action] = match;

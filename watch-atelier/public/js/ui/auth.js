@@ -76,7 +76,78 @@ function drawAccount(ctx, api) {
       u.email && el('p', { class: 'meta' }, `Signed in as ${u.email}. The address cannot be changed here.`),
       maker && el('p', { class: 'meta' }, api.mode === 'demo' ? 'Demo watchmaker: nobody is checked in the demo.' : u.verified ? 'Your workshop is verified.' : 'Your workshop is waiting to be verified by Trait.'),
       profileForm(u, () => ctx.go('signin'))),
+    api.passwords && passwordCard(api),
     el('button', { type: 'button', class: 'quiet', onclick: () => ctx.signOut() }, 'Sign out')));
+}
+
+/** A password field with a Show / Hide switch beside it. */
+function passwordField(name, label, attrs = {}) {
+  const field = el('input', { name, type: 'password', maxlength: 200, ...attrs });
+  const show = el('button', { type: 'button', class: 'quiet pass-show', 'aria-pressed': 'false', 'aria-label': `Show ${label.toLowerCase()}`, onclick: () => { const on = field.type === 'password'; field.type = on ? 'text' : 'password'; show.textContent = on ? 'Hide' : 'Show'; show.setAttribute('aria-pressed', String(on)); } }, 'Show');
+  return el('div', { class: 'wide pass-field' }, el('label', {}, el('span', { class: 'eyebrow' }, label), field), show);
+}
+/** Change the password while signed in. Every other device is signed out; this one stays in. */
+function passwordCard(api) {
+  const status = statusLine();
+  const submit = el('button', { class: 'btn wide' }, 'Change password');
+  const form = el('form', {
+    class: 'form password-form', onsubmit: (e) => {
+      e.preventDefault();
+      const data = Object.fromEntries(new FormData(form));
+      busyWhile(submit, status, async () => {
+        if (data.next.length < 8) throw new Error('The new password needs 8 characters or more.');
+        session.user = await api.changePassword(data.current, data.next);
+        form.reset();
+        status.textContent = 'Password changed. Other devices were signed out.';
+      });
+    },
+  },
+  passwordField('current', 'Current password', { autocomplete: 'current-password' }),
+  passwordField('next', 'New password, 8 characters or more', { required: true, minlength: 8, autocomplete: 'new-password' }),
+  submit, status);
+  return el('section', { class: 'profile-card' }, el('h3', {}, 'Password'),
+    el('p', { class: 'meta' }, 'If you only ever signed in with Google, leave the current password empty to set one.'), form);
+}
+
+/** "Forgot password": ask for the link, or (arriving from the link) choose the new password. */
+function drawReset(ctx, api, arrive) {
+  const token = new URLSearchParams(location.search).get('reset');
+  const status = statusLine();
+  const back = el('p', { class: 'auth-switch' }, el('a', { class: 'quiet', href: '#signin' }, '← Back to sign in'));
+  if (!api.passwords) { // the demo keeps no passwords
+    ctx.root.replaceChildren(el('div', { class: 'auth auth--reset' }, pageHead('', 'No password to reset'), el('p', { class: 'sub' }, 'The demo asks for a name only: no password is kept.'), back));
+    return;
+  }
+  if (token) {
+    const submit = el('button', { class: 'btn primary wide' }, 'Save the new password and sign in');
+    const form = el('form', {
+      class: 'form auth-form', onsubmit: (e) => {
+        e.preventDefault();
+        const password = new FormData(form).get('password');
+        busyWhile(submit, status, async () => {
+          await api.resetPassword(token, password);
+          history.replaceState(null, '', `${location.pathname}${location.hash}`); // the link works once: it leaves the address bar
+          await arrive();
+        });
+      },
+    }, passwordField('password', 'New password, 8 characters or more', { required: true, minlength: 8, autocomplete: 'new-password' }), submit, status);
+    ctx.root.replaceChildren(el('div', { class: 'auth auth--reset' }, pageHead('', 'Choose a new password', 'After this you are signed in, and every other device is signed out.'), form,
+      el('p', { class: 'auth-switch' }, el('a', { class: 'quiet', href: '#reset', onclick: () => history.replaceState(null, '', `${location.pathname}#reset`) }, 'Ask for a new link'))));
+    form.querySelector('input').focus();
+    return;
+  }
+  const email = el('input', { name: 'email', type: 'email', required: true, maxlength: 120, autocomplete: 'email' });
+  const submit = el('button', { class: 'btn primary wide' }, 'Send me the link');
+  const form = el('form', {
+    class: 'form auth-form', onsubmit: (e) => {
+      e.preventDefault();
+      busyWhile(submit, status, async () => {
+        await api.forgotPassword(email.value.trim());
+        form.replaceChildren(el('p', { class: 'reset-sent wide', role: 'status' }, el('b', {}, 'Check your email.'), ` If ${email.value.trim()} has an account, a link to choose a new password is on its way. It works once, for one hour.`));
+      });
+    },
+  }, el('label', { class: 'wide' }, el('span', { class: 'eyebrow' }, 'Email'), email), submit, status);
+  ctx.root.replaceChildren(el('div', { class: 'auth auth--reset' }, pageHead('', 'Forgot your password?', 'Type the email address of your account. We send a link to choose a new one.'), form, back));
 }
 
 export async function drawAuth(ctx, mode) {
@@ -84,6 +155,7 @@ export async function drawAuth(ctx, mode) {
   let api;
   try { api = await backend(); } catch (e) { if (ctx.alive()) ctx.root.replaceChildren(failure(e, () => location.reload())); return; }
   if (!ctx.alive()) return;
+  if (mode === 'reset' && (!session.user || new URLSearchParams(location.search).get('reset'))) return drawReset(ctx, api, async () => { session.user = await api.me(); afterSignIn.clear(); ctx.go(session.user?.role === 'maker' ? 'makers' : session.user?.role === 'owner' ? 'owner' : 'studio'); });
   if (session.user) return drawAccount(ctx, api);
 
   const demo = api.mode === 'demo';
@@ -270,6 +342,7 @@ export async function drawAuth(ctx, mode) {
       (demo || joining) && !saving && roleChips(),
       !demo && joining && role === 'maker' && el('p', { class: 'meta auth-verify' }, 'Trait approves each watchmaker account by hand before it can see commissions or send offers.'),
       form,
+      !demo && !joining && el('p', { class: 'auth-forgot' }, el('a', { class: 'quiet', href: '#reset' }, 'Forgot password?')),
       !demo && api.googleClientId && googleButton(),
       !demo && !api.googleClientId && el('p', { class: 'meta google-off' }, 'Sign-in with Google is not switched on for this site yet. Use your email and a password for now.'),
       // The demo has no real Trait account, so anyone may look at what the owner sees.

@@ -45,7 +45,7 @@ export function swatch({ color, name, on = false, disabled = false, title, oncli
 export const swatchRow = (label, swatches) => el('div', { class: 'swatch-row', role: 'group', 'aria-label': label }, el('span', { class: 'eyebrow' }, label), el('div', { class: 'swatches' }, swatches));
 
 /** One title per page, and one short line under it where a first-time visitor needs it. (The first argument was a label above the title; pages no longer carry one.) */
-export const pageHead = (_label, title, sub) => [el('h2', {}, title), sub && el('p', { class: 'sub' }, sub)];
+export const pageHead = (_label, title, sub) => [el('h1', { class: 'page-title' }, title), sub && el('p', { class: 'sub' }, sub)];
 
 export const statusLine = () => el('p', { class: 'form-status wide', role: 'status' });
 
