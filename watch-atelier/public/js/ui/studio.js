@@ -11,7 +11,7 @@ import { buildPrompt, readReply, sketch, alternatives, applyLocks, undoReply, up
 import { MOODS, INSPIRATION, inspirationDesign, filterInspiration } from '../inspiration.js';
 import { $, el, svg, storage, statusLine, busyWhile, pageHead } from './dom.js';
 import { makerGallery } from './makergallery.js'; // maker gallery hook
-import { session, ready, backend, signIn, selection } from './session.js';
+import { session, ready, backend, signIn, selection, designs } from './session.js';
 import { preparePhoto, isPhoto, toBlob, PHOTO_TYPES } from './photos.js';
 import { facts, checks } from './spec.js';
 import { photoPanel, downloadMenu } from './photoview.js'; // photo: the Photo tab and the Download menu
@@ -318,7 +318,7 @@ function askToSignIn(then = {}) {
 /** Right after sign-in: carry on with what the visitor had started, with their watch and their sentence as they left them. */
 function resumeAfterSignIn() {
   const then = storage.get(THEN, null);
-  if (!then || session.user?.role !== 'client') return;
+  if (!then || !designs(session.user)) return;
   storage.set(THEN, null);
   if (!(Date.now() - then.at < 30 * 60_000)) return; // an old intention is not acted on
   queueMicrotask(() => {
@@ -446,14 +446,14 @@ async function startCollection(version, name = version.name) {
 let keepError = ''; // why the last automatic save failed, shown under the watch's name until one succeeds
 let justSaved = null; // [version id, what to say]: the Save button's answer, shown once under the name
 export function autoSave(version) {
-  if (session.user?.role !== 'client') return;
+  if (!designs(session.user)) return;
   saveDesign(version).then(() => { keepError = ''; }, (e) => { keepError = e.message || 'the catalogue could not be reached'; console.error('Not saved yet:', e.message); }).then(drawKept); // My designs tries again too
 }
 /** One quiet line under the watch's name: where this watch is kept. Everything is kept by itself; the line says so. */
 function keptLine(version) {
   const line = (...parts) => el('p', { class: 'kept-line', id: 'kept-line', role: 'status' }, parts);
   const role = session.user?.role;
-  if (role && role !== 'client') return null;
+  if (role && !designs(session.user)) return null;
   if (!role) return line(mustSignIn() ? 'Sign in to change or keep it.' : 'Only in this browser until you sign in.');
   const card = el('a', { href: '#watch', title: 'Open this watch in My designs, with every version of it', onclick: () => selection.set({ watch: version.watch }) }, 'My designs');
   if (justSaved?.[0] === version.id && isSaved(version)) return line(el('b', {}, justSaved[1]), ' in ', card, '.');
@@ -492,7 +492,7 @@ export async function syncDesigns() {
  * Signed out, it leads to one screen that creates an account or signs in, and comes back here.
  */
 export function saveButton(version, returnTo) {
-  if (session.user && session.user.role !== 'client') return null;
+  if (session.user && !designs(session.user)) return null;
   const row = el('div', { class: 'save-row' });
   const words = session.user ? 'Save to My designs' : 'Sign in to save';
   let pop = null;
@@ -1231,7 +1231,7 @@ function piece() {
         download,
         el('button', { type: 'button', class: 'btn small', id: 'undo', disabled: !canUndo, title: canUndo ? 'Bring back the watch you had before' : 'Nothing to undo yet', onclick: () => { if (undo()) { save(); drawStudio(); } } }, 'Undo'),
         saveButton(version, 'studio'),
-        headMore(!session.user, !session.user || session.user.role === 'client'),
+        headMore(!session.user, !session.user || designs(session.user)),
         el('a', { class: 'btn small primary', href: '#dossier', title: 'See the full specification and invite watchmakers to quote' }, 'Finalise'))),
     el('div', { class: 'workbench' }, watchView(d), ideasColumn()),
     el('div', { class: 'below' },

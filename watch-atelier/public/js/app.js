@@ -1,6 +1,6 @@
 // Routing and role-aware navigation. Each flow lives in ./ui/.
 import { $, el, storage, loading } from './ui/dom.js';
-import { session, ready, refreshUser, selection, signIn, afterSignIn, backend } from './ui/session.js';
+import { session, ready, refreshUser, selection, signIn, afterSignIn, backend, designs } from './ui/session.js';
 import { initStudio, drawStudio, drawInspiration, leaveStudio, forgetPhotos, forgetIntent, resetJourney, syncDesigns, journey, save } from './ui/studio.js';
 import { drawDossier } from './ui/dossier.js';
 import { drawAuth } from './ui/auth.js';
@@ -45,7 +45,7 @@ let visit = 0, leaving = [], synced = null;
 /** A client's designs made before signing in join their catalogue as soon as they are signed in, without pressing save. */
 function syncOnce() {
   const user = session.user;
-  if (user?.role !== 'client' || synced === user.id) return;
+  if (!designs(user) || synced === user.id) return;
   synced = user.id;
   syncDesigns().catch((e) => { synced = null; console.error('Not saved yet:', e.message); });
 }
@@ -54,7 +54,7 @@ function drawNav(view) {
   const user = session.user;
   const links = user?.role === 'maker'
     ? [['makers', 'Workshop'], ['requests', 'Requests'], ['orders', 'Orders'], ['money', 'Money']]
-    : user?.role === 'owner' ? [['owner', 'Owner']]
+    : user?.role === 'owner' ? [['owner', 'Owner'], ['studio', 'Studio'], ['inspiration', 'Gallery'], ['designs', 'My designs']]
     : user ? [['studio', 'Studio'], ['inspiration', 'Gallery'], ['designs', 'My designs'], ['commissions', 'Commissions'], ['watchmakers', 'Watchmakers']]
       : [['studio', 'Studio'], ['inspiration', 'Gallery'], ['signin', 'Sign in']];
   $('nav').replaceChildren(...links.map(([hash, label]) => el('a', { href: `#${hash}`, class: hash === 'signin' ? 'nav-cta' : false, ...(hash === 'signin' && { onclick: () => afterSignIn.clear() }), 'aria-current': (PARENT[view] ?? view) === hash ? 'page' : false }, label)),
@@ -161,7 +161,8 @@ async function route() {
 
   const ctx = { root, go, signOut, alive: () => mine === visit, onLeave: (stop) => leaving.push(stop) };
   const page = PAGES[view];
-  if (page.role && session.user?.role !== page.role) {
+  const ownerToo = (view === 'designs' || view === 'watch') && session.user?.role === 'owner'; // Trait's own account keeps a catalogue too
+  if (page.role && session.user?.role !== page.role && !ownerToo) {
     const maker = page.role === 'maker', kind = page.role === 'owner' ? 'Trait’s own' : maker ? 'watchmaker' : 'client';
     root.replaceChildren(el('div', { class: 'state state--gate' },
       el('h1', { class: 'page-title' }, maker ? 'For watchmakers' : 'Your account'),

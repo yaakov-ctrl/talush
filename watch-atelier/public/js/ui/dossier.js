@@ -4,7 +4,7 @@ import { normalize, validate, OTHER_HOUSES } from '../engine.js';
 import { renderTop } from '../render.js';
 import { productionRoute } from '../designer.js';
 import { el, svg, empty, statusLine, busyWhile } from './dom.js';
-import { session, backend, selection, signIn } from './session.js';
+import { session, backend, selection, signIn, designs } from './session.js';
 import { specList, checks, referenceFigure, sectionView, techSheet } from './spec.js';
 import { journey, save, currentVersion, autoSave } from './studio.js';
 import { preparePhoto } from './photos.js';
@@ -136,8 +136,8 @@ export function drawDossier(ctx) {
   status);
 
   // The catalogue keeps this design by itself: there is no save button to press.
-  if (session.user?.role === 'client') autoSave(version);
-  const kept = session.user?.role === 'client' ? el('a', { class: 'save-done', href: '#designs' }, '✓ Kept in My designs')
+  if (designs(session.user)) autoSave(version);
+  const kept = designs(session.user) ? el('a', { class: 'save-done', href: '#designs' }, '✓ Kept in My designs')
     : !session.user ? el('p', { class: 'meta kept-note' }, 'Sign in and this design joins your own catalogue.') : '';
 
   const drawing = () => svg(renderTop(d), 'portrait');

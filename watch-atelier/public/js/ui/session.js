@@ -36,6 +36,8 @@ export const selection = {
 };
 
 /** Ask for a sign-in and come back to `returnTo` afterwards. */
+/** Who designs watches and keeps a catalogue: clients, and Trait's own account. */
+export const designs = (user) => user?.role === 'client' || user?.role === 'owner';
 export function signIn(returnTo, role = 'client', mode = 'signin') {
   storage.set('atelier.after', { returnTo, role });
   location.hash = mode;
