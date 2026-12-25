@@ -2,6 +2,7 @@
 // The browser draws our own technical render to PNG and sends it as the structural reference.
 import { normalize } from '../engine.js';
 import { renderTop } from '../render.js';
+import { inlineUserText } from '../personalart.js';
 import { el, statusLine } from './dom.js';
 import { session, backend, signIn } from './session.js';
 import { zoomView, zoomState } from './zoom.js';
@@ -15,7 +16,7 @@ const zooms = new Map(); // how far in the client is, per picture
 
 /** The front technical drawing as a PNG data URL, 2:3 like the picture asked for. */
 export async function drawingPng(design) {
-  const markup = renderTop(design).replace('<svg ', '<svg width="800" height="1239" ');
+  const markup = inlineUserText(renderTop(design)).replace('<svg ', '<svg width="800" height="1239" ');
   const url = URL.createObjectURL(new Blob([markup], { type: 'image/svg+xml' }));
   try {
     const image = new Image();

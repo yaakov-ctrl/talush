@@ -171,3 +171,139 @@ export const PRESETS = {
   chrono: { label: 'The Paddock', line: 'Column-wheel racing chronograph', patch: { purpose: 'chrono', caliber: 'seagull-st1901', caseDiameter: 40, waterResistance: 50, caseback: 'display', crown: 'push-pull', crystal: 'sapphire', crystalShape: 'domed', bezel: 'tachymeter', bezelColor: 'black', gem: 'none', dialColor: '#f3efe4', dialFinish: 'matte', markers: 'batons', lume: 'c3', dateWindow: false, handStyle: 'baton', handColor: 'black', strap: 'calf', strapColor: '#1b1b1d', lugWidth: 20, caseMaterial: 'steel-316l', coating: 'none' } },
   salon: { label: 'The Arcade', line: 'Art-deco rectangle, hand-wound', patch: { purpose: 'dress', caseShape: 'rectangular', caliber: 'peseux-7001', caseDiameter: 30, waterResistance: 30, caseback: 'display', crown: 'push-pull', crystal: 'sapphire', crystalShape: 'domed', bezel: 'smooth', bezelColor: 'metal', gem: 'none', dialColor: '#e8dcc0', dialFinish: 'guilloche', markers: 'roman', lume: 'none', dateWindow: false, handStyle: 'leaf', handColor: 'blued', strap: 'alligator', strapColor: '#3a2416', lugWidth: 20, caseMaterial: 'gold-yellow', coating: 'none', caseFinish: 'polished' } },
 };
+
+// ---------- personalisation (begin): the client's own words and marks on the back, the side and the dial ----------
+// A symbol is drawn in a square from -1 to 1 (y down): `d` is filled (even-odd), `s` is stroked `w` wide with round ends.
+const starPath = [...Array(10)].map((_, i) => { const r = i % 2 ? 0.42 : 1, t = (i * Math.PI) / 5; return `${i ? 'L' : 'M'}${(r * Math.sin(t)).toFixed(3)} ${(-r * Math.cos(t)).toFixed(3)}`; }).join('') + 'Z';
+const dot = (x, y, r) => `M${x - r} ${y}a${r} ${r} 0 1 0 ${2 * r} 0a${r} ${r} 0 1 0 ${-2 * r} 0Z`;
+export const SYMBOLS = {
+  star: { name: 'Star', d: starPath },
+  heart: { name: 'Heart', d: 'M0 .95C-.55 .5-1 .1-1-.35C-1-.72-.72-.95-.45-.95C-.25-.95-.08-.82 0-.62C.08-.82 .25-.95 .45-.95C.72-.95 1-.72 1-.35C1 .1 .55 .5 0 .95Z' },
+  anchor: { name: 'Anchor', d: 'M-.95 .1L-.5 .22L-.78 .55ZM.95 .1L.5 .22L.78 .55Z', s: `M0-.5V.88M-.36-.22H.36M-.72 .3Q-.62 .86 0 .88Q.62 .86 .72 .3${dot(0, -0.72, 0.2)}`, w: 0.15 },
+  crown: { name: 'Crown', d: `M-.82 .42L-.98-.3L-.46 .05L0-.62L.46 .05L.98-.3L.82 .42ZM-.82 .56H.82V.8H-.82Z${dot(-0.98, -0.46, 0.11)}${dot(0, -0.8, 0.12)}${dot(0.98, -0.46, 0.11)}` },
+  circle: { name: 'Initials in a circle', s: dot(0, 0, 0.92), w: 0.1 },
+  starofdavid: { name: 'Star of David', s: 'M0-.96L.83 .48H-.83ZM0 .96L.83-.48H-.83Z', w: 0.12 },
+  cross: { name: 'Cross', d: 'M-.15-1H.15V-.42H.62V-.12H.15V1H-.15V-.12H-.62V-.42H-.15Z' },
+  crescent: { name: 'Crescent', d: 'M.423-.906A1 1 0 1 0 .423 .906A.93 .93 0 1 1 .423-.906Z' },
+  hamsa: { name: 'Hamsa', d: `M-.46-.2H.46V.4Q.46 .92 0 .96Q-.46 .92-.46 .4Z${dot(0, 0.36, 0.14)}`, s: 'M-.31-.3V-.72M0-.3V-.9M.31-.3V-.72M-.5 .3Q-.9 .2-.82-.22M.5 .3Q.9 .2 .82-.22', w: 0.24 },
+  infinity: { name: 'Infinity', s: 'M0 0C.3-.5 1-.5 1 0C1 .5 .3 .5 0 0C-.3-.5-1-.5-1 0C-1 .5-.3 .5 0 0', w: 0.16 },
+};
+/** A logo is stored with the design as a small PNG data URL: at most this many characters, at most 256 px a side. */
+export const MARK_IMAGE_MAX = 24000;
+export const MARKS_MAX = 6;
+export const TEXT_LIMITS = { engraving: 40, engraving2: 40, engraving3: 40, mark: 20 };
+/** The choices inside one mark (a letter, a word, a symbol or the client's logo, placed somewhere on the watch). */
+export const MARK_OPTIONS = {
+  kind: { text: 'Letters or a word', symbol: 'Symbol', logo: 'Your own logo' },
+  symbol: Object.fromEntries(Object.entries(SYMBOLS).map(([k, v]) => [k, v.name])),
+  place: { auto: 'Best place', dial12: 'Dial, under 12', dial6: 'Dial, above 6', dialCentre: 'Dial, centre line', bridge: 'On a bridge', plaque: 'On a small plaque', ring: 'Chapter ring, at 12', bezel: 'Bezel, at 6', flank: 'Side of the case', crown: 'End of the crown', back: 'Back of the watch', rotor: 'On the rotor' },
+  font: { block: 'Block capitals', serif: 'Serif', script: 'Script (drawn as italic serif)' },
+  technique: { printed: 'Printed', applied: 'Applied metal', engraved: 'Engraved' },
+  size: { small: 'Small', medium: 'Medium', bold: 'Bold' },
+  color: { auto: 'Matched to the watch', silver: 'Silver', gilt: 'Gilt', black: 'Black', white: 'White', blue: 'Blue' },
+};
+Object.assign(OPTIONS, {
+  engravingFont: { ...MARK_OPTIONS.font }, engravingLayout: { straight: 'Straight lines', arc: 'Around the edge' },
+});
+// `marks` is a list of up to MARKS_MAX marks, kept as JSON text so that every design value stays a plain value; `markImage` is the client's one logo.
+Object.assign(DEFAULT_DESIGN, { engraving2: '', engraving3: '', engravingFont: 'serif', engravingLayout: 'straight', marks: '', markImage: '' });
+// ---------- personalisation (end) ----------
+
+// ---------- everything buyers ask for (begin): the choices knowhow.js listed as missing, as real catalogue values ----------
+// Every default below is what the watch was before the field existed, so a design saved earlier loads unchanged.
+Object.assign(CALIBERS, {
+  'sellita-sw280-1': cal({ name: 'Sellita SW280-1 (moon phase)', type: 'automatic', movementD: 25.6, casingD: 25.6, height: 5.4, jewels: 26, vph: 28800, reserve: 41, hands: '1.50 / 0.90 / 0.25', handStack: 2.0, complications: ['date', 'moonphase'], datePos: 3, moon: 6, note: 'Swiss automatic with a moon phase at 6' }),
+  'miyota-9130': cal({ name: 'Miyota 9130 (power reserve)', type: 'automatic', movementD: 26, casingD: 26, height: 5.52, jewels: 26, vph: 28800, reserve: 40, hands: '1.50 / 1.00 / 0.17', handStack: 2.1, complications: ['date', 'powerreserve'], datePos: 3, gauge: 12, note: 'High-beat automatic with a power-reserve gauge at 12' }),
+  'sellita-sw500-1': cal({ name: 'Sellita SW500-1 (automatic chronograph)', type: 'automatic', movementD: 30, casingD: 30, height: 7.9, jewels: 25, vph: 28800, reserve: 62, hands: 'per Sellita drawing', handStack: 2.6, complications: ['date', 'chrono'], datePos: 3, subdials: [6, 9, 12], note: 'Swiss self-winding chronograph, three counters' }),
+  'epson-vs42': cal({ name: 'Epson VS42 (solar)', type: 'solar', movementD: 24, casingD: 24.6, height: 3.6, jewels: 2, vph: null, reserve: null, hands: 'per Epson drawing', handStack: 1.5, complications: ['date'], datePos: 3, lowTorque: true, note: 'Light-powered quartz: a cell under the dial charges it, about six months of running in the dark' }),
+});
+for (const [id, [origin, cost, upkeep]] of Object.entries({
+  'sellita-sw280-1': ['Switzerland', [550, 1200], SWISS], 'miyota-9130': ['Japan', [200, 450], JAPAN],
+  'sellita-sw500-1': ['Switzerland', [900, 1900], `${SWISS} A chronograph has about twice the parts, so its service costs roughly double.`],
+  'epson-vs42': ['Japan', [40, 130], 'A few seconds a month, with no battery to change; the storage cell lasts ten years or more and is then replaced like a battery.'],
+})) Object.assign(CALIBERS[id], { origin, cost, upkeep });
+// Calibre facts buyers check: do the seconds stop when the crown is pulled (hack), and can a self-winding one be wound by the crown.
+const NO_HACK = ['miyota-8215', 'eta-6497-1', 'peseux-7001', 'seagull-st1901', 'seagull-st3600'];
+for (const [id, c] of Object.entries(CALIBERS)) Object.assign(c, { hack: !NO_HACK.includes(id), handWind: c.type === 'automatic' || c.type === 'manual' });
+
+Object.assign(CASE_MATERIALS, {
+  'gold-14k': { name: '14K yellow gold', density: 13.1, color: '#d6b970', metal: true, precious: true },
+  'steel-hardened': { name: 'Surface-hardened 316L steel', density: 8.0, color: '#c3c5c9', coatable: true, metal: true, hardened: true },
+});
+GEMS.emerald = { name: 'Emerald', color: '#1f9d63' };
+
+Object.assign(OPTIONS.coating, { 'pvd-rose': 'Rose-gold-tone PVD' });
+Object.assign(OPTIONS.dialFinish, { gradient: 'Gradient (fumé)' });
+Object.assign(OPTIONS.dialLayout, { sandwich: 'Sandwich (cut-out markers over a glowing plate)' });
+Object.assign(OPTIONS.lume, { cream: 'Vintage cream lume' });
+Object.assign(OPTIONS.handColor, { 'blue-painted': 'Blue lacquer' });
+Object.assign(OPTIONS.crownPosition, { 9: 'Crown at 9 (left side)' });
+Object.assign(OPTIONS.strap, { silicone: 'Silicone', canvas: 'Canvas (sailcloth)' });
+/** Where a part may be made. 'any' leaves it to the watchmaker, who states it in the offer. */
+export const PART_ORIGIN = { any: 'Wherever the watchmaker sources it', switzerland: 'Switzerland', germany: 'Germany', japan: 'Japan', asia: 'China or Hong Kong', europe: 'Elsewhere in Europe' };
+Object.assign(OPTIONS, {
+  // movement
+  accuracy: { delivered: 'As delivered', regulated: 'Regulated by your watchmaker', chronometer: 'Certified chronometer' },
+  movementDecor: { plain: 'Plain, as supplied', decorated: 'Decorated', 'custom-rotor': 'Decorated, with your own rotor' },
+  // case
+  hallmark: { maker: 'Maker’s fineness stamp', assay: 'Official assay-office hallmark' },
+  assembly: { any: 'Wherever the chosen watchmaker works', switzerland: 'Switzerland', germany: 'Germany', asia: 'China or Hong Kong' },
+  caseOrigin: { ...PART_ORIGIN }, dialOrigin: { ...PART_ORIGIN }, handsOrigin: { ...PART_ORIGIN }, strapOrigin: { ...PART_ORIGIN },
+  // bezel and stones
+  bezelInsert: { ceramic: 'Ceramic', aluminium: 'Anodised aluminium', sapphire: 'Sapphire', steel: 'Engraved steel' },
+  bezelClicks: { 120: '120 clicks', 60: '60 clicks' },
+  gemGrade: { good: 'Good (clean to the eye)', fine: 'Fine (F-G colour, VS clarity)', top: 'Top (D-F colour, VVS clarity)' },
+  gemCertificate: { none: 'Maker’s written statement', lab: 'Independent laboratory report' },
+  // dial
+  patternMake: { auto: 'As the finish level decides', stamped: 'Pressed', cnc: 'Machine-cut', hand: 'Hand-turned on a rose engine' },
+  datePosition: { 'at-3': 'Date at 3', 'at-430': 'Date between 4 and 5', 'at-6': 'Date at 6' },
+  dateDisc: { white: 'White date disc', black: 'Black date disc', matched: 'Date disc matched to the dial' },
+  // markers and hands
+  markerMake: { auto: 'Usual for the style', applied: 'Applied (raised metal)', printed: 'Printed' },
+  lumeGrade: { standard: 'Standard grade', strong: 'Extra-strong grade (X1)' },
+  lumeDial: { markers: 'Markers and hands only', full: 'Whole dial glows' },
+  handLume: { lumed: 'Hands glow with the markers', plain: 'Plain hands, no glow' },
+  // crown
+  crownGuards: { none: 'No crown guards', guards: 'Crown guards' },
+  // strap
+  clasp: { auto: 'Usual for the strap', pin: 'Pin buckle', folding: 'Folding clasp', butterfly: 'Butterfly clasp', micro: 'Folding clasp with micro-adjustment', dive: 'Folding clasp with wetsuit extension' },
+  braceletLinks: { solid: 'Solid links and end links', folded: 'Folded links, hollow end links' },
+  braceletFix: { pins: 'Pinned links', screws: 'Screwed links' },
+  braceletTaper: { none: 'Straight', taper: 'Tapers toward the clasp' },
+  strapBars: { standard: 'Standard spring bars', quick: 'Quick-release bars', drilled: 'Drilled lugs' },
+  leatherGrade: { 'full-grain': 'Full-grain leather', corrected: 'Corrected-grain leather' },
+  strapLining: { leather: 'Leather lining', rubberised: 'Sweat-proof rubberised lining' },
+  strapMake: { workshop: 'Machine-stitched', hand: 'Cut and saddle-stitched by hand' },
+});
+RANGES.thicknessTarget = [5, 25, 0.5]; // 0 means no target
+Object.assign(DEFAULT_DESIGN, {
+  accuracy: 'delivered', movementDecor: 'plain', hallmark: 'maker', assembly: 'any', caseOrigin: 'any', dialOrigin: 'any', handsOrigin: 'any', strapOrigin: 'any', thicknessTarget: 0,
+  bezelInsert: 'ceramic', bezelClicks: '120', gemGrade: 'fine', gemCertificate: 'none',
+  patternMake: 'auto', datePosition: 'at-3', dateDisc: 'white', markerMake: 'auto', lumeGrade: 'standard', lumeDial: 'markers', handLume: 'lumed',
+  crownGuards: 'none', clasp: 'auto', braceletLinks: 'solid', braceletFix: 'pins', braceletTaper: 'none', strapBars: 'standard', leatherGrade: 'full-grain', strapLining: 'leather', strapMake: 'workshop',
+});
+/** What 'auto' stands for, so a panel can show the real answer. */
+export const METAL_BANDS = ['bracelet', 'milanese'];
+export const LEATHERS = ['calf', 'alligator', 'cordovan', 'lizard', 'ostrich', 'suede'];
+export const claspOf = (d) => (d.clasp !== 'auto' ? d.clasp : METAL_BANDS.includes(d.strap) ? 'folding' : 'pin');
+export const markerMakeOf = (d) => (d.dialLayout === 'sandwich' ? 'cutout' : d.markerMake !== 'auto' ? d.markerMake : d.markers === 'arabic' ? 'printed' : 'applied');
+/** The hour the date window sits at, or null when there is none; 4.5 is between 4 and 5. */
+export const dateHour = (d) => (d.dateWindow && CALIBERS[d.caliber]?.datePos ? { 'at-3': 3, 'at-430': 4.5, 'at-6': 6 }[d.datePosition] ?? 3 : null);
+/** A battery or light runs it: no gear train to see, wind or regulate. */
+export const isElectric = (c) => c.type === 'quartz' || c.type === 'solar';
+// ---------- everything buyers ask for (end) ----------
+
+// ---------- knock-on effects (begin): the choices that settle where one part meets another (rules in consequences.js) ----------
+// Every default below is what the watch was before the field existed.
+// Any round calibre can be turned in its case when the dial is redrawn for it: what it drives moves with it, and the engine says where to.
+for (const c of Object.values(CALIBERS)) c.rotatable = true;
+Object.assign(OPTIONS.crownPosition, { 2: 'Crown at 2', 10: 'Crown at 10', 1.5: 'Crown at 1:30', 10.5: 'Crown at 10:30' });
+Object.assign(OPTIONS, {
+  /** How a crown at 12 lives with the strap. Read only when crownPosition is '12'; 'open' means nobody has decided yet, which cannot be built. */
+  crownTop: { open: 'Not decided yet', bullhead: 'Bullhead: longer upper lugs, strap bar beyond the crown', pocket: 'Pocket-watch style: bow and long wire loop', hooded: 'Hooded lugs with a window for the crown', recessed: 'Recessed crown, notched strap end' },
+  crownSize: { small: 'Small crown', regular: 'Regular crown', large: 'Large crown', oversize: 'Oversized crown' },
+  /** 'sideways': the dial and movement are turned a quarter, so the crown at the side sits above the 12. */
+  dialTurn: { upright: 'Upright dial', sideways: 'Sideways (driver’s) dial' },
+});
+Object.assign(DEFAULT_DESIGN, { crownTop: 'open', crownSize: 'regular', dialTurn: 'upright' });
+// ---------- knock-on effects (end) ----------

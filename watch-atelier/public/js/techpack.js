@@ -19,6 +19,9 @@
 // Stem thread references disagree between sellers, so no thread size is ever stated here.
 import { BEZELS, GEMS, OPTIONS, WR, PRESETS } from './catalog.js';
 import { normalize, derive, validate } from './engine.js';
+import { personalRows } from './personal.js';
+import { CALIBERS as _CAL, claspOf, markerMakeOf, dateHour, isElectric, METAL_BANDS, LEATHERS, PART_ORIGIN } from './catalog.js';
+import { movementWords, originLabel, originsOf, accuracyPromise, calibreFacts, buyerNotes, notShown, NOT_SHOWN, weightWords } from './guide.js';
 
 export const FROM_DRAWING = 'to be taken from the calibre\'s technical drawing';
 
@@ -34,7 +37,7 @@ const r2 = (n) => Math.round(n * 100) / 100;
 const lower = (s) => s.charAt(0).toLowerCase() + s.slice(1);
 const HOUR = (h) => `${h} o'clock (${(h % 12) * 30} deg)`;
 /** Hours the movement is turned in the case to bring the crown from 3 to each position. */
-const TURN = { 3: 0, 4: 1, 12: -3 };
+const TURN = { 3: 0, 4: 1, 12: -3, 9: 6 };
 /** Chapter ring width, proposed. An unmapped ring takes the full width. */
 const RING_WIDTH = { full: 2.6, slim: 1.4, arc: 2.6, none: 0 };
 /** Crown head size against the knurled crown, proposed: [extra diameter, extra length]. */
@@ -92,7 +95,9 @@ function geometry(design) {
     skeleton, turn, hasDateWindow,
     at12: d.crownPosition === '12',
     crownHour: at(3),
-    datePos: c.datePos ? at(c.datePos) : null,
+    // with the crown on the left the date keeps the place the client chose, on a disc printed for the turned movement
+    datePos: c.datePos ? (d.crownPosition === '9' ? dateHour(d) ?? c.datePos : at(dateHour(d) ?? c.datePos)) : null,
+    moonPos: c.moon && !skeleton ? at(c.moon) : null, gaugePos: c.gauge && !skeleton ? at(c.gauge) : null,
     subdials: c.subdials.map(at),
     heartPos: at(9),
     chapterW: skeleton ? (RING_WIDTH[d.chapterRing] ?? RING_WIDTH.full) : 0,
@@ -114,6 +119,7 @@ function hourPositions(g) {
   const set = new Set(g.subdials);
   if (g.hasDateWindow) set.add(g.datePos);
   if (g.openHeart) set.add(g.heartPos);
+  for (const pos of [g.moonPos, g.gaugePos]) if (pos) set.add(pos);
   // An upper-arc chapter ring runs from 9 through 12 to 3 (proposed).
   const inArc = (h) => !(g.skeleton && g.d.chapterRing === 'arc') || h >= 9 || h <= 3;
   return Array.from({ length: 12 }, (_, i) => (i === 0 ? 12 : i)).filter((h) => !set.has(h) && inArc(h));
@@ -252,6 +258,7 @@ const unwritten = (kind, value) => `No written process for ${kind} "${value}": a
 
 const DIALS = {
   matte: { material: 'Brass', process: 'Brass blank, surface preparation, matte lacquer or grained paint, cure, pad-print scale.' },
+  gradient: { material: 'Brass', process: 'Brass blank, fine sunburst or matte ground, colour sprayed light at the centre and shaded to near black at the edge (fumé), clear coat, pad-print.', qc: 'Shading even all round and centred on the centre hole; no spray rings.', risk: 'Sprayed gradients vary between batches: the client approves a sample dial.' },
   sunburst: { material: 'Brass', process: 'Brass blank, radial sunburst brushing from the centre, plate or translucent lacquer to colour, clear coat, pad-print.' },
   guilloche: { material: 'Brass or silver', process: 'Brass or silver blank, engine-turned pattern, translucent lacquer or plating to colour, pad-print on a smooth reserved band.', qc: 'Grooves crisp and evenly spaced, pattern centred on the centre hole under 10x.' },
   enamel: { material: 'Vitreous enamel on copper or precious metal', process: 'Copper or precious-metal blank, counter-enamel on the back, sifted vitreous enamel fired in several passes, flatten, final fire, fired or printed scale. Make at least one spare blank.', qc: 'No cracks, pits, bubbles or chips under 10x; dial flat.', risk: 'Enamel cracks if the dial or its feet are flexed.' },
@@ -282,6 +289,7 @@ const DIAL_ARTS = {
 const DIAL_LAYOUTS = {
   standard: '',
   sector: 'Sector layout: separate the central field, hour track and minute track with concentric and radial lines, each zone masked and finished in turn.',
+  sandwich: 'Sandwich dial: cut the markers through the upper plate, coat the lower plate fully with luminous material, then join the two plates concentric. The engine allows extra height.',
   layered: 'Multi-level dial: make the lower plate and the upper ring or plate separately, finish each, then join them concentric with pins or bonding. The engine allows 0.5 mm extra height.',
 };
 
@@ -356,6 +364,7 @@ const HAND_PROCESS = {
   black: 'Brass or steel blanks, black lacquer or black plating.',
   blued: 'Steel blanks, polished first, then heat-blued to one even colour as a matched set. Do not paint.',
   white: 'Brass blanks, white lacquer.',
+  'blue-painted': 'Brass or steel blanks, blue lacquer in one even flat tone. Not heat-blued: say so on the papers.',
 };
 const STRAP_PROCESS = {
   calf: 'Cut, skive, line and seal edges.',
@@ -366,6 +375,8 @@ const STRAP_PROCESS = {
   suede: 'Cut from suede with the nap running the same way on both pieces, line, finish edges and apply a water repellent suited to the leather.',
   rubber: 'Mould or cut-to-length FKM, de-flash, check for tear lines.',
   nato: 'Woven textile, heat-sealed ends and holes, fitted with keepers.',
+  silicone: 'Moulded silicone, de-flashed; check for tear lines at the holes and the bar tunnels.',
+  canvas: 'Woven canvas or sailcloth over a padded core, lined, edges stitched and sealed.',
   bracelet: 'Links and end links machined to the case, finished to match the case, deburred so no hair is caught.',
   milanese: 'Woven metal mesh, finished to match the case, end pieces welded or clamped.',
 };
@@ -432,6 +443,48 @@ const skeletonWork = (g) => {
   return `${entry(BRIDGE_STYLES, 'bridge style', d.bridgeStyle)} ${entry(BRIDGE_FINISHES, 'bridge finish', d.bridgeFinish)} ${entry(BRIDGE_COLORS, 'bridge colour', d.bridgeColor)} Mask jewel seats, pivot holes, threads and reference faces before plating.`;
 };
 
+// ---------- everything buyers ask for (begin): the watchmaker's wording for the newer choices ----------
+const CLASPS = { pin: 'Pin buckle', folding: 'Folding clasp with safety', butterfly: 'Butterfly clasp, two hinges, hidden when closed', micro: 'Folding clasp with tool-free fine adjustment', dive: 'Folding clasp with safety and a fold-out wetsuit extension' };
+/** How the strap or bracelet is built, for the bill of materials. */
+const strapBuild = (d) => (d.strap === 'bracelet' ? `, ${d.braceletLinks === 'folded' ? 'folded links' : 'solid links and solid end links'}, links held by ${d.braceletFix}, ${d.braceletTaper === 'taper' ? `tapering to ${d.lugWidth - 4} mm at the clasp` : 'same width to the clasp'}`
+  : LEATHER.includes(d.strap) ? `, ${lower(OPTIONS.leatherGrade[d.leatherGrade])}, ${lower(OPTIONS.strapLining[d.strapLining])}, ${lower(OPTIONS.strapMake[d.strapMake])}` : d.strap === 'canvas' && d.strapMake === 'hand' ? ', cut and sewn by hand' : '');
+const place = (v) => (v === 'any' ? 'watchmaker to state the country' : PART_ORIGIN[v]);
+/** Rows of the summary that state every newer choice, visible or not. A choice the client's drawing does not show yet says so. */
+function everythingRows(g, row) {
+  const { d, x, c } = g, rows = [], later = new Set(notShown(d).map((n) => n.field));
+  const tag = (field, text) => (later.has(field) ? `${text} (${NOT_SHOWN.toLowerCase()})` : text);
+  const scaled = ['dive', 'gmt', 'tachymeter'].includes(d.bezel);
+  rows.push(row('Movement in plain words', `${movementWords(d).plain}. ${calibreFacts(c).join(' ')}`, 'catalogue'));
+  rows.push(row('Accuracy', `${OPTIONS.accuracy[d.accuracy]}. ${accuracyPromise(d)}`, 'client'));
+  if (!isElectric(c)) rows.push(row('Movement decoration', tag('movementDecor', OPTIONS.movementDecor[d.movementDecor]), 'client'));
+  rows.push(row('Where it is made', `${originsOf(d).map((o) => `${o.part}: ${o.place ?? 'watchmaker to state the country'}`).join('; ')}.`, 'client'));
+  // a catalogue value newer than the price tables must not stop the sheet
+  let label = 'To be worked out with the watchmaker once every part is priced.';
+  try { label = originLabel(d).line; } catch { /* keep the fallback */ }
+  rows.push(row('Origin label', label, 'engine'));
+  if (d.thicknessTarget) rows.push(row('Thickness limit', `No thicker than ${d.thicknessTarget} mm (now ${x.thickness} mm)`, 'client'));
+  if (x.material.precious) rows.push(row('Hallmark', OPTIONS.hallmark[d.hallmark], 'client'));
+  if (scaled && d.bezelColor !== 'metal') rows.push(row('Bezel insert', OPTIONS.bezelInsert[d.bezelInsert], 'client'));
+  if (BEZELS[d.bezel].rotating) rows.push(row('Bezel action', `${d.bezelClicks} clicks a turn`, 'client'));
+  if (d.gem !== 'none') rows.push(row('Stone quality', `${OPTIONS.gemGrade[d.gemGrade]}; ${lower(OPTIONS.gemCertificate[d.gemCertificate])}`, 'client'));
+  if (['guilloche'].includes(d.dialFinish) || d.dialArt === 'flinque') rows.push(row('Dial pattern made', tag('patternMake', OPTIONS.patternMake[d.patternMake]), 'client'));
+  if (g.hasDateWindow) rows.push(row('Date', `${OPTIONS.datePosition[d.datePosition]}, ${lower(OPTIONS.dateDisc[d.dateDisc])}`, 'client'));
+  if (g.moonPos) rows.push(row('Moon phase', `Window at ${g.moonPos} o'clock; disc and correction as the calibre provides`, 'catalogue'));
+  if (g.gaugePos) rows.push(row('Power-reserve gauge', `Scale and hand at ${g.gaugePos} o'clock`, 'catalogue'));
+  if (d.markers !== 'none' && !g.stoneIndices) rows.push(row('Markers made', { applied: 'Raised metal, applied', printed: 'Printed flat', cutout: 'Cut through the upper dial plate (sandwich)' }[markerMakeOf(d)], d.markerMake === 'auto' ? 'proposed' : 'client'));
+  if (d.lume !== 'none') rows.push(row('Glow', `${OPTIONS.lume[d.lume]}, ${lower(OPTIONS.lumeGrade[d.lumeGrade])}, ${d.lumeDial === 'full' ? 'whole dial coated' : 'on the markers'}, ${d.handLume === 'plain' ? 'hands left plain' : 'hands filled'}`, 'client'));
+  if (d.crownGuards === 'guards') rows.push(row('Crown guards', 'Two shoulders machined from the case middle, one each side of the crown', 'client'));
+  rows.push(row(claspOf(d) === 'pin' ? 'Buckle' : 'Clasp', tag('clasp', CLASPS[claspOf(d)] ?? OPTIONS.clasp[claspOf(d)]), d.clasp === 'auto' ? 'proposed' : 'client'));
+  if (d.strap === 'bracelet') rows.push(row('Bracelet build', tag('braceletFix', `${OPTIONS.braceletLinks[d.braceletLinks]}; ${lower(OPTIONS.braceletFix[d.braceletFix])}; ${lower(OPTIONS.braceletTaper[d.braceletTaper])}`), 'client'));
+  if (LEATHER.includes(d.strap)) rows.push(row('Leather', tag(later.has('strapLining') ? 'strapLining' : 'strapMake', `${OPTIONS.leatherGrade[d.leatherGrade]}; ${lower(OPTIONS.strapLining[d.strapLining])}; ${lower(OPTIONS.strapMake[d.strapMake])}`), 'client'));
+  rows.push(row('Strap bars', tag('strapBars', OPTIONS.strapBars[d.strapBars]), 'client'));
+  for (const n of buyerNotes(d).filter((b) => ['price', 'changes', 'papers', 'parts', 'resale', 'magnetism', 'exotic', 'allergy'].includes(b.key))) rows.push(row(`For the client: ${n.title.toLowerCase()}`, n.text, 'proposed'));
+  return rows;
+}
+/** Every newer choice of a design as rows for a spec: [{ label, value, source }]. */
+export const choiceRows = (design) => everythingRows(geometry(design), (label, value, source) => ({ label, value, source }));
+// ---------- everything buyers ask for (end) ----------
+
 const strapWork = (d) => `${entry(STRAP_PROCESS, 'strap', d.strap)}${LEATHER.includes(d.strap) ? ` ${entry(STITCHING, 'stitching', d.stitching)}` : ''}${METAL_STRAP.includes(d.strap) ? '' : ` Colour reference ${d.strapColor} (agree a swatch).`}${d.lugStyle === 'integrated' ? ' Shape the strap ends or end links to the integrated case ends.' : ''}`;
 
 function finishingList(g) {
@@ -439,13 +492,14 @@ function finishingList(g) {
   const material = x.material.name;
   const coat = d.coating === 'dlc-black' ? ' Then black DLC coating after all surface finishing; threads and sealing seats masked or allowed for.'
     : d.coating === 'pvd-gold' ? ' Then gold-tone PVD after all surface finishing; threads and sealing seats masked or allowed for.'
+    : d.coating === 'pvd-rose' ? ' Then rose-gold-tone PVD after all surface finishing; threads and sealing seats masked or allowed for. Agree the rose tone on a sample.'
       : d.coating === 'none' ? '' : ` Then coating: ${OPTIONS.coating[d.coating]} (confirm process).`;
   const special = d.caseMaterial === 'ceramic' ? ' Ceramic: form and sinter oversize, then diamond grind; allow for sintering shrinkage.'
     : d.caseMaterial === 'forged-carbon' ? ' Forged carbon: compression mould, CNC, seal the surface; use metal inserts for every thread and seat.'
       : d.caseMaterial === 'bronze' ? ' Leave bronze unsealed so it patinates, unless the client asks otherwise.' : '';
   const finish = entry(CASE_FINISH, 'case finish', d.caseFinish);
-  const scale = BEZELS[d.bezel].rotating ? (d.bezelColor === 'metal' ? ' Scale engraved into the metal and filled.' : ` ${OPTIONS.bezelColor[d.bezelColor]} ceramic insert with engraved, filled scale (proposed).`)
-    : d.bezel === 'tachymeter' ? ` Tachymeter scale engraved or printed on ${d.bezelColor === 'metal' ? 'the metal' : `a ${d.bezelColor} insert`}.` : '';
+  const scale = BEZELS[d.bezel].rotating ? (d.bezelColor === 'metal' ? ' Scale engraved into the metal and filled.' : ` ${OPTIONS.bezelColor[d.bezelColor]} ${lower(OPTIONS.bezelInsert[d.bezelInsert])} insert with ${d.bezelInsert === 'aluminium' ? 'anodised and printed' : d.bezelInsert === 'sapphire' ? 'scale printed beneath the sapphire' : 'engraved, filled'} scale (proposed).`)
+    : d.bezel === 'tachymeter' ? ` Tachymeter scale engraved or printed on ${d.bezelColor === 'metal' ? 'the metal' : `a ${d.bezelColor} ${lower(OPTIONS.bezelInsert[d.bezelInsert])} insert`}.` : '';
   const bezelWork = d.bezel === 'gemset' && !x.gemCount ? 'Gem-set bezel with no stone chosen: do not cut seats until the stones are agreed.' : entry(BEZEL_WORK, 'bezel', d.bezel);
   const dial = dialParts(g);
   const list = [
@@ -486,7 +540,7 @@ function bom(g) {
   const fit = (s) => (s ? `fitting hole ${s} mm (catalogue)` : `fitting hole ${FROM_DRAWING}`);
 
   add('Movement', `${c.name} movement`, 1, c.type, `${c.movementD} mm, casing ${c.casingD} mm, height ${c.height} mm${c.jewels ? `, ${c.jewels} jewels` : ''}${c.vph ? `, ${c.vph} vph` : ''}${c.reserve ? `, ${c.reserve} h reserve` : ''}. ${c.note}.`, 'catalogue');
-  if (c.type === 'quartz') add('Movement', 'Battery', 1, 'Cell', `Cell reference ${FROM_DRAWING}.`, 'drawing');
+  if (isElectric(c)) add('Movement', c.type === 'solar' ? 'Rechargeable cell' : 'Battery', 1, 'Cell', `Cell reference ${FROM_DRAWING}.`, 'drawing');
   if (g.skeleton) add('Movement', 'Openworking, finishing and plating of the plate and bridges', 1, 'Specialist work', `${skeletonWork(g)} Cut lines ${FROM_DRAWING}.`, 'proposed');
   else if (engraved(g).includes('movement')) add('Movement', 'Engraving of the movement bridges', 1, 'Specialist work', `Motif: ${motif(g)}.`, 'client');
   add('Movement', 'Movement holder / spacer ring', 1, 'POM or brass', g.ringWidth >= 0.3
@@ -500,8 +554,8 @@ function bom(g) {
   if (d.lugStyle === 'wire') add('Case', 'Wire lugs', 4, caseMat, 'Wire diameter 1.8 mm (proposed), soldered or laser-welded to the case middle.', 'proposed');
   add('Case', 'Bezel', 1, caseMat, `${BEZELS[d.bezel].name}, width ${g.bw} mm, height ${BEZELS[d.bezel].height} mm.`, 'catalogue');
   if (BEZELS[d.bezel].rotating) {
-    add('Case', 'Bezel insert', d.bezelColor === 'metal' ? 0 : 1, d.bezelColor === 'metal' ? 'None (engraved metal)' : 'Ceramic', d.bezelColor === 'metal' ? 'Scale engraved directly into the bezel.' : `${OPTIONS.bezelColor[d.bezelColor]}, ${d.bezel === 'gmt' ? '24-hour' : '60-minute'} scale.`, 'proposed');
-    add('Case', d.bezel === 'dive' ? 'Unidirectional click spring' : 'Bezel click spring', 1, 'Steel', d.bezel === 'dive' ? 'Ratchet permits anticlockwise rotation only; click count 120 per turn.' : 'Detent spring; 24 or 48 clicks per turn (confirm).', 'proposed');
+    add('Case', 'Bezel insert', d.bezelColor === 'metal' ? 0 : 1, d.bezelColor === 'metal' ? 'None (engraved metal)' : OPTIONS.bezelInsert[d.bezelInsert], d.bezelColor === 'metal' ? 'Scale engraved directly into the bezel.' : `${OPTIONS.bezelColor[d.bezelColor]}, ${d.bezel === 'gmt' ? '24-hour' : '60-minute'} scale.`, 'proposed');
+    add('Case', d.bezel === 'dive' ? 'Unidirectional click spring' : 'Bezel click spring', 1, 'Steel', d.bezel === 'dive' ? `Ratchet permits anticlockwise rotation only; click count ${d.bezelClicks} per turn. No back-play; the zero mark lines up with 12.` : 'Detent spring; 24 or 48 clicks per turn (confirm).', 'proposed');
     add('Case', 'Bezel retaining gasket or ring', 1, 'Nylon or FKM', 'Profile to suit bezel and case groove.', 'proposed');
   }
   add('Glazing', 'Crystal', 1, OPTIONS.crystal[d.crystal], `${OPTIONS.crystalShape[d.crystalShape]}, ${g.shaped ? `${g.crystalW} x ${g.crystalH} mm outline` : `diameter ${g.crystalW} mm`} (proposed), thickness ${x.crystalT} mm (engine), ${lower(OPTIONS.arCoating[d.arCoating])}.`, 'proposed');
@@ -551,9 +605,9 @@ function bom(g) {
   if (g.gmt) add('Hands', 'GMT (24-hour) hand', 1, 'Steel or brass', `Contrasting tip; length ${g.minuteLen} mm (proposed); fitting hole ${FROM_DRAWING}.`, 'proposed');
 
   const metalStrap = METAL_STRAP.includes(d.strap);
-  add('Strap', OPTIONS.strap[d.strap], 1, metalStrap ? caseMat : OPTIONS.strap[d.strap], `${d.lugWidth} mm at lugs for a ${d.wrist} cm wrist${metalStrap ? '' : `, colour ${d.strapColor}`}${LEATHER.includes(d.strap) ? `, ${lower(OPTIONS.stitching[d.stitching])}` : ''}.`, 'client');
-  add('Strap', 'Spring bars', d.strap === 'bracelet' ? 3 : 2, 'Steel', `${d.lugWidth} mm, diameter ${d.waterResistance >= 200 ? '1.8 mm, fat bar' : '1.5 mm'} (proposed)${d.strap === 'bracelet' ? '; third bar for the clasp' : ''}${d.lugStyle === 'integrated' ? '; position follows the integrated end design' : ''}.`, 'proposed');
-  add('Strap', metalStrap ? 'Clasp' : 'Buckle', 1, x.material.name, `${metalStrap ? 'Folding clasp with safety' : 'Pin buckle'}, ${d.lugWidth - 2} mm, finish matched to the case.`, 'proposed');
+  add('Strap', OPTIONS.strap[d.strap], 1, metalStrap ? caseMat : OPTIONS.strap[d.strap], `${d.lugWidth} mm at lugs for a ${d.wrist} cm wrist${metalStrap ? '' : `, colour ${d.strapColor}`}${LEATHER.includes(d.strap) ? `, ${lower(OPTIONS.stitching[d.stitching])}` : ''}${strapBuild(d)}.`, 'client');
+  add('Strap', 'Spring bars', d.strap === 'bracelet' ? 3 : 2, 'Steel', `${d.lugWidth} mm, diameter ${d.waterResistance >= 200 ? '1.8 mm, fat bar' : '1.5 mm'} (proposed)${d.strapBars === 'quick' ? '; quick-release bars with a lever on the underside' : d.strapBars === 'drilled' ? '; lugs drilled through, bars pushed out from outside' : ''}${d.strap === 'bracelet' ? '; third bar for the clasp' : ''}${d.lugStyle === 'integrated' ? '; position follows the integrated end design' : ''}.`, 'proposed');
+  add('Strap', claspOf(d) === 'pin' ? 'Buckle' : 'Clasp', 1, x.material.name, `${CLASPS[claspOf(d)] ?? OPTIONS.clasp[claspOf(d)]}, ${d.strap === 'bracelet' && d.braceletTaper === 'taper' ? d.lugWidth - 4 : d.lugWidth - 2} mm, machined, finish matched to the case.`, d.clasp === 'auto' ? 'proposed' : 'client');
 
   const spares = 'calibrated and colour matched; order about 5 % spares (proposed)';
   if (x.gemCount) {
@@ -577,7 +631,7 @@ function assemblySteps(g) {
 
   if (d.customWork) add('Agree the bespoke work', `Client's own words: "${d.customWork}". The watchmaker confirms the method, materials and price in writing, adds it to the drawing and has the client approve a proof or sample before production.`);
   add('Freeze the specification', `Obtain the current technical drawing for ${c.name}. Fill every "${FROM_DRAWING}" item, check the proposed dimensions against it, and have the client approve the drawing before any metal is cut.`);
-  add('Procure and inspect parts', `Order the movement, crystal, gaskets, stem, spring bars and strap${x.gemCount || g.stoneIndices || g.pave ? ', and the stones' : ''}. Check the movement runs and ${c.type === 'quartz' ? 'the cell voltage is correct' : 'record its rate and amplitude'} before casing.${x.material.precious ? ' Record precious-metal weight and alloy certificate.' : ''}`);
+  add('Procure and inspect parts', `Order the movement, crystal, gaskets, stem, spring bars and strap${x.gemCount || g.stoneIndices || g.pave ? ', and the stones' : ''}. Check the movement runs and ${isElectric(c) ? 'the cell voltage is correct' : 'record its rate and amplitude'} before casing.${x.material.precious ? ' Record precious-metal weight and alloy certificate.' : ''}`);
   if (g.skeleton) {
     add('Openwork the movement', `With the drawing, mark the cut lines on the plate and bridges, keeping every jewel seat, pivot hole, screw boss and clamp seat. Dismantle completely, pierce, and check flatness. ${skeletonWork(g)}${decorate(g, 'movement')}`);
     add('Rebuild and regulate the bare movement', 'Clean every part, reassemble, lubricate, check end-shake and free running of the train, then regulate and record rate, amplitude and reserve before casing.');
@@ -636,7 +690,7 @@ function qualityTests(g) {
   if (g.skeleton) list.push(t('Openworking inspection', '10x loupe on both sides before and after casing; check end-shakes and screw seating.', 'No burrs, chips or plating voids; bevels even; no cracked jewels; every wheel runs free.'));
   if (d.dialLayout === 'layered' || d.dialLayout === 'sector') list.push(t('Dial layout', 'Optical comparator against the approved artwork.', d.dialLayout === 'layered' ? 'Levels concentric, joint closed, hands clear the upper level.' : 'Zones concentric and dividing lines unbroken.'));
   if (engraved(g).length) list.push(t('Engraving', '10x comparison with the approved artwork.', 'Motif complete, even depth, no slips or burrs; sealing faces and threads untouched.'));
-  if (c.type === 'quartz') list.push(t('Timekeeping and battery', 'Quartz analyser over several days; measure current draw.', `Rate and consumption within the figures on the ${c.name} data sheet.`, 'calibre data sheet'));
+  if (isElectric(c)) list.push(t('Timekeeping and battery', 'Quartz analyser over several days; measure current draw.', `Rate and consumption within the figures on the ${c.name} data sheet.`, 'calibre data sheet'));
   else {
     // The published windows apply to the movement as supplied, not after it has been openworked.
     const published = g.skeleton ? null : RATE[d.caliber];
@@ -675,7 +729,7 @@ function riskList(g) {
   if (risk) add(['meteorite', 'stone', 'marquetry', 'enamel'].includes(d.dialFinish) ? 'warning' : 'note', risk);
   if (g.skeleton) add('warning', 'Openworking weakens the plate and bridges and normally ends the movement maker\'s warranty: order a spare movement or spare bridges (proposed).');
   if (g.skeleton && !g.chapterW && (markerList(g).length || g.stoneIndices)) add('warning', 'There is no chapter ring to carry the hour markers: mount them on a rehaut ring or omit them.');
-  if (g.turn && g.hasDateWindow) add('warning', `The movement is turned for a crown at ${g.crownHour}: the date window moves to ${g.datePos} and the numerals on the standard disc will sit tilted unless a matching disc is sourced.`);
+  if (g.turn && g.hasDateWindow) add('warning', g.d.crownPosition === '9' ? `The movement is turned half a circle for a crown at 9: the date stays at ${g.datePos} only with a date disc printed for a left-hand crown.` : `The movement is turned for a crown at ${g.crownHour}: the date window moves to ${g.datePos} and the numerals on the standard disc will sit tilted unless a matching disc is sourced.`);
   if (g.at12 && g.lugLen - g.crownT < 2) add('warning', `The crown head (${g.crownT} mm) reaches to within ${r2(Math.max(0, g.lugLen - g.crownT))} mm of the lug tips at 12: check that the spring bar and strap end clear it.`);
   if (g.pave || g.stoneIndices) add('warning', `Stones of ${d.gemSize} mm on the ${g.skeleton ? 'chapter ring' : 'dial'} add height that the ${g.stack.dial} mm dial layer does not include: check hand and crystal clearance.`);
   if (g.stoneIndices && stoneHours(g).length < x.dialStones) add('note', `Only ${stoneHours(g).length} hour positions are free for stones, fewer than the ${x.dialStones} allowed for in the engine's estimate.`);
@@ -707,6 +761,7 @@ function openPoints(g, dims) {
   if (samples.length) list.push(`Physical colour samples for ${samples.join(', ')}.`);
   list.push('Marker, numeral and scale artwork (original; no other house\'s logo or signature design).');
   if (d.engraving) list.push('Engraving: client signs off spelling, typeface and layout.');
+  if (x.personal.marks.some((p) => p.ok)) list.push(`Client's own mark${x.personal.marks.length > 1 ? 's' : ''}: send a drawn proof at ten times life size (shape, size in mm, position) and have it signed before work starts.${x.personal.marks.some((p) => p.kind === 'logo') ? ' The client confirms the logo is their own.' : ''}`);
   if (engraved(g).length) list.push(`Decorative engraving: client approves original artwork for ${motif(g)} and the areas covered; name the engraver.`);
   if (g.skeleton) list.push('Skeleton: approve the openworking drawing, name the specialist, and agree rate and power-reserve limits after rework.');
   if (g.skeleton && !g.chapterW && (markerList(g).length || g.stoneIndices)) list.push('Skeleton without a chapter ring: decide where the hour markers are mounted.');
@@ -754,7 +809,7 @@ export function techPack(design, { title, notes } = {}) {
         row('Case', `${OPTIONS.caseShape[d.caseShape]}, ${x.material.name}, ${lower(OPTIONS.caseFinish[d.caseFinish])}, ${lower(OPTIONS.coating[d.coating])}, ${lower(OPTIONS.lugStyle[d.lugStyle])}`, 'client'),
         row('Crown', `${OPTIONS.crown[d.crown]}, ${lower(OPTIONS.crownStyle[d.crownStyle])}, at ${g.crownHour} o'clock`, 'client'),
         row('Size', `${g.D} x ${g.L} x ${x.thickness} mm, lug to lug ${x.lugToLug} mm`, 'engine'),
-        row('Movement', `${c.name}, ${c.type}${g.skeleton ? ', openworked' : ''}`, 'catalogue'),
+        row('Movement', `${c.name}, ${lower(movementWords(d).plain)}${g.skeleton ? ', openworked' : ''}`, 'catalogue'),
         row('Water resistance', WR[d.waterResistance].label, 'client'),
         row('Crystal and back', `${OPTIONS.crystalShape[d.crystalShape]} ${lower(OPTIONS.crystal[d.crystal])}, ${lower(OPTIONS.caseback[d.caseback])}`, 'client'),
         row('Dial', `${dialText}, ${g.stoneIndices ? 'stones at the hours' : lower(OPTIONS.markers[d.markers])}${g.hasDateWindow ? ', date' : ''}`, 'client'),
@@ -762,9 +817,10 @@ export function techPack(design, { title, notes } = {}) {
         row('Strap', `${OPTIONS.strap[d.strap]}, ${d.lugWidth} mm, wrist ${d.wrist} cm${LEATHER.includes(d.strap) ? `, ${lower(OPTIONS.stitching[d.stitching])}` : ''}`, 'client'),
         ...(x.gemCount || g.stoneIndices || g.pave ? [row('Stones', `${GEMS[d.gem].name}, ${lower(OPTIONS.gemSetting[d.gemSetting])}`, 'client')] : []),
         ...(engraved(g).length ? [row('Decorative engraving', `${OPTIONS.engravingMotif[d.engravingMotif]}, ${lower(OPTIONS.engravingOn[d.engravingOn])}`, 'client')] : []),
-        row('Estimated weight', `${x.weight} g`, 'engine'),
+        row('Estimated weight', `${x.weight} g. ${weightWords(d)}`, 'engine'),
+        ...everythingRows(g, row),
         row('Quality level', OPTIONS.quality[d.quality], 'client'),
-        ...(d.engraving ? [row('Engraving', clean(d.engraving), 'client')] : []),
+        ...personalRows(d, x).map(([label, value]) => row(label, clean(value), 'client')), // the client's own words and marks, exactly
       ],
     },
     billOfMaterials: bom(g),
@@ -932,6 +988,11 @@ function dialFeatures(g, k, labelled) {
     k.circle(px, py, g.openW * 0.14, ' stroke-dasharray="0.8 0.4"');
     if (labelled) k.text(px, py + 0.4, 'open (D)', { size: 1 });
   }
+  for (const [pos, word] of [[g.moonPos, 'moon'], [g.gaugePos, 'reserve']]) if (pos) {
+    const [px, py] = polar(g.subR, pos * 30);
+    k.circle(px, py, Math.min(g.openW * 0.13, 4), ' stroke-dasharray="0.8 0.4"');
+    if (labelled) k.text(px, py + 0.4, `${word} (D)`, { size: 1 });
+  }
   if (g.hasDateWindow) {
     const r = Math.min(edge(g, g.datePos * 30) - 3, c.movementD / 2 - 2);
     const [px, py] = polar(r, g.datePos * 30);
@@ -1093,7 +1154,7 @@ function backView(g) {
   }
   if (d.engraving) {
     k.text(0, hy + 7, 'Engraving on the back (layout and lettering to be approved):', { size: 1.1 });
-    k.text(0, hy + 9.4, d.engraving, { size: 1.4 });
+    k.text(0, hy + 9.4, [d.engraving, d.engraving2, d.engraving3].filter(Boolean).join('   /   '), { size: 1.4 });
   }
   k.text(0, -hy - 3, g.threadedBack ? 'screw-down back, 6 key notches (P)' : `screwed back, ${L > D ? 6 : 4} screws (P)`, { size: 1.2 });
   return k.done();

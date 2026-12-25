@@ -1,6 +1,9 @@
 // The design studio: a conversation that changes the watch on screen, with other ideas at the side.
 import { PRESETS, DEFAULT_DESIGN, CASE_MATERIALS, OPTIONS } from '../catalog.js';
 import { normalize, autofix, validate } from '../engine.js';
+import { derive } from '../engine.js';
+import { renderBack, renderSides } from '../personalart.js';
+import { personalisePanel, personaliseStart } from './personalise.js';
 import { renderTop, PART_KEYS, partAnchor } from '../render.js';
 import { buildPrompt, readReply, sketch, alternatives, applyLocks, undoReply, upgradeLocks } from '../designer.js';
 import { MOODS, INSPIRATION, inspirationDesign, filterInspiration } from '../inspiration.js';
@@ -246,10 +249,13 @@ function present(reply, { fresh = false, part = false } = {}) {
   const chosen = (fresh || !revised) && differs > 0 ? differs : 0;
   const proposed = ideas.length && `Ideas drawn: ${ideas.map((o, i) => `${i + 1}. ${o.name}`).join(', ')}. The watch on screen is now ${chosen + 1}${ideas.length > 1 ? '; the others wait at the side' : ''}.`;
   const detail = typeof reply.detail === 'string' && reply.detail.trim() !== String(reply.message ?? '').trim() ? reply.detail.trim().slice(0, 4000) : ''; // the long text, folded under the short one
-  say('house', String(reply.message ?? ''), { proposed, applied, feasibility: verdictsOf(reply), note: reply.note, signin: reply.signin, detail });
+  // the client's own mark or words changed: the view that shows it comes up, zoomed in, and the reply says so
+  const marked = reply.show != null && ideas.length && chosen === 0;
+  say('house', marked ? String(reply.message ?? '').replace(/(Look at [^.]*\.)/, '$1 I zoomed in on it for you.') : String(reply.message ?? ''), { proposed, applied, feasibility: verdictsOf(reply), note: reply.note, signin: reply.signin, detail });
   if (!ideas.length) return;
   journey.ideas = ideas;
   show(ideas[chosen]);
+  if (marked) showMark(reply.show === 'back' ? 'back' : Number(reply.show));
 }
 
 /** "undo" typed into the chat does what the Undo button does. */
@@ -414,6 +420,48 @@ let panelSays = null; // what the panel reports after a redraw: [text, refused]
 let hinting = false, hintTimer = 0;
 const view3d = () => storage.get('atelier.view3d', false) === true;
 
+// ---------- the client's own words and marks (ui/personalise.js): begin ----------
+let face = 'front'; // which flat drawing is on screen: 'front', 'back' or 'side'
+let spot = null; // a mark (its number) or 'back', to zoom to and ring once on the next draw
+function openPersonalise(job = null) {
+  personaliseStart(job, current());
+  sel = { key: 'personalise' };
+  journey.walk = null;
+  stopHint();
+  drawStudio();
+  if (!job) $('part-panel').querySelector('#part-panel-title')?.focus({ preventScroll: true });
+}
+/** Bring a mark (its number) or the back engraving on screen: the view that shows it, zoomed in, with a ring around it. */
+function showMark(target, { zoom = true } = {}) {
+  const d = current();
+  if (!d || target == null) return;
+  const view = target === 'back' ? 'back' : derive(normalize(d)).personal.marks[target]?.view;
+  if (!view) return;
+  if (face !== view || view3d()) resetZoom(stageZoom);
+  face = view;
+  storage.set('atelier.view3d', false);
+  if (zoom) spot = target;
+}
+function spotlight(picture) {
+  const target = spot;
+  spot = null;
+  requestAnimationFrame(() => {
+    const node = picture.isConnected && picture.querySelector(target === 'back' ? '[data-back]' : `[data-mark="${target}"]`);
+    const m = node && picture.getScreenCTM?.();
+    if (!m) return;
+    stopHint();
+    for (const hint of document.querySelectorAll('.part-hint, .pulse, .pulse-ring')) hint.remove(); // the first-visit hint must not sit on the mark
+    const r = node.getBoundingClientRect(), inv = m.inverse(), at = (px, py) => new DOMPoint(px, py).matrixTransform(inv);
+    const a = at(r.left, r.top), b = at(r.right, r.bottom), cx = (a.x + b.x) / 2, cy = (a.y + b.y) / 2, half = Math.max(b.x - a.x, b.y - a.y, 2.4) / 2 + 1;
+    zoomToBox(stageZoom, [cx - half * 2.4, cy - half * 2.4, cx + half * 2.4, cy + half * 2.4], 0.9);
+    const ring = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
+    ring.setAttribute('class', 'mark-ring'); ring.setAttribute('cx', cx); ring.setAttribute('cy', cy); ring.setAttribute('r', half);
+    picture.append(ring);
+    setTimeout(() => ring.remove(), 4200);
+  });
+}
+// ---------- the client's own words and marks: end ----------
+
 function openPart(key, { which = null } = {}) {
   sel = which ? { which } : { key };
   if (key) journey.scope = key;
@@ -440,7 +488,7 @@ const togglePart = (key) => (sel?.key === key && !journey.walk ? closePart() : j
  * The result is made buildable, becomes a new version (so Undo brings the earlier watch back) and is drawn at once.
  * @returns {boolean} whether the watch changed
  */
-export function applyPart(patch, what) {
+export function applyPart(patch, what, { merge = null, show = null } = {}) {
   const version = currentVersion();
   if (!version || busy) return false;
   const fixed = autofix({ ...version.design, ...patch });
@@ -450,8 +498,15 @@ export function applyPart(patch, what) {
     if (refused.length) { say('house', `${what} cannot be built on this watch as it stands. ${moved.join(' ')}`.trim()); panelSays = [`Not possible here. ${moved.join(' ')}`.trim(), true]; save(); drawStudio(); }
     return false;
   }
-  addVersion({ name: version.name, design: fixed.design, applied: what, ...(moved.length && { adjusted: moved }), ...(version.concept && { concept: version.concept }) });
-  say('house', `${what}.${moved.length ? ` To keep it buildable: ${moved.join(' ')}` : ''}`, { applied: what });
+  const line = `${what}.${moved.length ? ` To keep it buildable: ${moved.join(' ')}` : ''}`, last = journey.log.at(-1);
+  // `merge` names one small edit still under way (typing a word): the version just made is corrected, not a new one for each letter
+  const again = Boolean(merge) && version.merge === merge && last?.merge === merge;
+  if (again) { version.design = fixed.design; version.applied = what; last.text = line; last.applied = what; autoSave(version); }
+  else {
+    addVersion({ name: version.name, design: fixed.design, applied: what, ...(moved.length && { adjusted: moved }), ...(version.concept && { concept: version.concept }), ...(merge && { merge }) });
+    say('house', line, { applied: what, ...(merge && { merge }) });
+  }
+  if (show != null) showMark(show, { zoom: !again });
   panelSays = [moved.length ? `Done. Also changed: ${moved.join(' ')}` : 'Done. Undo brings it back.', false];
   if (journey.walk && sel?.key) { journey.walk.changed = true; journey.walk.done[sel.key] = 'changed'; }
   save();
@@ -518,12 +573,15 @@ function drawPanel() {
   }
   const had = panel.contains(document.activeElement) ? document.activeElement.dataset.focus ?? 'title' : null;
   const scroll = panel.querySelector('.panel-body')?.scrollTop ?? 0;
-  const inner = sel.which
+  const inner = sel.key === 'personalise'
+    ? personalisePanel({ design: d, busy: Boolean(busy), onApply: (patch, what, how) => applyPart(patch, what, how), onShow: (target, how) => { showMark(target, { zoom: !how?.quiet }); drawStudio(); }, onClose: () => closePart(), onRedraw: drawPanel })
+    : sel.which
     ? whichPanel({ design: d, keys: sel.which, onPick: (k) => openPart(k), onClose: () => closePart() })
     : partPanel({
       key: sel.key, design: d, locks: journey.locks, busy: Boolean(busy), open: panelOpen, shades: journey.shades, component: journey.component,
       walk: journey.walk && { ...journey.walk },
       onApply: (patch, what) => applyPart(patch, what),
+      onPersonalise: (job) => openPersonalise(job),
       onKeep: () => keepPart(sel.key),
       onIdeas: moreIdeas,
       onTell: (text) => ask(`About ${partNoun(sel.key)}: ${text}`),
@@ -559,7 +617,7 @@ function placePanel() {
   const canvas = $('canvas').getBoundingClientRect();
   const picture = box.querySelector('.zoom-pane svg');
   const key = sel.key ?? 'dial';
-  const floats = Boolean(picture) && box.getBoundingClientRect().left + box.getBoundingClientRect().width / 2 + 120 + gap + W <= canvas.right - edge;
+  const floats = Boolean(picture) && sel.key !== 'personalise' && box.getBoundingClientRect().left + box.getBoundingClientRect().width / 2 + 120 + gap + W <= canvas.right - edge;
   box.classList.toggle('viewer--docked', !floats);
   box.style.setProperty('--dock', `${W + gap}px`);
   const v = box.getBoundingClientRect();
@@ -590,7 +648,7 @@ function placePanel() {
   panel.style.left = `${Math.round(left)}px`;
   panel.style.top = `${Math.round(top)}px`;
   // a line from the part to its panel
-  const a = sel.key && partAnchor(current(), sel.key), m = picture.getScreenCTM?.();
+  const a = sel.key && PART_KEYS.includes(sel.key) && face === 'front' && partAnchor(current(), sel.key), m = picture.getScreenCTM?.();
   if (!a || !m) return;
   const ax = m.a * a.x + m.c * a.y + m.e, ay = m.b * a.x + m.d * a.y + m.f;
   if (ax < v.left || ax > v.right || ay < v.top || ay > v.bottom || (ax > left && ax < left + W)) return;
@@ -680,6 +738,18 @@ function zoomBar3d(api) {
   const button = (text, name, title, fn) => el('button', { type: 'button', class: `zoom-button zoom-button--${name}`, title, 'aria-label': title, onclick: act(fn) }, text);
   const bar = el('div', { class: 'zoom-bar', role: 'group', 'aria-label': 'Zoom' },
     button('−', 'out', 'Zoom out', () => api.zoomBy(1 / 1.5)), level, button('+', 'in', 'Zoom in', () => api.zoomBy(1.5)), button('Reset', 'reset3d', 'Show the whole watch again', () => api.resetView()));
+  // drag turns the watch by default; "Move" makes a drag slide it instead
+  let moving = false;
+  const move = el('button', { type: 'button', class: 'zoom-button zoom-button--move', title: 'Drag to slide the watch around. Press again to turn it.', 'aria-pressed': 'false', onclick: () => { moving = !moving; api.setDrag?.(moving ? 'move' : 'turn'); move.setAttribute('aria-pressed', String(moving)); move.textContent = moving ? 'Turn' : 'Move'; } }, 'Move');
+  // the whole window for the model; Escape or the same button brings the page back
+  const full = el('button', { type: 'button', class: 'zoom-button zoom-button--full3d', title: 'Open the 3D watch over the whole window', onclick: () => {
+    const box = bar.closest('.viewer'); if (!box) return;
+    const open = box.classList.toggle('viewer--full');
+    document.documentElement.classList.toggle('has-full3d', open);
+    full.textContent = open ? 'Close' : 'Full screen';
+    if (open) { const esc = (e) => { if (e.key === 'Escape' && box.classList.contains('viewer--full')) full.click(); if (!box.isConnected || !box.classList.contains('viewer--full')) document.removeEventListener('keydown', esc); }; document.addEventListener('keydown', esc); }
+  } }, 'Full screen');
+  bar.append(move, full);
   bar.show = show;
   show();
   return bar;
@@ -690,7 +760,8 @@ function watchView(d) {
   const wants3d = view3d();
   const box = ground(el('div', { class: 'viewer' }), d);
   const hint = el('p', { class: 'view-hint', role: 'status' });
-  const drawing = (parts = false) => svg(renderTop(d, parts ? { parts: true } : undefined), 'portrait');
+  const drawing = (parts = false) => svg(!wants3d && face === 'back' ? renderBack(d) : !wants3d && face === 'side' ? renderSides(d) : renderTop(d, parts ? { parts: true } : undefined), 'portrait');
+  const flat = (label, f, title) => el('button', { type: 'button', class: 'chip view-tab', 'aria-pressed': String(!wants3d && face === f), title, onclick: () => { if (wants3d || face !== f) { face = f; resetZoom(stageZoom); storage.set('atelier.view3d', false); drawStudio(); } } }, label);
   const pick = (on) => { if (on !== wants3d) { storage.set('atelier.view3d', on); drawStudio(); } };
   const tab = (label, on, title) => el('button', { type: 'button', class: 'chip view-tab', 'aria-pressed': String(wants3d === on), title, onclick: () => pick(on) }, label);
   const with3d = (node, api) => {
@@ -702,10 +773,11 @@ function watchView(d) {
   if (!wants3d) {
     dropViewer();
     let onPick = () => {};
-    const content = drawing(true);
-    const stage = zoomView(content, { state: stageZoom, label: 'Your watch, from the front. Click a part to change it', key: 'studio', again: () => drawing(), onChange: placePanel, onPick: (t, at) => onPick(t, at) });
+    const content = drawing(face === 'front');
+    const stage = zoomView(content, { state: stageZoom, label: face === 'back' ? 'Your watch, from the back' : face === 'side' ? 'Your watch, from its sides' : 'Your watch, from the front. Click a part to change it', key: 'studio', again: () => drawing(), onChange: placePanel, onPick: (t, at) => onPick(t, at) });
     box.append(stage);
-    onPick = wireParts(box, content.querySelector('svg'), d);
+    if (face === 'front') onPick = wireParts(box, content.querySelector('svg'), d);
+    if (spot != null) spotlight(content.querySelector('svg'));
     refreshFull('studio', () => drawing());
   } else if (viewer) {
     closeFull('studio');
@@ -733,7 +805,7 @@ function watchView(d) {
   const status = errors.length
     ? el('button', { type: 'button', class: 'build build--no', title: errors.map((i) => i.message).join(' '), onclick: () => { folds.add('checks'); drawStudio(); $('canvas').querySelector('[data-fold=checks]')?.scrollIntoView({ block: 'nearest' }); } }, `${errors.length} ${errors.length === 1 ? 'thing' : 'things'} to fix`)
     : el('p', { class: 'build', title: 'Every part fits and works together' }, 'Buildable');
-  box.append(el('div', { class: 'view-switch', role: 'group', 'aria-label': 'How the watch is shown' }, tab('Front', false, 'The front drawing, to scale'), tab('3D', true, 'A model you can turn')), status);
+  box.append(el('div', { class: 'view-switch', role: 'group', 'aria-label': 'How the watch is shown' }, flat('Front', 'front', 'The front drawing, to scale'), flat('Back', 'back', 'The back of the watch, with your engraving'), flat('Side', 'side', 'The sides of the case and the end of the crown'), tab('3D', true, 'A model you can turn')), status);
   if (busy) box.append(el('p', { class: 'working', role: 'status' }, 'Drawing…'));
   const kept = (key) => isKept(key, journey.locks);
   return el('div', { class: 'stage' }, box, hint,
@@ -741,7 +813,8 @@ function watchView(d) {
       el('div', { class: 'part-bar', role: 'toolbar', 'aria-label': 'Change a part of the watch' }, PART_KEYS.map((key) => el('button', {
         type: 'button', class: 'chip', 'data-part': key, 'aria-expanded': String(sel?.key === key), 'aria-haspopup': 'dialog',
         'aria-label': `${partName(key)}${kept(key) ? ', kept' : ''}`, title: partLabels(d)[key] ?? partName(key), onclick: () => togglePart(key),
-      }, kept(key) && lockIcon(), partName(key)))),
+      }, kept(key) && lockIcon(), partName(key))),
+      el('button', { type: 'button', class: 'chip chip--own', 'data-part': 'personalise', 'aria-expanded': String(sel?.key === 'personalise'), 'aria-haspopup': 'dialog', title: 'Engrave your words, add your initials, a symbol or your logo', onclick: () => (sel?.key === 'personalise' ? closePart() : openPersonalise()) }, 'Personalise')),
       el('button', { type: 'button', class: 'quiet walk-start', 'aria-pressed': String(Boolean(journey.walk)), title: 'Go through every part, one at a time', onclick: () => (journey.walk ? closePart() : walkTo(0)) }, journey.walk ? 'Leave walk-through' : 'Walk me through it')));
 }
 

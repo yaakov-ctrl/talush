@@ -3,6 +3,8 @@
 // offline reader and the Claude prompt say the same things. No model is involved.
 import { CALIBERS, CASE_MATERIALS, OPTIONS, LUG_WIDTHS, RANGES, GEMS, BEZELS } from './catalog.js';
 import { normalize, derive, autofix } from './engine.js';
+import { personalCosts } from './personal.js';
+import { claspOf, isElectric, METAL_BANDS, LEATHERS, dateHour } from './catalog.js';
 
 // ---------- notes for the watchmaker ----------
 // Decisions with no catalogue value (a strap lining, a movement grade, a PVD tone) live in customWork
@@ -33,6 +35,19 @@ const FINISHING = { standard: [250, 700], fine: [600, 2000], haute: [2500, 10000
 // Handwork follows the finish level: cut by machine at standard, by hand at haute.
 const HANDWORK = { standard: [0.4, 0.5], fine: [1, 1], haute: [1.3, 1.6] };
 const GRADE = { decorated: [150, 500], chronometer: [400, 1200] };
+// everything buyers ask for: what each newer choice adds, in the same wide ranges
+Object.assign(METAL_PER_GRAM, { 'gold-14k': [55, 105] });
+Object.assign(CASE_MAKING, { 'gold-14k': [1400, 4200], 'steel-hardened': [320, 950] });
+Object.assign(DIAL, { gradient: [130, 500] });
+Object.assign(STRAP, { silicone: [15, 80], canvas: [30, 160] });
+Object.assign(STONE, { emerald: [15, 60] });
+const ACCURACY = { delivered: [0, 0], regulated: [60, 250], chronometer: [400, 1200] };
+const DECOR = { plain: [0, 0], decorated: [150, 500], 'custom-rotor': [450, 1500] };
+const INSERT = { ceramic: [0, 0], aluminium: [-25, -90], sapphire: [80, 300], steel: [-10, -40] };
+const STONE_GRADE = { good: [0.6, 0.7], fine: [1, 1], top: [1.8, 2.6] };
+// Labour and sourcing cost by place, against "wherever the watchmaker works".
+const PLACE = { any: [1, 1], switzerland: [1.4, 2], germany: [1.3, 1.8], japan: [1.1, 1.4], asia: [0.7, 0.9], europe: [1.1, 1.5] };
+const CLASP = { folding: [60, 300], butterfly: [70, 320], micro: [90, 380], dive: [90, 380] };
 
 const sig2 = (n, up) => {
   if (n <= 0) return 0;
@@ -57,25 +72,34 @@ export function estimate(design) {
   if (d.caseShape !== 'round') making = times(making, [1.3, 1.7]);
   if (d.waterResistance >= 200) making = plus(making, [100, 400]);
   if (d.coating !== 'none') making = plus(making, [80, 350]);
+  if (d.crownGuards === 'guards') making = plus(making, [40, 180]);
+  if (d.strapBars === 'drilled') making = plus(making, [20, 80]);
+  if (['dive', 'gmt', 'tachymeter'].includes(d.bezel) && d.bezelColor !== 'metal') making = plus(making, INSERT[d.bezelInsert]);
+  if (d.hallmark === 'assay' && perGram) making = plus(making, [40, 150]);
+  making = times(making, PLACE[d.caseOrigin]);
   add('Case', perGram ? plus(making, [x.caseWeight * perGram[0], x.caseWeight * perGram[1]]) : making,
     perGram ? `about ${x.caseWeight} g of ${x.material.name}, plus the making` : `${x.material.name}${d.coating !== 'none' ? `, ${OPTIONS.coating[d.coating].toLowerCase()}` : ''}`);
 
   const grade = getNote(d, 'Movement grade') ?? '';
   const gradeCost = /chronometer/i.test(grade) ? GRADE.chronometer : /decorat/i.test(grade) ? GRADE.decorated : [0, 0];
-  add('Movement', plus(c.cost, gradeCost), `${c.name}, ${c.origin}${grade ? `, ${grade.split(',')[0].split('(')[0].trim()}` : ''}`);
+  add('Movement', plus(c.cost, gradeCost, ACCURACY[d.accuracy], DECOR[d.movementDecor]), `${c.name}, ${c.origin}${grade ? `, ${grade.split(',')[0].split('(')[0].trim()}` : ''}${d.accuracy !== 'delivered' ? `, ${OPTIONS.accuracy[d.accuracy].toLowerCase()}` : ''}${d.movementDecor !== 'plain' ? `, ${OPTIONS.movementDecor[d.movementDecor].toLowerCase()}` : ''}`);
 
   const crafted = ['guilloche', 'skeleton'].includes(d.dialFinish);
   const dialNote = getNote(d, 'Dial') ?? '';
-  let dial = crafted ? times(DIAL[d.dialFinish], /stamped|cnc/i.test(dialNote) ? HANDWORK.standard : /hand-turned/i.test(dialNote) ? HANDWORK.haute : q) : DIAL[d.dialFinish];
+  let dial = crafted ? times(DIAL[d.dialFinish], d.patternMake === 'stamped' || d.patternMake === 'cnc' || /stamped|cnc/i.test(dialNote) ? HANDWORK.standard : d.patternMake === 'hand' || /hand-turned/i.test(dialNote) ? HANDWORK.haute : q) : DIAL[d.dialFinish];
   if (d.dialArt !== 'classic' && d.dialFinish === 'enamel') dial = plus(dial, [800, 4000]);
   if (d.dialLayout === 'layered') dial = plus(dial, [150, 700]);
   if (d.dialLayout === 'sector') dial = plus(dial, [50, 250]);
-  const printed = /print/i.test(getNote(d, 'Markers') ?? '');
+  if (d.dialLayout === 'sandwich') dial = plus(dial, [80, 350]);
+  if (dateHour(d) && (d.datePosition !== 'at-3' || d.dateDisc === 'matched')) dial = plus(dial, [30, 150]);
+  if (d.lume !== 'none' && d.lumeDial === 'full') dial = plus(dial, [60, 250]);
+  if (d.lume !== 'none' && d.lumeGrade === 'strong') dial = plus(dial, [15, 80]);
+  const printed = d.markerMake === 'printed' || d.dialLayout === 'sandwich' || (d.markerMake === 'auto' && /print/i.test(getNote(d, 'Markers') ?? ''));
   if (d.markers !== 'none' && d.dialFinish !== 'skeleton') dial = plus(dial, printed ? [10, 60] : ['batons', 'dots'].includes(d.markers) ? [30, 200] : [60, 400]);
-  add('Dial', dial, `${OPTIONS.dialFinish[d.dialFinish]}${d.dialArt !== 'classic' ? `, ${OPTIONS.dialArt[d.dialArt]}` : ''}`);
+  add('Dial', times(dial, PLACE[d.dialOrigin]), `${OPTIONS.dialFinish[d.dialFinish]}${d.dialArt !== 'classic' ? `, ${OPTIONS.dialArt[d.dialArt]}` : ''}`);
 
   const handNote = getNote(d, 'Hands') ?? '';
-  add('Hands', plus(/stamped|lacquer/i.test(handNote) ? [20, 90] : /hand-polished|flame/i.test(handNote) ? [150, 600] : [40, 250], d.handColor === 'blued' && !/lacquer/i.test(handNote) ? [40, 300] : [0, 0]), `${OPTIONS.handStyle[d.handStyle]}, ${OPTIONS.handColor[d.handColor]}`);
+  add('Hands', times(plus(d.handColor === 'blue-painted' || /stamped|lacquer/i.test(handNote) ? [20, 90] : /hand-polished|flame/i.test(handNote) ? [150, 600] : [40, 250], d.handColor === 'blued' && !/lacquer/i.test(handNote) ? [40, 300] : [0, 0]), PLACE[d.handsOrigin]), `${OPTIONS.handStyle[d.handStyle]}, ${OPTIONS.handColor[d.handColor]}`);
 
   let glass = d.crystal === 'sapphire' ? plus([40, 220], { flat: [0, 0], domed: [30, 150], box: [80, 300] }[d.crystalShape]) : [10, 50];
   if (d.arCoating === 'both') glass = plus(glass, [20, 100]);
@@ -88,17 +112,33 @@ export function estimate(design) {
   if (/deployant|folding/i.test(getNote(d, 'Buckle') ?? '')) strap = plus(strap, perGram ? [600, 2500] : [60, 300]);
   if (getNote(d, 'Strap lining')) strap = plus(strap, [20, 120]);
   if (getNote(d, 'Strap length')) strap = plus(strap, [20, 100]);
+  // a clasp other than the one the strap usually has; on a precious case it is made in the same metal
+  const clasp = claspOf(d), usual = claspOf({ ...d, clasp: 'auto' });
+  if (clasp !== usual && CLASP[clasp]) strap = plus(strap, metalStrap ? [30, 150] : perGram ? [600, 2500] : CLASP[clasp]);
+  if (d.strap === 'bracelet') {
+    if (d.braceletLinks === 'folded') strap = times(strap, [0.6, 0.75]);
+    if (d.braceletFix === 'screws') strap = plus(strap, [20, 90]);
+    if (d.braceletTaper === 'taper') strap = plus(strap, [30, 150]);
+  }
+  if (LEATHERS.includes(d.strap)) {
+    if (d.leatherGrade === 'corrected') strap = times(strap, [0.5, 0.6]);
+    if (d.strapLining === 'rubberised') strap = plus(strap, [20, 120]);
+  }
+  if ((LEATHERS.includes(d.strap) || d.strap === 'canvas') && d.strapMake === 'hand') strap = plus(strap, [80, 350]);
+  if (d.strapBars === 'quick') strap = plus(strap, [5, 30]);
+  strap = times(strap, PLACE[d.strapOrigin]);
   add('Strap', strap, `${OPTIONS.strap[d.strap]}${metalStrap && perGram ? ` in ${x.material.name}` : ''}`);
 
   const stones = x.gemCount + x.dialStones;
   if (d.gem !== 'none' && stones) {
     const scale = (d.gemSize / 1.3) ** 2 * (d.gemSetting === 'baguette' ? 4 : 1);
-    add('Stones', [stones * STONE[d.gem][0] * scale, stones * STONE[d.gem][1] * scale], `${stones} × ${GEMS[d.gem].name.toLowerCase()}, set by hand`);
+    const g = STONE_GRADE[d.gemGrade], cert = d.gemCertificate === 'lab' ? [80, 300] : [0, 0];
+    add('Stones', [stones * STONE[d.gem][0] * scale * g[0] + cert[0], stones * STONE[d.gem][1] * scale * g[1] + cert[1]], `${stones} × ${GEMS[d.gem].name.toLowerCase()}, set by hand${d.gemGrade !== 'fine' ? `, ${OPTIONS.gemGrade[d.gemGrade].split(' (')[0].toLowerCase()} grade` : ''}`);
   }
   if (d.crownStyle === 'cabochon') add('Crown', [50, 300], 'cabochon-set');
   if (d.engravingMotif !== 'none') add('Engraving', times(ENGRAVING[d.engravingOn], q), `${OPTIONS.engravingMotif[d.engravingMotif]} on the ${OPTIONS.engravingOn[d.engravingOn].toLowerCase()}, ${d.quality === 'standard' ? 'cut by machine' : d.quality === 'haute' ? 'cut by hand' : 'machine-cut and finished by hand'}`);
-  if (d.engraving) add('Engraved text', [30, 150], 'on the back');
-  add('Finishing and assembly', FINISHING[d.quality], `${OPTIONS.quality[d.quality].toLowerCase()} level: assembly, regulation, testing and the hand-finishing hours`);
+  for (const [part, range, note] of personalCosts(d, derive(d))) add(part, range, note); // the client's own words and marks
+  add('Finishing and assembly', times(FINISHING[d.quality], PLACE[d.assembly]), `${OPTIONS.quality[d.quality].toLowerCase()} level: assembly, regulation, testing and the hand-finishing hours${d.assembly !== 'any' ? `, in ${OPTIONS.assembly[d.assembly]}` : ''}`);
 
   const excluded = entries(d.customWork).filter((e) => !NOTE_KEYS.test(e));
   const drivers = lines.sort((a, b) => b.high - a.high);
@@ -234,11 +274,12 @@ const an = (word) => (/^[aeio]/.test(word) ? 'an' : 'a');
 export function hueOf(design) {
   const d = normalize(design);
   if (d.coating === 'dlc-black') return 'black';
+  if (d.coating === 'pvd-rose') return 'rose';
   if (d.coating === 'pvd-gold') return /rose/i.test(getNote(d, 'PVD tone') ?? '') ? 'rose' : 'yellow';
-  return { 'gold-yellow': 'yellow', 'gold-rose': 'rose', 'gold-white': 'white', platinum: 'white', bronze: 'bronze', ceramic: 'black', 'forged-carbon': 'carbon' }[d.caseMaterial] ?? (/titanium/.test(d.caseMaterial) ? 'titanium' : 'steel');
+  return { 'gold-yellow': 'yellow', 'gold-14k': 'yellow', 'gold-rose': 'rose', 'gold-white': 'white', platinum: 'white', bronze: 'bronze', ceramic: 'black', 'forged-carbon': 'carbon' }[d.caseMaterial] ?? (/titanium/.test(d.caseMaterial) ? 'titanium' : 'steel');
 }
 /** A gold-coloured case that is not solid gold: gold-tone PVD on steel, the tone noted for the watchmaker. */
-export const goldLook = (hue, custom = '') => ({ caseMaterial: 'steel-316l', coating: 'pvd-gold', customWork: setNote(custom, 'PVD tone', hue === 'rose' ? 'rose gold (the drawing shows the yellow gold tone)' : null) });
+export const goldLook = (hue, custom = '') => ({ caseMaterial: 'steel-316l', coating: hue === 'rose' ? 'pvd-rose' : 'pvd-gold', customWork: setNote(custom, 'PVD tone', null) });
 
 function caseAt(d, level) {
   const hue = hueOf(d);
@@ -276,6 +317,13 @@ export function atLevel(design, level) {
   if (d.gem === 'lab-diamond' && level === 3) next.gem = 'diamond';
   if (d.dialFinish === 'enamel' && d.dialArt === 'classic' && level === 1) next.dialFinish = 'lacquer';
   if (d.dialFinish === 'lacquer' && level === 3 && !d.dateWindow) next.dialFinish = 'enamel';
+  // the newer choices follow the level too: how closely it is timed, whether the movement is dressed, how the stones are graded, what is stamped and sewn by hand
+  const cal = CALIBERS[next.caliber], mech = !isElectric(cal);
+  next.accuracy = !mech || level === 1 ? 'delivered' : level === 3 && cal.origin === 'Switzerland' ? 'chronometer' : 'regulated';
+  next.movementDecor = mech && level > 1 && next.caseback === 'display' ? (d.movementDecor === 'custom-rotor' && cal.type === 'automatic' ? 'custom-rotor' : 'decorated') : 'plain';
+  if (d.gem !== 'none') next.gemGrade = ['good', 'fine', 'top'][level - 1];
+  next.hallmark = level === 3 && CASE_MATERIALS[next.caseMaterial].precious ? 'assay' : 'maker';
+  if (LEATHERS.includes(next.strap)) Object.assign(next, { strapMake: level === 3 ? 'hand' : 'workshop', leatherGrade: 'full-grain' });
   const fixed = autofix(next);
   // The look is the client's: a level never changes the size or shape to make itself fit.
   return fixed.design.caseDiameter === d.caseDiameter && fixed.design.caseShape === d.caseShape ? fixed.design : autofix({ ...next, caliber: d.caliber }).design;
@@ -303,10 +351,20 @@ export function against(est, budget) {
   return est.low > max * 1.5 ? 'far over' : est.low > max ? 'over' : middle(est) > max ? 'tight' : 'inside';
 }
 
+export const ACCURACY_WORDS = {
+  delivered: 'As it leaves the factory: usually within 20 to 40 seconds a day, and you reset it about once a week.',
+  regulated: 'Your watchmaker tunes it on a timing machine in several positions, to about 10 seconds a day, and gives you the test sheet.',
+  chronometer: 'An independent Swiss office tests the bare movement for 15 days: it may lose 4 or gain 6 seconds a day, and the certificate comes with the watch.',
+};
+/** The seconds-a-day promise of a design, in one plain sentence. */
+export const accuracyPromise = (design) => {
+  const d = normalize(design), c = CALIBERS[d.caliber];
+  return isElectric(c) ? 'It runs on a quartz crystal: within about 15 to 20 seconds a month, with nothing to adjust.' : ACCURACY_WORDS[d.accuracy];
+};
 export const sameDesign = (a, b) => JSON.stringify(normalize(a)) === JSON.stringify(normalize(b));
 const low = (t) => `${t.charAt(0).toLowerCase()}${t.slice(1)}`;
 const cap = (t) => `${t.charAt(0).toUpperCase()}${t.slice(1)}`;
-export const caseName = (d) => (d.coating === 'pvd-gold' ? `${hueOf(d) === 'rose' ? 'rose-gold' : 'gold'}-tone PVD on ${CASE_MATERIALS[d.caseMaterial].name}` : d.coating === 'dlc-black' ? `black DLC on ${CASE_MATERIALS[d.caseMaterial].name}` : CASE_MATERIALS[d.caseMaterial].name);
+export const caseName = (d) => (d.coating === 'pvd-gold' || d.coating === 'pvd-rose' ? `${hueOf(d) === 'rose' ? 'rose-gold' : 'gold'}-tone PVD on ${CASE_MATERIALS[d.caseMaterial].name}` : d.coating === 'dlc-black' ? `black DLC on ${CASE_MATERIALS[d.caseMaterial].name}` : CASE_MATERIALS[d.caseMaterial].name);
 
 /** What differs between two versions of the same look, and what each difference buys. */
 export function differences(from, to) {
@@ -326,6 +384,7 @@ export function differences(from, to) {
       cb.reserve && ca.reserve && Math.abs(cb.reserve - ca.reserve) >= 5 && `${cb.reserve} hours of reserve against ${ca.reserve}`, xb.thickness !== xa.thickness && `the watch is ${xb.thickness} mm thick instead of ${xa.thickness} mm`].filter(Boolean);
     out.push(`Movement: ${cb.name} instead of ${ca.name}${facts.length ? `: ${facts.join('; ')}` : ''}. ${cb.upkeep}`);
   }
+  if (a.accuracy !== b.accuracy) out.push(`Accuracy: ${low(OPTIONS.accuracy[b.accuracy])} instead of ${low(OPTIONS.accuracy[a.accuracy])}. ${ACCURACY_WORDS[b.accuracy]}`);
   if (a.quality !== b.quality) out.push(`Finishing: ${low(OPTIONS.quality[b.quality])} instead of ${low(OPTIONS.quality[a.quality])}. ${{ standard: 'Clean machine finishing, checked and assembled by hand: nothing is wrong with it, it is simply fewer bench hours.', fine: 'Bevels, brushing and polish are finished by hand wherever they show: days of bench time rather than hours.', haute: 'Every surface, seen or unseen, is finished by hand (bevels, black polish, engraving cut with a graver rather than a machine): weeks of bench time, and the part of a watch that cannot be added later.' }[b.quality]}`);
   if (a.crystal !== b.crystal) out.push(`Crystal: ${low(OPTIONS.crystal[b.crystal])} instead of ${low(OPTIONS.crystal[a.crystal])}. ${b.crystal === 'sapphire' ? 'Sapphire is very hard to scratch; it will look new in twenty years.' : 'It scratches sooner than sapphire and is cheap to replace when it does.'}`);
   if (a.strap !== b.strap) out.push(`Strap: ${low(OPTIONS.strap[b.strap])}${getNote(b, 'Strap') ? ` (${getNote(b, 'Strap')})` : ''} instead of ${low(OPTIONS.strap[a.strap])}${getNote(a, 'Strap') ? ` (${getNote(a, 'Strap')})` : ''}. ${EXOTIC.includes(b.strap) ? 'The real skin: deeper scales, a longer life, and CITES papers where the law asks for them.' : 'The same look from a pace away, at a fraction of the price, and easy to replace.'}`);
@@ -444,7 +503,8 @@ const note = (d, key, value) => ({ customWork: setNote(d.customWork, key, value)
 function rawChoices(key, d, state) {
   const x = derive(d), c = x.caliber, hue = hueOf(d);
   const out = [];
-  const add = (label, patch, why) => out.push({ label, patch, note: why });
+  const add = (label, patch, why, more = false) => out.push({ label, patch, note: why, more });
+  const MORE = true; // asked only when the client wants more detail
   if (key === 'case') {
     if (hue === 'yellow' || hue === 'rose') {
       add(`${hue === 'rose' ? 'Rose-gold' : 'Gold'}-tone PVD on steel`, goldLook(hue, d.customWork), 'The colour of gold as a hard coating over steel: light, tough, and it cannot be re-polished if it wears at an edge.');
@@ -465,14 +525,18 @@ function rawChoices(key, d, state) {
     if (d.gem !== 'none') {
       add('Laboratory-grown diamonds', { gem: 'lab-diamond' }, 'The same stone in every optical and physical respect, grown rather than mined.');
       add('Natural diamonds', { gem: 'diamond' }, 'Identical to the eye; you pay for rarity and resale.');
-      if (d.bezel === 'gemset') add(d.gemSetting === 'baguette' ? 'Brilliant-cut stones' : 'Baguette-cut stones', { gemSetting: d.gemSetting === 'baguette' ? 'bezel' : 'baguette' }, d.gemSetting === 'baguette' ? 'Round stones in a row: more sparkle, far less cutting work.' : 'Long step-cut stones set edge to edge: each is cut to its neighbour, so it is several times the work.');
+      if (d.bezel === 'gemset') add(d.gemSetting === 'baguette' ? 'Brilliant-cut stones' : 'Baguette-cut stones', { gemSetting: d.gemSetting === 'baguette' ? 'bezel' : 'baguette' }, d.gemSetting === 'baguette' ? 'Round stones in a row: more sparkle, far less cutting work.' : 'Long step-cut stones set edge to edge: each is cut to its neighbour, so it is several times the work.', MORE);
       add('No stones', { gem: 'none', ...(d.bezel === 'gemset' && { bezel: 'smooth' }) }, 'The metal alone; it changes the look, and removes the setter’s hours.');
     } else if (!BEZELS[d.bezel].rotating && d.bezel !== 'tachymeter') {
       for (const [id, why] of [['smooth', 'A plain polished ring: the least work, and the quietest frame for the dial.'], ['stepped', 'Two polished steps: a little more depth for a little more turning.'], ['coin', 'A fine milled edge, cut on the lathe.'], ['fluted', 'Deep flutes that catch the light: more machining and hand polishing.']]) add(BEZELS[id].name, { bezel: id }, `${why} It changes the outline a little.`);
     } else {
-      add('Ceramic insert, black', { bezelColor: 'black' }, 'A ceramic scale ring: it does not fade or scratch.');
+      const colour = d.bezelColor === 'metal' ? 'black' : d.bezelColor;
+      add(`Ceramic insert, ${colour}`, { bezelColor: colour, bezelInsert: 'ceramic' }, 'A ceramic scale ring: it does not fade or scratch.');
       add('Engraved metal scale', { bezelColor: 'metal' }, 'The scale cut straight into the metal: a tool-watch look that picks up wear honestly.');
-      add('Ceramic insert, blue', { bezelColor: 'blue' }, 'The same ring in blue.');
+      add(`Aluminium insert, ${colour}`, { bezelColor: colour, bezelInsert: 'aluminium' }, 'The traditional ring: it scratches and fades into a vintage look, and costs little to replace.');
+      add(`Sapphire insert, ${colour}`, { bezelColor: colour, bezelInsert: 'sapphire' }, 'A glass-like ring with a deep shine; it can shatter from a sharp knock.');
+      add('Ceramic insert, blue', { bezelColor: 'blue', bezelInsert: 'ceramic' }, 'The same ring in blue.', MORE);
+      if (BEZELS[d.bezel].rotating) add('60 clicks instead of 120', { bezelClicks: '60' }, 'One click a minute: a firmer, simpler action.', MORE);
     }
   }
   if (key === 'dial') {
@@ -481,32 +545,42 @@ function rawChoices(key, d, state) {
       add('Sawn and bevelled entirely by hand', { quality: 'haute' }, 'A piercing saw and files, every inner angle polished: weeks of work, and it shows under a loupe.');
       add('Frosted bridges', { bridgeFinish: 'frosted' }, 'A matte, sparkling surface instead of a straight grain.');
     } else if (d.dialFinish === 'guilloche') {
-      add('Guilloché, stamped or CNC-cut', note(d, 'Dial', 'guilloché pattern stamped or CNC-cut'), 'The same pattern made by machine: crisp and regular, at a fraction of the hours.');
-      add('Guilloché, hand-turned on a rose engine', note(d, 'Dial', 'guilloché hand-turned on a rose engine'), 'Cut line by line by a guillocheur: the light moves across it differently, and few workshops can do it.');
+      add('Guilloché, stamped or CNC-cut', { patternMake: 'cnc', customWork: setNote(d.customWork, 'Dial', null) }, 'The same pattern made by machine: crisp and regular, at a fraction of the hours.');
+      add('Guilloché, hand-turned on a rose engine', { patternMake: 'hand', customWork: setNote(d.customWork, 'Dial', null) }, 'Cut line by line by a guillocheur: the light moves across it differently, and few workshops can do it.');
       add('Lacquer in the same colour', { dialFinish: 'lacquer' }, 'A smooth, deep gloss instead of the cut pattern.');
     } else {
       add('Lacquer', { dialFinish: 'lacquer' }, 'Layers of lacquer polished flat: deep gloss in your colour.');
       add('Grand feu enamel', { dialFinish: 'enamel', dialArt: 'classic', dateWindow: false }, 'Glass fired in a kiln: it never fades. No date window, because cutting one risks cracking it.');
       add('Sunburst', { dialFinish: 'sunburst' }, 'A brushed metal dial under coloured lacquer: it flares as the wrist turns.');
       add('Guilloché, engine-turned', { dialFinish: 'guilloche', dialArt: 'barleycorn' }, 'A cut pattern under your colour: more work, more life in the light.');
+      add('Gradient (fumé)', { dialFinish: 'gradient' }, 'Your colour bright at the centre, falling to near black at the rim.', MORE);
+      if (dateHour(d)) add('Date disc matched to the dial', { dateDisc: 'matched' }, 'The date wheel printed in the dial colour, so the window does not stand out.', MORE);
+      if (dateHour(d) && d.datePosition !== 'at-6') add('Date at 6', { datePosition: 'at-6' }, 'The window moves to 6, which keeps the dial symmetrical.', MORE);
     }
   }
   if (key === 'markers') {
     if (d.markers !== 'none' && d.dialFinish !== 'skeleton') {
-      add('Printed', note(d, 'Markers', 'printed on the dial'), 'Pad-printed in lacquer: flat, crisp, and the least work.');
-      add('Applied', note(d, 'Markers', 'applied, each polished and riveted to the dial'), 'Separate polished pieces fixed through the dial: they catch the light and give the dial depth.');
+      add('Printed', { markerMake: 'printed', customWork: setNote(d.customWork, 'Markers', null) }, 'Pad-printed in lacquer: flat, crisp, and the least work.');
+      add('Applied', { markerMake: 'applied', customWork: setNote(d.customWork, 'Markers', null) }, 'Separate polished pieces fixed through the dial: they catch the light and give the dial depth.');
     }
     if (d.lume === 'none') add('With lume', { lume: 'bgw9' }, 'Super-LumiNova on markers and hands, so the time reads in the dark.');
     else add('No lume', { lume: 'none' }, 'A cleaner, dressier dial that cannot be read in the dark.');
-    if (d.markerColor !== 'gilt') add('Gilt markers', { markerColor: 'gilt' }, 'The markers in a gold tone; it changes the look a little.');
+    if (d.markerColor !== 'gilt') add('Gilt markers', { markerColor: 'gilt' }, 'The markers in a gold tone; it changes the look a little.', MORE);
+    if (d.lume !== 'none') {
+      add('Extra-strong glow grade', { lumeGrade: 'strong' }, 'A premium grade of the same paint that stays readable much longer into the night.', MORE);
+      add('Vintage cream glow', { lume: 'cream' }, 'A warm beige tone, like an old watch; a little dimmer.', MORE);
+      add('Whole dial glows', { lumeDial: 'full' }, 'The whole face lights up at night; by day the dial is pale.', MORE);
+    }
   }
   if (key === 'hands') {
     add('Stamped and plated', note(d, 'Hands', 'stamped and plated'), 'Cut by a press and plated: perfectly sound, flat under a loupe.');
     add('Diamond-cut and hand-polished', note(d, 'Hands', 'diamond-cut, bevelled and hand-polished'), 'Each hand cut with facets and polished: they flash as they turn.');
     if (d.handColor === 'blued') {
       add('Flame-blued steel', note(d, 'Hands', 'steel, flame-blued by hand, hand-polished'), 'Polished steel heated until it turns blue: the colour shifts from black to electric blue with the light.');
-      add('Blue lacquer', note(d, 'Hands', 'blue lacquered, stamped'), 'The colour of blued steel, painted: flat and even, without the play of light.');
+      add('Blue lacquer', { handColor: 'blue-painted', customWork: setNote(d.customWork, 'Hands', null) }, 'The colour of blued steel, painted: flat and even, without the play of light.');
     }
+    if (d.handColor === 'blue-painted') add('Flame-blued steel', { handColor: 'blued' }, 'Polished steel heated until it turns blue: the colour shifts from black to electric blue with the light.');
+    if (d.lume !== 'none') add(d.handLume === 'plain' ? 'Glowing hands' : 'Plain hands, no glow', { handLume: d.handLume === 'plain' ? 'lumed' : 'plain' }, d.handLume === 'plain' ? 'The hands are filled with the same glowing paint as the markers.' : 'Polished metal only: dressier, and unreadable in the dark.', MORE);
   }
   if (key === 'crystal') {
     add('Mineral glass', { crystal: 'mineral' }, 'Hardened glass: it scratches sooner and costs little to replace.');
@@ -518,6 +592,8 @@ function rawChoices(key, d, state) {
     add(d.crown === 'screw-down' ? 'Push-pull crown' : 'Screw-down crown', { crown: d.crown === 'screw-down' ? 'push-pull' : 'screw-down' }, d.crown === 'screw-down' ? 'Simpler to wind and set every day; sealed for rain and washing rather than swimming.' : 'It screws against a gasket: the safe choice near water, one more step when setting.');
     add('Cabochon-set crown', { crownStyle: 'cabochon' }, 'A small polished stone set in the crown: a jeweller’s touch.');
     add('Ribbed onion crown', { crownStyle: 'onion' }, 'Larger and easier to grip: a classical shape.');
+    add(d.crownGuards === 'guards' ? 'No crown guards' : 'Crown guards', { crownGuards: d.crownGuards === 'guards' ? 'none' : 'guards' }, d.crownGuards === 'guards' ? 'A clean case side; the crown takes every knock.' : 'Case shoulders rise each side of the crown and take the knocks for it.', MORE);
+    if (d.crownPosition !== '9') add('Crown on the left', { crownPosition: '9' }, 'Mirrored for wearing on the right wrist; the movement is turned half a circle.', MORE);
   }
   if (key === 'strap') {
     if (d.strap === 'bracelet' || d.strap === 'milanese') {
@@ -528,9 +604,16 @@ function rawChoices(key, d, state) {
       else add('Genuine alligator', { strap: 'alligator', customWork: setNote(d.customWork, 'Strap', null) }, 'The real skin, with deep scales and a long life; CITES papers apply.');
       if (d.strap !== 'cordovan') add('Shell cordovan', { strap: 'cordovan', customWork: setNote(d.customWork, 'Strap', null) }, 'Dense, smooth horse leather that rolls rather than creases and lasts for decades.');
     }
-    add('Folding deployant clasp', note(d, 'Buckle', 'folding deployant clasp'), 'The strap is never bent sharply, so it lasts longer, and the watch cannot fall while you fasten it. On a gold watch the clasp is gold too.');
-    if (state?.wrist) add(`Cut to your ${state.wrist} cm wrist`, note(d, 'Strap length', `cut for a ${state.wrist} cm wrist, buckle centred under the wrist`), 'Made to your length instead of a standard one, so the buckle sits centred and no long tail is left over.');
-    else add('Lined in rubberised calf', note(d, 'Strap lining', 'rubberised calf, sweat-resistant'), 'A lining that shrugs off sweat and water: the strap lasts years longer.');
+    const metal = METAL_BANDS.includes(d.strap);
+    if (metal) add('Clasp with quick adjustment', { clasp: 'micro' }, 'The clasp slides a few millimetres without tools, for hot days and swelling wrists; it is a little longer.');
+    else add('Folding deployant clasp', { clasp: 'folding', customWork: setNote(d.customWork, 'Buckle', null) }, 'The strap is never bent sharply, so it lasts longer, and the watch cannot fall while you fasten it. On a gold watch the clasp is gold too.');
+    if (state?.wrist) add(`Cut to your ${state.wrist} cm wrist`, note(d, 'Strap length', `cut for a ${state.wrist} cm wrist, buckle centred under the wrist`), 'Made to your length instead of a standard one, so the buckle sits centred and no long tail is left over.', MORE);
+    else if (LEATHERS.includes(d.strap)) add('Lined in rubberised calf', { strapLining: 'rubberised', customWork: setNote(d.customWork, 'Strap lining', null) }, 'A lining that shrugs off sweat and water: the strap lasts years longer.', MORE);
+    if (d.strap === 'bracelet') {
+      add('Screwed links', { braceletFix: 'screws' }, 'Links held by small screws, easy to resize at home; check them once a year.', MORE);
+      add('Tapered toward the clasp', { braceletTaper: 'taper' }, 'The bracelet slims toward the clasp: lighter under the wrist and more elegant.', MORE);
+    }
+    add('Quick-release bars', { strapBars: 'quick' }, 'A small lever frees the strap in seconds, so you can change straps without tools.', MORE);
   }
   if (key === 'movement') {
     for (const [origin, , adjective] of ORIGINS) {
@@ -538,8 +621,10 @@ function rawChoices(key, d, state) {
       if (id) add(`${CALIBERS[id].name} (${adjective})`, { caliber: id, customWork: setNote(d.customWork, 'Movement grade', null) }, `${CALIBERS[id].note}. ${CALIBERS[id].upkeep}`);
     }
     if (c.type !== 'quartz') {
-      add('Decorated, regulated in five positions', note(d, 'Movement grade', 'decorated (striped bridges, blued screws, perlage), regulated in five positions'), 'The same calibre in its better grade: nicer to see through the back and timed more closely.');
-      add('Chronometer-regulated', note(d, 'Movement grade', 'chronometer-regulated (to about −4/+6 seconds a day), decorated'), 'Timed to chronometer tolerances on the bench: the most accurate a mechanical watch gets, for many more hours of regulation.');
+      const clear = setNote(d.customWork, 'Movement grade', null);
+      add('Regulated by your watchmaker', { accuracy: 'regulated', customWork: clear }, 'Tuned on a timing machine to about 10 seconds a day: the best-value step in accuracy.', MORE);
+      add('Decorated, regulated in five positions', { accuracy: 'regulated', movementDecor: 'decorated', customWork: clear }, 'The same calibre dressed with striped bridges and blued screws: nicer to see through the back and timed more closely.', MORE);
+      add('Certified chronometer', { accuracy: 'chronometer', movementDecor: 'decorated', customWork: clear }, 'Tested for 15 days by the independent Swiss office, to between 4 seconds slow and 6 fast a day: proof on paper, for a Swiss movement.', MORE);
     }
   }
   return out;
@@ -554,7 +639,8 @@ export function componentStep(design, key, state = {}, parts = {}) {
   const d = normalize(design), before = estimate(d), currency = state.budget?.currency;
   const fields = parts.fields?.(key) ?? [];
   const seen = [];
-  const choices = rawChoices(key, d, state).flatMap((ch) => {
+  const detail = state.build?.detail === key || state.detail === true;
+  const choices = rawChoices(key, d, state).filter((ch) => detail || !ch.more).flatMap((ch) => {
     const wish = normalize({ ...d, ...ch.patch }), fixed = autofix(wish);
     if (sameDesign(fixed.design, d) || Object.keys(ch.patch).some((k) => fixed.design[k] !== wish[k])) return [];
     const id = JSON.stringify(fixed.design);
@@ -563,7 +649,7 @@ export function componentStep(design, key, state = {}, parts = {}) {
     // The patch is everything that moves, so that applying it alone gives a buildable watch.
     const patch = Object.fromEntries(Object.keys(d).filter((k) => fixed.design[k] !== d[k]).map((k) => [k, fixed.design[k]]));
     return [{ label: ch.label, patch, estimateDelta: deltaOf(before, estimate(fixed.design), currency), note: ch.note }];
-  }).slice(0, 4);
+  }).slice(0, detail ? 6 : 4);
   // The recommendation follows the budget: the choice that the client's level of this look would take.
   let recommended = 'Keep as is';
   if (state.budget) {
@@ -573,7 +659,7 @@ export function componentStep(design, key, state = {}, parts = {}) {
     if (want) recommended = want.label;
   }
   const list = parts.keys ?? Object.keys(PART_LABEL);
-  return { key, label: PART_LABEL[key], step: list.indexOf(key) + 1, of: list.length, current: currentOf(key, d), choices, recommended, total: priced(before, currency) };
+  return { key, label: PART_LABEL[key], step: list.indexOf(key) + 1, of: list.length, current: currentOf(key, d), choices, recommended, total: priced(before, currency), detail };
 }
 
 /** The component as it is now, in a few words. */
@@ -584,12 +670,12 @@ export function currentOf(key, design) {
     case: `${caseName(d)}, ${x.shape.name.toLowerCase()}, ${d.caseDiameter} mm wide and ${x.thickness} mm thick, ${low(OPTIONS.caseFinish[d.caseFinish])}, ${d.waterResistance} m`,
     bezel: `${low(BEZELS[d.bezel].name)} bezel${d.gem !== 'none' ? `, ${x.gemCount + x.dialStones} × ${low(GEMS[d.gem].name)}` : ', no stones'}`,
     dial: d.dialFinish === 'skeleton' ? `openworked movement, ${low(OPTIONS.bridgeColor[d.bridgeColor])} bridges, ${low(OPTIONS.bridgeFinish[d.bridgeFinish])}` : `${low(OPTIONS.dialFinish[d.dialFinish])}${d.dialArt !== 'classic' ? ` (${low(OPTIONS.dialArt[d.dialArt])})` : ''}${n('Dial') ? `, ${n('Dial')}` : ''}${d.dateWindow ? ', with a date window' : ''}`,
-    markers: `${low(OPTIONS.markers[d.markers])}${n('Markers') ? `, ${n('Markers')}` : ''}, ${d.lume === 'none' ? 'no lume' : OPTIONS.lume[d.lume]}`,
+    markers: `${low(OPTIONS.markers[d.markers])}${d.markerMake !== 'auto' ? `, ${low(OPTIONS.markerMake[d.markerMake])}` : n('Markers') ? `, ${n('Markers')}` : ''}, ${d.lume === 'none' ? 'no lume' : OPTIONS.lume[d.lume]}${d.lume !== 'none' && d.lumeGrade === 'strong' ? ', extra-strong grade' : ''}${d.lume !== 'none' && d.lumeDial === 'full' ? ', whole dial glows' : ''}`,
     hands: `${low(OPTIONS.handStyle[d.handStyle])} hands, ${low(OPTIONS.handColor[d.handColor])}${n('Hands') ? ` (${n('Hands')})` : ''}`,
     crystal: `${low(OPTIONS.crystal[d.crystal])}, ${low(OPTIONS.crystalShape[d.crystalShape])}, ${low(OPTIONS.arCoating[d.arCoating])}`,
-    crown: `${low(OPTIONS.crown[d.crown])}, ${low(OPTIONS.crownStyle[d.crownStyle])}, at ${d.crownPosition} o’clock`,
-    strap: `${low(OPTIONS.strap[d.strap])}${n('Strap') ? ` (${n('Strap')})` : ''}, ${d.lugWidth} mm wide${n('Buckle') ? `, ${n('Buckle')}` : ', pin buckle'}${n('Strap lining') ? `, lined in ${n('Strap lining')}` : ''}${n('Strap length') ? `, ${n('Strap length')}` : ''}`,
-    movement: `${x.caliber.name}, ${x.caliber.type === 'manual' ? 'hand-wound' : x.caliber.type}, made in ${x.caliber.origin}${n('Movement grade') ? `, ${n('Movement grade')}` : ', standard grade'}`,
+    crown: `${low(OPTIONS.crown[d.crown])}, ${low(OPTIONS.crownStyle[d.crownStyle])}, at ${d.crownPosition} o’clock${d.crownGuards === 'guards' ? ', with crown guards' : ''}`,
+    strap: `${low(OPTIONS.strap[d.strap])}${n('Strap') ? ` (${n('Strap')})` : ''}, ${d.lugWidth} mm wide${d.clasp !== 'auto' ? `, ${low(OPTIONS.clasp[d.clasp])}` : n('Buckle') ? `, ${n('Buckle')}` : METAL_BANDS.includes(d.strap) ? ', folding clasp' : ', pin buckle'}${d.strapLining === 'rubberised' && LEATHERS.includes(d.strap) ? ', sweat-proof lining' : n('Strap lining') ? `, lined in ${n('Strap lining')}` : ''}${n('Strap length') ? `, ${n('Strap length')}` : ''}`,
+    movement: `${x.caliber.name}, ${x.caliber.type === 'manual' ? 'hand-wound' : x.caliber.type}, made in ${x.caliber.origin}${n('Movement grade') ? `, ${n('Movement grade')}` : d.accuracy !== 'delivered' || d.movementDecor !== 'plain' ? `, ${[d.accuracy !== 'delivered' && low(OPTIONS.accuracy[d.accuracy]), d.movementDecor !== 'plain' && low(OPTIONS.movementDecor[d.movementDecor])].filter(Boolean).join(', ')}` : ', standard grade'}`,
   }[key];
 }
 
@@ -612,7 +698,7 @@ export function stepText(step, state = {}) {
   return [`Component ${step.step} of ${step.of}: ${step.label}.`, `Now: ${step.current}.`,
     lines.length ? `The real choices, each keeping the look:\n${lines.join('\n')}` : 'There is no other sound way to make this part of your watch as it stands.',
     `${why} ${ALSO[step.key]}`, `Running estimate for the whole watch: ${money(step.total.low, step.total.currency)} to ${money(step.total.high, step.total.currency)}, an orientation that watchmakers’ offers replace.`,
-    'Give me the number or name of a choice, say “keep” to leave it as it is, or “skip” to come back to it later.'].join('\n\n');
+    `Give me the number or name of a choice, say “keep” to leave it as it is, or “skip” to come back to it later.${step.detail ? '' : ' Say “more detail” for the finer choices of this part.'}`].join('\n\n');
 }
 
 export const BUILD = {
@@ -621,6 +707,7 @@ export const BUILD = {
   keep: /^\s*(keep|keep (it|this|that)( as (it )?is)?|as (it )?is|leave it( as (it )?is)?|no change|fine as (it )?is|next|continue|go on|move on|carry on|ok(ay)?|yes|good|fine)[\s.!]*$/,
   skip: /^\s*(skip( it| this| that)?|later|pass|not now|come back to (it|this)( later)?|i don(’|')?t know( yet)?|not sure)[\s.!]*$/,
   stop: /\b(stop (the )?(build|walkthrough)|that(’|')?s enough|enough for now|back to the (look|design)|finish (the )?build|summary|sum(marise|marize)? (it )?up|where (do|does) (we|it|the build) stand)\b/,
+  detail: /\b(more|further|finer|all the|every) (detail|details|choices|options)\b|\bin (more )?detail\b|\bgo deeper\b/,
   heading: /Component (\d) of \d+: /,
   summary: 'Where the build stands',
 };
@@ -635,7 +722,7 @@ export function jumpTo(text) {
 /** The choice a client picked at a step, by number or by name; null when the words are not a pick. */
 export function pick(text, step) {
   const words = String(text ?? '').toLowerCase().trim().replace(/[.!]+$/, '');
-  const n = words.match(/^(?:option |choice |number |no\.? ?|#)?([1-4])$/)?.[1] ?? { first: 1, second: 2, third: 3, fourth: 4 }[words.match(/^(?:the )?(first|second|third|fourth)( one| option| choice)?$/)?.[1]];
+  const n = words.match(/^(?:option |choice |number |no\.? ?|#)?([1-6])$/)?.[1] ?? { first: 1, second: 2, third: 3, fourth: 4 }[words.match(/^(?:the )?(first|second|third|fourth)( one| option| choice)?$/)?.[1]];
   if (n) return step.choices[Number(n) - 1] ?? null;
   return step.choices.find((ch) => ch.label.toLowerCase() === words) ?? step.choices.find((ch) => words.length > 4 && ch.label.toLowerCase().includes(words)) ?? null;
 }
@@ -654,7 +741,7 @@ export function summary(design, state, keys = Object.keys(PART_LABEL)) {
 // ---------- what is known about the client, carried from turn to turn ----------
 const blank = () => ({ budget: null, wrist: null, asked: { level: false, size: false, build: false }, build: { at: null, done: {} } });
 let memo = blank();
-const copy = (s) => ({ budget: s.budget && typeof s.budget === 'object' ? { ...s.budget } : null, wrist: Number(s.wrist) > 0 ? Number(s.wrist) : null, asked: { ...blank().asked, ...s.asked }, build: { at: Object.hasOwn(PART_LABEL, s.build?.at) ? s.build.at : null, done: { ...(s.build?.done ?? {}) } } });
+const copy = (s) => ({ budget: s.budget && typeof s.budget === 'object' ? { ...s.budget } : null, wrist: Number(s.wrist) > 0 ? Number(s.wrist) : null, asked: { ...blank().asked, ...s.asked }, build: { at: Object.hasOwn(PART_LABEL, s.build?.at) ? s.build.at : null, done: { ...(s.build?.done ?? {}) }, ...(Object.hasOwn(PART_LABEL, s.build?.detail) && { detail: s.build.detail }) } });
 const clientSaid = (h) => (h && typeof h === 'object' ? (['me', 'client', 'user', 'you'].includes(h.who) || h.from === 'client' || h.role === 'user' ? String(h.text ?? h.content ?? '') : null) : String(h ?? ''));
 // Words that only the atelier's own invitations contain: finding one in the conversation means it was asked.
 export const INVITE = { level: 'at three levels', size: 'strip of paper', build: 'component by component' };
@@ -844,3 +931,163 @@ export function shadesList(sh) {
   ];
 }
 export const shadesLine = (sh) => (sh && sh.options.length ? `I can take this ${sh.label.toLowerCase()} lighter, deeper, warmer, cooler or more muted${sh.pairings[0] ? `, or pick it up with ${pairingWords(sh.pairings[0])}` : ''}: just say the word.` : '');
+
+// ---------- everything buyers ask for (begin): plain words shared by the panel, the spec, the watchmaker's sheet and the chat ----------
+export const RUNS = {
+  quartz: { name: 'Battery', line: 'No winding. Most accurate. New battery every few years.' },
+  solar: { name: 'Light-powered', line: 'Charges from any light. No battery changes for years.' },
+  automatic: { name: 'Automatic', line: 'Winds itself as you wear it.' },
+  manual: { name: 'Hand-wound', line: 'You wind it every day or two. Slimmer.' },
+};
+export const EXTRAS = {
+  none: { name: 'None', line: 'Just the time.' },
+  chrono: { name: 'Stopwatch', line: 'Start, stop and reset buttons.' },
+  gmt: { name: 'Second time zone', line: 'An extra hand for another city.' },
+  moonphase: { name: 'Moon phase', line: 'A small window shows the moon as it is tonight.' },
+  powerreserve: { name: 'Power gauge', line: 'A small hand shows how much running time is left.' },
+  openheart: { name: 'Open heart', line: 'See it beat through the dial.' },
+};
+export const runOf = (type) => RUNS[type] ?? { name: String(type).charAt(0).toUpperCase() + String(type).slice(1), line: '' };
+export const extraOf = (c) => c.complications.find((k) => k !== 'none' && EXTRAS[k]) ?? 'none';
+/** The movement of a watch as a person says it: { plain: "Automatic · made in Switzerland", model: "Sellita SW300-1" }. */
+export function movementWords(design) {
+  const c = CALIBERS[design?.caliber] ?? CALIBERS[normalize(design).caliber], extra = extraOf(c);
+  return { plain: `${runOf(c.type).name}${extra !== 'none' ? `, ${EXTRAS[extra].name.toLowerCase()}` : ''}${c.origin ? ` · made in ${c.origin}` : ''}`, model: c.name };
+}
+/** Calibre facts a buyer asks about, as plain sentences. */
+export function calibreFacts(c) {
+  if (isElectric(c)) return [c.type === 'solar' ? 'Charges from daylight or a lamp; a full charge lasts for months in the dark.' : 'Runs on a battery; nothing to wind.'];
+  return [
+    c.hack === false ? 'The seconds hand keeps running while you set the time.' : 'The seconds hand stops when you pull the crown, so you can set it to the second.',
+    c.type === 'manual' ? 'You wind it by the crown.' : c.handWind === false ? 'It winds only by wearing; the crown cannot wind it.' : 'It also winds by the crown, to start it after a rest.',
+    c.reserve ? `Runs about ${c.reserve} hours off the wrist.` : null,
+  ].filter(Boolean);
+}
+
+const PLACE_NAME = { any: null, switzerland: 'Switzerland', germany: 'Germany', japan: 'Japan', asia: 'China or Hong Kong', europe: 'Europe' };
+/** Where each part comes from, as far as the design says: [{ part, place }] with place null where the watchmaker chooses. */
+export function originsOf(design) {
+  const d = normalize(design), c = CALIBERS[d.caliber];
+  return [['Movement', c.origin], ['Case', PLACE_NAME[d.caseOrigin]], ['Dial', PLACE_NAME[d.dialOrigin]], ['Hands', PLACE_NAME[d.handsOrigin]], ['Strap', PLACE_NAME[d.strapOrigin]], ['Assembly and final check', PLACE_NAME[d.assembly]]]
+    .map(([part, place]) => ({ part, place: place ?? null }));
+}
+/**
+ * The origin words this design may carry on the dial or papers, by the rules as they stand, and what is missing if it may not.
+ * "Swiss made": a Swiss movement, cased up and finally checked in Switzerland, with at least 60 % of the making cost Swiss.
+ * Germany sets no percentage: the decisive making steps and the final assembly must be German.
+ * @returns {{label:string|null, share:number, missing:string[], line:string}}
+ */
+export function originLabel(design) {
+  const d = normalize(design), c = CALIBERS[d.caliber];
+  let est = { drivers: [] };
+  try { est = estimate(d); } catch { /* a value newer than the price tables: the share reads as unknown, never as met */ }
+  const midOf = (part) => { const l = est.drivers.find((e) => e.part === part); return l ? (l.low + l.high) / 2 : 0; };
+  // the making cost of the watch head; the strap, the stones and precious metal by weight are left out, as the rule leaves them out
+  const head = ['Movement', 'Case', 'Dial', 'Hands', 'Crystal and back', 'Finishing and assembly'];
+  const total = head.reduce((sum, p) => sum + midOf(p), 0) || 1;
+  const swiss = (c.origin === 'Switzerland' ? midOf('Movement') : 0) + (d.caseOrigin === 'switzerland' ? midOf('Case') : 0) + (d.dialOrigin === 'switzerland' ? midOf('Dial') : 0)
+    + (d.handsOrigin === 'switzerland' ? midOf('Hands') : 0) + (d.assembly === 'switzerland' ? midOf('Finishing and assembly') : 0);
+  const share = Math.round((swiss / total) * 100);
+  const missing = [];
+  if (c.origin !== 'Switzerland') missing.push('a Swiss movement');
+  if (d.assembly !== 'switzerland') missing.push('assembly and final check in Switzerland');
+  if (share < 60) missing.push(`60% of the making cost in Switzerland (now about ${share}%)`);
+  if (!missing.length) return { label: 'Swiss made', share, missing, line: `This watch may say “Swiss made”: Swiss movement, cased and checked in Switzerland, about ${share}% of the making cost Swiss.` };
+  const german = d.assembly === 'germany' && d.caseOrigin === 'germany';
+  if (german) return { label: 'Made in Germany', share, missing, line: 'This watch may say “Made in Germany”: the case is made and the watch assembled and checked there. The movement’s own country is stated beside it.' };
+  const wanted = d.assembly === 'switzerland' || [d.caseOrigin, d.dialOrigin, d.handsOrigin].includes('switzerland');
+  return { label: null, share, missing, line: wanted
+    ? `This watch may not say “Swiss made” yet. It still needs ${missing.join(', and ')}.`
+    : d.assembly === 'germany' ? 'This watch may say “Assembled in Germany”. “Made in Germany” also needs a German-made case.'
+      : `No origin label is claimed. The papers list each part’s country: the movement is made in ${c.origin}.` };
+}
+/** Total weight on the wrist against a watch people know. */
+export function weightWords(design) {
+  const x = derive(normalize(design)), w = x.weight;
+  return `About ${w} g with the strap: ${w < 70 ? 'light, easy to forget on the wrist' : w < 120 ? 'a normal weight, like a steel watch on leather (about 80 g)' : w < 170 ? 'solid, like a steel sports watch on a bracelet (about 150 g)' : 'heavy; you will feel it all day'}.`;
+}
+/**
+ * How a choice shows in the picture: 'drawn', 'fact' (cannot be seen on the front of a real watch either, so it is stated) or 'later' (visible on the real watch, not in the drawing yet).
+ */
+const FACTS = ['accuracy', 'hallmark', 'assembly', 'caseOrigin', 'dialOrigin', 'handsOrigin', 'strapOrigin', 'thicknessTarget', 'bezelClicks', 'gemGrade', 'gemCertificate', 'lumeGrade', 'braceletLinks', 'leatherGrade'];
+const LATER = { clasp: 'auto', strapBars: 'standard', braceletFix: 'pins', strapLining: 'leather', strapMake: 'workshop', patternMake: 'auto', movementDecor: 'plain' };
+export const NOT_SHOWN = 'Not shown in the drawing yet';
+/** The newer choices of a design, each with a default that leaves an older design as it was. */
+export const NEWER_FIELDS = ['accuracy', 'movementDecor', 'hallmark', 'assembly', 'caseOrigin', 'dialOrigin', 'handsOrigin', 'strapOrigin', 'thicknessTarget', 'bezelInsert', 'bezelClicks', 'gemGrade', 'gemCertificate', 'patternMake',
+  'datePosition', 'dateDisc', 'markerMake', 'lumeGrade', 'lumeDial', 'handLume', 'crownGuards', 'clasp', 'braceletLinks', 'braceletFix', 'braceletTaper', 'strapBars', 'leatherGrade', 'strapLining', 'strapMake'];
+export const shownAs = (field) => (FACTS.includes(field) ? 'fact' : Object.hasOwn(LATER, field) ? 'later' : 'drawn');
+/** The chosen options of a design that a real watch would show and the drawing does not yet: [{ field, label }]. */
+export function notShown(design) {
+  const d = normalize(design);
+  return Object.entries(LATER).filter(([k, usual]) => d[k] !== usual).map(([k]) => ({ field: k, label: OPTIONS[k][d[k]] }));
+}
+
+const SWIM = { 30: 'Rain and hand-washing only: no shower, no pool.', 50: 'Washing and a quick shower are fine; not for swimming.', 100: 'Yes for the pool and the sea; not for scuba diving.', 200: 'Yes for swimming and recreational scuba diving.', 300: 'Yes for everything, including deep diving.' };
+/** Notes a buyer should read before ordering, each one plain sentence or two: [{ key, title, text }]. Only the ones this design raises. */
+export function buyerNotes(design) {
+  const d = normalize(design), x = derive(d), c = CALIBERS[d.caliber], out = [];
+  const add = (key, title, text) => out.push({ key, title, text });
+  add('weight', 'Weight', weightWords(d));
+  add('accuracy', 'Accuracy', accuracyPromise(d));
+  add('water', 'Water', `${d.waterResistance} m: ${SWIM[d.waterResistance] ?? ''} Every watch is pressure tested before it leaves.`);
+  const placed = originsOf(d).filter((o) => o.place), open = originsOf(d).length - placed.length;
+  add('origin', 'Where it is made', `${placed.map((o) => `${o.part} from ${o.place}`).join(', ')}${open ? `; the other ${open === 1 ? 'part comes' : 'parts come'} from wherever your watchmaker sources ${open === 1 ? 'it' : 'them'}, named in the offer` : ''}. ${originLabel(d).line}`);
+  add('price', 'Full price', 'The estimate covers the watch only. Shipping, insurance, tax and import duty depend on your country: ask each watchmaker to state them in the offer before you accept.');
+  add('changes', 'Changes and cancelling', 'Nothing is made until you approve the watchmaker’s drawing, so until then you can change anything. After that a custom watch usually cannot be returned: agree changes and refunds with your watchmaker before you accept.');
+  add('papers', 'Papers', `It comes with this spec sheet, a serial number, the pressure-test result${isElectric(c) ? '' : ' and the timing sheet'}${d.accuracy === 'chronometer' ? ', the chronometer certificate' : ''}${x.material.precious ? `, the ${d.hallmark === 'assay' ? 'assay-office hallmark' : 'maker’s fineness stamp'}` : ''}${d.gem !== 'none' && d.gemCertificate === 'lab' ? ', the stone certificate' : ''}.`);
+  add('parts', 'Repairs in twenty years', `The ${c.name} is a standard movement that any watchmaker can service or replace. The drawings of your custom parts stay on file.`);
+  add('resale', 'Resale', 'Honestly: a one-off watch resells for much less than it costs. The metal, the stones and the movement keep some value.');
+  if (!isElectric(c)) add('magnetism', 'Magnets', 'A phone case or speaker magnet can make it run fast. Any watchmaker fixes that in minutes, at little or no cost.');
+  if (['alligator', 'lizard'].includes(d.strap)) add('exotic', 'Travelling with this strap', 'Reptile leather needs a permit to cross borders and can be seized without it. The watchmaker supplies the permit; an embossed calf strap looks alike and travels freely.');
+  if (/steel/.test(d.caseMaterial) && d.coating === 'none') add('allergy', 'Sensitive skin', 'Steel contains a little nickel, which bothers some skin. Titanium is the safe choice.');
+  if (d.caseMaterial === 'bronze') add('allergy', 'Sensitive skin', 'Bronze can leave green marks on skin, so the back is made in steel or titanium.');
+  return out;
+}
+
+const FIRST_MEANING = ['crystal', 'caseMaterial', 'waterResistance', 'strap', 'caliber']; // a bare "sapphire" or "steel" means the glass and the case before a finer part
+const QUESTIONS = [
+  ['weight', /\b(how )?(heavy|weigh|weight|grams?)\b/], ['accuracy', /\b(accura|precis|seconds? (a|per) day|keep(s)? (good )?time|gain|lose)\w*/], ['water', /\b(swim|shower|dive|diving|pool|water ?(proof|resist))\w*/],
+  ['origin', /\b(where|which country)\b.*\b(made|from|come|built|assembled)\b|\bswiss[- ]made\b|\bmade in\b/], ['price', /\b(full|total|final|landed) (price|cost)|\b(duty|duties|customs|import tax|vat|shipping)\b/],
+  ['changes', /\b(cancel|refund|return it|change (it|my mind)( later)?|change later|send it back)\b/], ['papers', /\b(papers|certificate|documents|paperwork|serial number)\b/], ['parts', /\b(repair|spare parts|fix(ed)? in|twenty years|20 years|serviced? anywhere)\b/],
+  ['resale', /\b(resale|resell|hold (its )?value|investment|worth later)\b/], ['magnetism', /\b(magnet|magnetic|magnetis|phone harm)\w*/], ['exotic', /\b(travel|border|customs|cites|permit)\b.*\b(strap|leather|alligator|lizard)\b|\b(alligator|lizard)\b.*\b(travel|border|permit|legal)\b/],
+  ['allergy', /\b(allerg|nickel|sensitive skin|rash|green marks?)\w*/],
+];
+// the trade's words for a choice that carries a plainer name here
+const ALIASES = [[/deployant|deployment clasp/, 'folding clasp'], [/butterfly clasp/, 'hidden two-sided clasp'], [/micro[- ]?adjust(ment)?/, 'clasp with quick adjustment'], [/\bcosc\b|chronometer/, 'certified chronometer'], [/screw[- ]?down( crown)?/, 'screws shut'], [/push[- ]?pull/, 'pull to set'], [/fum[eé]|gradient/, 'fading colour'], [/guilloch[eé]/, 'engraved pattern'], [/\bdestro\b/, 'on the left']];
+const ASKING = /\?|^(what|is|are|does|do|can|will|how|where|why|which|should|may)\b|\bworth it\b|\bmean\b|\bdifference\b/;
+/**
+ * A buyer's question answered in two short sentences from this design and from the know-how, or null when the words are not such a question.
+ * `knowhow` is the KNOWHOW table (passed in so this module stays free of it on the server path).
+ */
+export function buyerAnswer(words, design, knowhow) {
+  const said = String(words ?? '').toLowerCase().trim();
+  if (!said || !ASKING.test(said) || said.length > 160) return null;
+  const w = ALIASES.reduce((t, [re, plain]) => t.replace(re, plain), said);
+  const d = normalize(design ?? {});
+  const depth = knowhow && /\b\d{2,3} ?m(etres?|eters?)?\b/.test(w) && /mean|what (is|does|are)/.test(w); // "what does 100 m mean" asks about that depth, not about this watch
+  for (const [key, re] of QUESTIONS) {
+    if (!re.test(w) || (depth && key === 'water')) continue;
+    const note = buyerNotes(d).find((n) => n.key === key)
+      ?? (key === 'exotic' ? { text: 'Calf, rubber, fabric and metal straps travel freely. Only reptile leather such as alligator or lizard needs a permit.' } : key === 'allergy' ? { text: 'This case is not known to bother skin. Titanium is the safest metal of all.' } : key === 'magnetism' ? { text: 'A battery watch is hardly affected by everyday magnets. It needs no care for that.' } : null);
+    if (note) return { key, text: note.text.split(/(?<=[.!?])\s+/).slice(0, 2).join(' ') }; // two short sentences in the chat; the spec carries the whole note
+  }
+  if (!knowhow) return null;
+  // "what does 100 m mean", "is sapphire worth it", "what is a deployant": the option's own plain line and its trade-off
+  const m = w.match(/\b(\d{2,3}) ?m(etres?|eters?)?\b/);
+  let best = null;
+  for (const [part, entry] of Object.entries(knowhow)) for (const dec of entry.decisions ?? []) for (const o of dec.options ?? []) {
+    const label = String(o.label).toLowerCase(), value = String(o.value).toLowerCase();
+    const word = label.split(/[^a-z0-9-]+/).find((t) => t.length >= 6);
+    const whole = label.length >= 4 && new RegExp(`\\b${label.replace(/[^a-z0-9 ]/g, '.')}\\b`).test(w);
+    const hit = m && dec.key === 'waterResistance' ? value === m[1] : whole || (word && w.includes(word));
+    // the whole name beats one word of it, and a first question of a part beats a finer one
+    const len = (whole ? 1000 : 0) + (dec.askFirst ? 500 : 0) + (w.includes(part) ? 300 : 0) + (FIRST_MEANING.includes(dec.key) ? 100 : 0) + label.length;
+    if (hit && (!best || len > best.len)) best = { part, dec, o, len };
+  }
+  if (!best) return null;
+  const low = (t) => (/^(Swiss|Japan|Chin|German|Super|[A-Z]{2})/.test(t) ? t : t.charAt(0).toLowerCase() + t.slice(1));
+  const { o, dec } = best, close = (t) => (/[.!?]$/.test(t) ? t : `${t}.`);
+  const second = /worth|should|better|good/.test(w) && o.goodFor ? `Good for: ${close(low(o.goodFor))}${o.tradeOff ? ` The cost: ${close(low(o.tradeOff))}` : ''}` : o.tradeOff ? `The trade-off: ${close(low(o.tradeOff))}` : dec.why ?? '';
+  return { key: dec.key, text: `${o.label}: ${close(low(o.plain))} ${second}`.trim() };
+}
+// ---------- everything buyers ask for (end) ----------

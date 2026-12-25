@@ -15,6 +15,8 @@ export function el(tag, attrs = {}, ...children) {
 export function svg(markup, cls) {
   const node = el('div', { class: cls });
   node.innerHTML = markup;
+  // The client's own words are never part of the markup: drawings carry them as code points, set here as text nodes.
+  for (const t of node.querySelectorAll('[data-t]')) t.textContent = String.fromCodePoint(...t.getAttribute('data-t').split('-').map((h) => { const n = parseInt(h, 16); return n > 31 && n < 0x110000 ? n : 32; }));
   return cls ? node : node.firstElementChild;
 }
 

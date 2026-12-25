@@ -1,9 +1,13 @@
 // The specification sheet, at-a-glance facts and buildability checks of one design.
-import { CASE_MATERIALS, BEZELS, GEMS, OPTIONS } from '../catalog.js';
+import { CASE_MATERIALS, BEZELS, GEMS, OPTIONS, DEFAULT_DESIGN } from '../catalog.js';
 import { derive, validate, autofix } from '../engine.js';
 import { renderSide } from '../render.js';
-import { techPack, technicalDrawings } from '../techpack.js';
+import { techPack, technicalDrawings, choiceRows } from '../techpack.js';
+import { movementWords, runOf, NOT_SHOWN, NEWER_FIELDS } from '../guide.js';
 import { el, svg, date } from './dom.js';
+import { personalRows } from '../personal.js';
+import { renderBack, renderSides, inlineUserText } from '../personalart.js';
+import { renderTop } from '../render.js';
 
 // Colours are stored as screen values. People read names, so every value is shown with the nearest plain name.
 const COLOURS = {
@@ -28,18 +32,31 @@ export function colourName(hex) {
 /** In build text the screen value stays beside the name, as a reference for the maker. */
 const namedColours = (text) => (typeof text === 'string' ? text.replace(/#[0-9a-fA-F]{6}\b/g, (hex) => `${colourName(hex)} (screen value ${hex.toLowerCase()})`) : text);
 
-export const specLine = (d) => `${CASE_MATERIALS[d.caseMaterial].name} · ${OPTIONS.caseShape[d.caseShape]} ${d.caseDiameter} mm · ${derive(d).caliber.name}`;
+export const specLine = (d) => `${CASE_MATERIALS[d.caseMaterial].name} · ${OPTIONS.caseShape[d.caseShape]} ${d.caseDiameter} mm · ${movementWords(d).plain}`;
 
 export function facts(d) {
   const x = derive(d);
-  return el('dl', { class: 'facts' }, [['Width', `${d.caseDiameter} mm`], ['Thickness', `${x.thickness} mm`], ['Lug to lug', `${x.lugToLug} mm`], ['Weight, est.', `${x.weight} g`], ['Jewels', x.caliber.jewels], ['Water', `${d.waterResistance} m`]]
+  const list = el('dl', { class: 'facts' }, [['Width', `${d.caseDiameter} mm`], ['Thickness', `${x.thickness} mm`], ['Lug to lug', `${x.lugToLug} mm`], ['Weight, est.', `${x.weight} g`], ['Movement', `${runOf(x.caliber.type).name}, ${x.caliber.origin}`], ['Water', `${d.waterResistance} m`]]
     .map(([k, v]) => el('div', {}, el('dt', {}, k), el('dd', {}, String(v)))));
+  // a wish kept only as a note is listed with the facts, and marked: nothing is implied to be on the drawing
+  if (d.customWork) list.append(el('div', { class: 'facts-note' }, el('dt', {}, 'Note for the watchmaker', el('span', { class: 'not-drawn' }, 'Not shown in the drawing')), el('dd', {}, d.customWork)));
+  return list;
+}
+
+/** The newer choices as spec rows. One the drawing cannot show yet carries the tag, so nothing is implied to be visible. */
+function everyChoice(d) {
+  const tagged = ` (${NOT_SHOWN.toLowerCase()})`;
+  // only what the client chose away from the usual, plus what every buyer asks: the watchmaker's sheet below states every row
+  const usual = new Map(choiceRows({ ...d, ...Object.fromEntries(NEWER_FIELDS.map((f) => [f, DEFAULT_DESIGN[f]])) }).map((r) => [r.label, String(r.value)]));
+  const always = /^(Accuracy|Where it is made|Origin label|For the client: )/;
+  return choiceRows(d).filter((r) => r.label !== 'Movement in plain words' && (always.test(r.label) || usual.get(r.label) !== String(r.value))).map((r) => [r.label.replace(/^For the client: /, 'Good to know: '),
+    String(r.value).includes(tagged) ? el('span', {}, String(r.value).replace(tagged, ''), el('span', { class: 'not-drawn' }, NOT_SHOWN)) : r.value]);
 }
 
 export function specList(d) {
   const x = derive(d);
   const rows = [
-    ['Movement', `${x.caliber.name}, ${x.caliber.type}, ${x.caliber.jewels} jewels${x.caliber.reserve ? `, ${x.caliber.reserve} h reserve` : ''}`],
+    ['Movement', `${movementWords(d).plain} · ${x.caliber.name}, ${x.caliber.jewels} jewels${x.caliber.reserve ? `, ${x.caliber.reserve} h reserve` : ''}`],
     ['Case', `${OPTIONS.caseShape[d.caseShape]}, ${CASE_MATERIALS[d.caseMaterial].name}, ${d.caseDiameter} × ${x.caseLength} × ${x.thickness} mm`],
     ['Finish', `${OPTIONS.caseFinish[d.caseFinish]}, ${OPTIONS.coating[d.coating]}`],
     ['Sealing', `${d.waterResistance} m, ${OPTIONS.crown[d.crown]}, ${OPTIONS.caseback[d.caseback]}`],
@@ -49,7 +66,8 @@ export function specList(d) {
     ['Hands', `${OPTIONS.handStyle[d.handStyle]}, ${OPTIONS.handColor[d.handColor]}, pinions ${x.caliber.hands}; ${OPTIONS.lume[d.lume]}`],
     ['Strap', `${OPTIONS.strap[d.strap]}, ${d.lugWidth} mm, ${colourName(d.strapColor)}, for a ${d.wrist} cm wrist`],
     ['Grade', OPTIONS.quality[d.quality]],
-    ...(d.engraving ? [['Engraving', d.engraving]] : []),
+    ...personalRows(d, x), // the client's own words and marks
+    ...everyChoice(d), // every newer choice stated, and whether the drawing shows it
   ];
   return el('div', { class: 'spec-block' }, customWorkNote(d),
     el('dl', { class: 'spec' }, rows.flatMap(([k, v]) => [el('dt', {}, k), el('dd', {}, v)])));
@@ -57,7 +75,7 @@ export function specList(d) {
 
 /** What the client asked for beyond the catalogue, in their own words. Shown first, never buried in a table. */
 export const customWorkNote = (d) => d.customWork && el('aside', { class: 'custom-work', role: 'note' },
-  el('p', { class: 'eyebrow' }, 'Bespoke work, in the client’s own words'),
+  el('p', { class: 'eyebrow' }, 'Bespoke work, in the client’s own words', el('span', { class: 'not-drawn' }, 'Not shown in the drawing')),
   el('p', { class: 'custom-work-text' }, d.customWork),
   el('p', { class: 'meta' }, 'The watchmaker confirms the method and the price for this in writing before any metal is cut.'));
 
@@ -99,6 +117,16 @@ function sheetTable(heads, rows, cls = '') {
 }
 const groupsOf = (items) => [...new Set(items.map((i) => i.group))].map((g) => [g, items.filter((i) => i.group === g)]);
 /** A drawing is our own SVG text. It is shown as an image, so nothing in it can run or reach the page. */
+/** The client's own words and marks as the client approved them on screen: front, back and sides, for the watchmaker to match. */
+function personalFigures(d, title) {
+  const P = derive(d).personal, marks = P.marks.filter((p) => p.ok);
+  if (!marks.length && !P.back.on) return null;
+  const sized = (markup, w, h) => inlineUserText(markup).replace('<svg ', `<svg width="${w}" height="${h}" `);
+  const views = [marks.some((p) => p.view === 'front') && ['Front', sized(renderTop(d), 620, 960)], (P.back.on || marks.some((p) => p.view === 'back')) && ['Back', sized(renderBack(d), 620, 960)], marks.some((p) => p.view === 'side') && ['Sides', sized(renderSides(d), 620, 960)]].filter(Boolean);
+  return el('figure', { class: 'sheet-figure sheet-figure--own' },
+    el('div', { class: 'sheet-figure-scroll own-views', tabindex: 0, role: 'group', 'aria-label': 'The client’s words and marks' }, views.map(([name, markup]) => drawingImage(markup, `${name}: the client’s words and marks on ${title}`))),
+    el('figcaption', {}, el('strong', {}, 'Drawing 5. The client’s words and marks.'), ' Exactly as the client approved them on screen. Sizes and positions in millimetres are in the summary above; the uploaded logo, if any, is supplied as a separate picture.'));
+}
 const drawingImage = (markup, alt) => el('img', { class: 'sheet-drawing', alt, src: `data:image/svg+xml;charset=utf-8,${encodeURIComponent(markup)}` });
 
 export function printSheet(sheet) {
@@ -146,7 +174,7 @@ export function techSheet(design, { title, notes, issued, expanded = false, intr
         ['Still to confirm', `${pack.openPoints.length} open point${pack.openPoints.length === 1 ? '' : 's'}, ${toFill} value${toFill === 1 ? '' : 's'} from the calibre drawing`],
       ].map(([k, v]) => el('div', {}, el('dt', {}, k), el('dd', {}, v))))),
     d.customWork && el('aside', { class: 'sheet-custom', role: 'note' },
-      el('p', { class: 'sheet-kicker' }, 'Bespoke work, in the client’s own words'),
+      el('p', { class: 'sheet-kicker' }, 'Bespoke work, in the client’s own words', el('span', { class: 'not-drawn' }, 'Not shown in the drawing')),
       el('p', { class: 'sheet-custom-text' }, d.customWork),
       el('p', {}, 'Outside the catalogue. Confirm the method, materials and price in writing before any metal is cut.')),
     pack.summary.notes && el('aside', { class: 'sheet-note' }, el('p', { class: 'sheet-kicker' }, 'Client’s note'), el('p', {}, pack.summary.notes)),
@@ -157,6 +185,7 @@ export function techSheet(design, { title, notes, issued, expanded = false, intr
       el('div', { class: 'sheet-drawings' }, DRAWINGS.map(([key, name, about], i) => el('figure', { class: 'sheet-figure' },
         el('div', { class: 'sheet-figure-scroll', tabindex: 0, role: 'group', 'aria-label': `${name} drawing` }, drawingImage(drawings[key], `${name}: technical drawing of ${pack.title}`)),
         el('figcaption', {}, el('strong', {}, `Drawing ${i + 1}. ${name}`), ` ${about}`)))),
+      personalFigures(d, pack.title),
       el('p', { class: 'sheet-small' }, '(P) marks a proposed value and (D) one to take from the calibre’s own drawing. Do not scale from the page: use the written dimensions.')),
     part('Bill of materials', `${pack.billOfMaterials.length} parts`, false,
       sheetTable(['No.', 'Part', 'Qty', 'Material', 'Specification', 'Source'],

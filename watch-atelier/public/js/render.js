@@ -3,6 +3,8 @@
 // gradients, small patterns and facets, so a page of a dozen watches stays quick.
 import { CASE_MATERIALS, GEMS, OPTIONS, CALIBERS, BEZELS, SHAPES } from './catalog.js';
 import { derive, normalize } from './engine.js';
+import { markerMakeOf, dateHour } from './catalog.js';
+import { frontMarks } from './personalart.js';
 
 let serial = 0; // gradient ids must be unique across many watches on one page
 const f = (n) => Math.round(n * 100) / 100;
@@ -13,22 +15,23 @@ const mix = (from, to, t) => {
   return `#${a.map((v, i) => Math.round(v + (b[i] - v) * k).toString(16).padStart(2, '0')).join('')}`;
 };
 const shade = (hex, amt) => mix(hex, amt > 0 ? '#ffffff' : '#000000', Math.abs(amt));
+const dark0 = (hex) => { const n = parseInt(hex.slice(1), 16); return (0.299 * (n >> 16) + 0.587 * ((n >> 8) & 255) + 0.114 * (n & 255)) / 255 <= 0.55; };
 const luma = (hex) => { const [r, g, b] = rgb(hex); return (0.299 * r + 0.587 * g + 0.114 * b) / 255; };
 /** Small repeatable random source, so a design always draws the same way. */
 const noise = (seed) => () => (seed = (seed * 48271) % 2147483647) / 2147483647;
 const at = (r, deg) => [f(r * Math.sin(rad(deg))), f(-r * Math.cos(rad(deg)))];
 const stops = (list) => list.map(([o, col, op]) => `<stop offset="${o}" stop-color="${col}"${op == null ? '' : ` stop-opacity="${op}"`}/>`).join('');
 
-const HANDS = { silver: '#dfe2e8', gold: '#d9b565', black: '#1d1d22', blued: '#27479c', white: '#f4f2ea' };
+const HANDS = { silver: '#dfe2e8', gold: '#d9b565', black: '#1d1d22', blued: '#27479c', white: '#f4f2ea', 'blue-painted': '#2f62c8' };
 const BEZEL_INK = { black: '#0e0f12', blue: '#13306a', green: '#0f4330' };
-const LUME = { none: null, c3: '#dcecc0', bgw9: '#d5f0f4' };
+const LUME = { none: null, c3: '#dcecc0', bgw9: '#d5f0f4', cream: '#e7d3a1' };
 const SANS = "'Hanken Grotesk', Futura, sans-serif";
 const SERIF = 'Newsreader, Garamond, serif';
 const HEBREW_SERIF = "'Frank Ruhl Libre', 'David Libre', David, 'Times New Roman', serif";
 // by hour, twelve first
 const HEBREW = ['\u05d9\u05d1', '\u05d0', '\u05d1', '\u05d2', '\u05d3', '\u05d4', '\u05d5', '\u05d6', '\u05d7', '\u05d8', '\u05d9', '\u05d9\u05d0'];
 
-const caseColor = (d) => (d.coating === 'dlc-black' ? '#2c2d32' : d.coating === 'pvd-gold' ? '#d2ad58' : CASE_MATERIALS[d.caseMaterial].color);
+const caseColor = (d) => (d.coating === 'dlc-black' ? '#2c2d32' : d.coating === 'pvd-gold' ? '#d2ad58' : d.coating === 'pvd-rose' ? '#d39c82' : CASE_MATERIALS[d.caseMaterial].color);
 
 /** How a metal answers the light: `hi`/`lo` are reflection tones at strength 0..1. */
 function metalFor(d) {
@@ -231,7 +234,7 @@ function skeleton({ d, c, u, a, b, shaped, bShape, fine, ringW, arc, M }) {
   const P = (x, y) => `${f(x * open)} ${f(y * open)}`;
   const xy = (deg, k) => [f(k * open * Math.sin(rad(deg))), f(-k * open * Math.cos(rad(deg)))];
   // the calibre's own layout: subdials keep their place, balance and barrel take what is free
-  const subs = c.subdials.map((pos) => (d.crownPosition === '12' && c.rotatable ? (pos + 9) % 12 : pos) * 30);
+  const subs = c.subdials.map((pos) => (d.crownPosition === '12' && c.rotatable ? (pos + 9) % 12 : d.crownPosition === '9' ? (pos + 6) % 12 : pos) * 30);
   const clear = (list) => list.find((deg) => subs.every((s) => Math.abs(((deg - s + 540) % 360) - 180) > 50)) ?? list[0];
   const balDeg = clear([180, 222, 138]), barDeg = clear([292, 68, 248]);
   const [bx, by] = xy(balDeg, 0.54), br = open * 0.34;
@@ -356,7 +359,7 @@ function skeleton({ d, c, u, a, b, shaped, bShape, fine, ringW, arc, M }) {
 /** The parts of a watch, from the outside in. Every design field belongs to exactly one of them. */
 export const PART_KEYS = ['case', 'bezel', 'dial', 'markers', 'hands', 'crystal', 'crown', 'strap', 'movement'];
 const PART_FIELDS = {
-  case: ['caseShape', 'caseDiameter', 'caseMaterial', 'caseFinish', 'coating', 'lugStyle', 'lugLength', 'waterResistance', 'caseback', 'engravingMotif', 'engravingOn', 'engraving', 'customWork'],
+  case: ['caseShape', 'caseDiameter', 'caseMaterial', 'caseFinish', 'coating', 'lugStyle', 'lugLength', 'waterResistance', 'caseback', 'engravingMotif', 'engravingOn', 'engraving', 'engraving2', 'engraving3', 'engravingFont', 'engravingLayout', 'marks', 'markImage', 'customWork'],
   bezel: ['bezel', 'bezelColor', 'gem', 'gemSize', 'gemSetting'],
   dial: ['dialColor', 'dialFinish', 'dialArt', 'dialLayout', 'dateWindow', 'bridgeStyle', 'bridgeFinish', 'bridgeColor', 'chapterRing', 'chapterColor'],
   markers: ['markers', 'markerColor', 'lume'],
@@ -366,6 +369,12 @@ const PART_FIELDS = {
   strap: ['strap', 'strapColor', 'stitching', 'lugWidth', 'wrist'],
   movement: ['caliber', 'purpose', 'quality'],
 };
+// everything buyers ask for: the fields added from knowhow.js, each in the part a client would look for it
+for (const [key, fields] of Object.entries({
+  case: ['hallmark', 'assembly', 'caseOrigin', 'thicknessTarget'], bezel: ['bezelInsert', 'bezelClicks', 'gemGrade', 'gemCertificate'],
+  dial: ['patternMake', 'datePosition', 'dateDisc', 'dialOrigin'], markers: ['markerMake', 'lumeGrade', 'lumeDial'], hands: ['handLume', 'handsOrigin'], crown: ['crownGuards'],
+  strap: ['clasp', 'braceletLinks', 'braceletFix', 'braceletTaper', 'strapBars', 'leatherGrade', 'strapLining', 'strapMake', 'strapOrigin'], movement: ['accuracy', 'movementDecor'],
+})) PART_FIELDS[key].push(...fields);
 /** The design fields a part covers; an unknown key covers none. */
 export const partFields = (key) => (Object.hasOwn(PART_FIELDS, key) ? [...PART_FIELDS[key]] : []);
 
@@ -381,20 +390,20 @@ function partLabels(d, c) {
   const scale = ['dive', 'gmt', 'tachymeter'].includes(d.bezel);
   const list = (...items) => items.filter(Boolean).join(', ');
   return {
-    strap: `Strap: ${list(say('strap', d.strap), !metalStrap && d.strap !== 'rubber' && say('stitching', d.stitching), `${d.lugWidth} mm`)}`,
+    strap: `Strap: ${list(say('strap', d.strap), !metalStrap && d.strap !== 'rubber' && d.strap !== 'silicone' && say('stitching', d.stitching), `${d.lugWidth} mm`, d.strap === 'bracelet' && d.braceletTaper === 'taper' && 'tapered')}`,
     lugs: `Lugs: ${list(say('lugStyle', d.lugStyle, / lugs$/), say('lugLength', d.lugLength, / lugs$/))}`,
     case: `Case: ${list(plain(SHAPES[d.caseShape].name), `${d.caseDiameter} mm`, CASE_MATERIALS[d.caseMaterial].name, say('caseFinish', d.caseFinish), d.coating !== 'none' && say('coating', d.coating))}`,
-    crown: `Crown: ${list(say('crownStyle', d.crownStyle, / crown$/), say('crown', d.crown, / crown$/), `at ${d.crownPosition}`)}`,
+    crown: `Crown: ${list(say('crownStyle', d.crownStyle, / crown$/), say('crown', d.crown, / crown$/), `at ${d.crownPosition}`, d.crownGuards === 'guards' && 'crown guards')}`,
     pushers: `Chronograph pushers: set by the ${c.name}`,
-    bezel: `Bezel: ${list(plain(BEZELS[d.bezel].name), scale && say('bezelColor', d.bezelColor))}`,
+    bezel: `Bezel: ${list(plain(BEZELS[d.bezel].name), scale && say('bezelColor', d.bezelColor), scale && d.bezelColor !== 'metal' && d.bezelInsert !== 'ceramic' && `${say('bezelInsert', d.bezelInsert)} insert`)}`,
     gems: `Stones: ${list(gem, say('gemSetting', d.gemSetting), `${d.gemSize} mm`)}`,
     dial: `Dial: ${skel ? list(say('dialFinish', d.dialFinish), say('bridgeStyle', d.bridgeStyle), `${say('bridgeColor', d.bridgeColor)} bridges`) : list(say('dialFinish', d.dialFinish), d.dialArt !== 'classic' && say('dialArt', d.dialArt), d.dialLayout !== 'standard' && say('dialLayout', d.dialLayout), gem && d.gemSetting === 'pave' && `${gem} pav\u00e9`)}`,
     'chapter-ring': `Chapter ring: ${list(say('chapterRing', d.chapterRing, / chapter ring$/), say('chapterColor', d.chapterColor))}`,
-    markers: `Markers: ${list(gem && d.gemSetting === 'indices' ? `${gem} as hour markers` : say('markers', d.markers), d.markerColor !== 'auto' && say('markerColor', d.markerColor), say('lume', d.lume))}`,
-    date: `Date window: set by the ${c.name}`,
+    markers: `Markers: ${list(gem && d.gemSetting === 'indices' ? `${gem} as hour markers` : say('markers', d.markers), d.markerColor !== 'auto' && say('markerColor', d.markerColor), d.markerMake !== 'auto' && say('markerMake', d.markerMake), say('lume', d.lume), d.lumeDial === 'full' && d.lume !== 'none' && 'whole dial glows')}`,
+    date: `Date window: set by the ${c.name}${d.datePosition !== 'at-3' ? `, ${say('datePosition', d.datePosition)}` : ''}${d.dateDisc !== 'white' ? `, ${say('dateDisc', d.dateDisc)}` : ''}`,
     subdial: `${c.complications.includes('chrono') ? 'Chronograph counter' : 'Small seconds'}: set by the ${c.name}`,
     'open-heart': `Open heart: set by the ${c.name}`,
-    hands: `Hands: ${list(say('handStyle', d.handStyle), say('handColor', d.handColor))}`,
+    hands: `Hands: ${list(say('handStyle', d.handStyle), say('handColor', d.handColor), d.handLume === 'plain' && d.lume !== 'none' && 'no glow')}`,
   };
 }
 
@@ -469,9 +478,9 @@ function hitLayer(g) {
   whole('case', 'case', shape, A, B);
   // crown and pushers: small, so they lie over the flank they grow from
   const crownLen = (d.crown === 'screw-down' ? 0.5 : 0.8) + (d.crownStyle === 'onion' ? cw * 0.78 + 0.5 : d.crownStyle === 'cabochon' ? (d.crown === 'screw-down' ? 2.3 : 2) + 2.6 : d.crownStyle === 'conical' ? cw * 0.72 : d.crown === 'screw-down' ? 2.9 : 2.5);
-  const crownH = cw * (d.crownStyle === 'onion' ? 0.68 : d.crownStyle === 'conical' ? 0.56 : 0.5) + 0.7;
+  const crownH = cw * (d.crownStyle === 'onion' ? 0.68 : d.crownStyle === 'conical' ? 0.56 : 0.5) + 0.7 + (d.crownGuards === 'guards' && d.crownPosition !== '12' ? 3 : 0);
   bar('crown', 'crown', slid ? 0 : crownDeg, reachX - 1.2, -crownH, reachX + crownLen + 0.8, crownH, 0, slid ? B * 0.4 : 0);
-  if (c.complications.includes('chrono')) for (const deg of d.crownPosition === '4' ? [55, 90] : [60, 120]) bar('crown', 'pushers', deg - 90, flank - 1, -2.3, flank + 3.7, 2.3);
+  if (c.complications.includes('chrono')) for (const deg of d.crownPosition === '4' ? [55, 90] : d.crownPosition === '9' ? [240, 300] : [60, 120]) bar('crown', 'pushers', deg - 90, flank - 1, -2.3, flank + 3.7, 2.3);
 
   whole('bezel', 'bezel', bShape, bA, bB);
   if (x.gemCount) {
@@ -505,8 +514,8 @@ function hitLayer(g) {
     features.push([px, py]);
     disc('movement', 'subdial', px, py, Math.min(a * (skel ? 0.2 : 0.27), inner * 0.62) + 0.4);
   }
-  if (c.complications.includes('openheart')) { const [px, py] = at(inner, 270); heart ??= [px, py]; features.push([px, py]); disc('movement', 'open-heart', px, py, a * 0.26 + 0.5); }
-  if (c.datePos && d.dateWindow) { const dx = Math.min(c.movementD / 2 - 3.2, a - 3.2); bar('dial', 'date', 0, dx - 2.3, -2.05, dx + 2.3, 2.05); }
+  if (c.complications.includes('openheart')) { const [px, py] = at(inner, turned(9) * 30); heart ??= [px, py]; features.push([px, py]); disc('movement', 'open-heart', px, py, a * 0.26 + 0.5); }
+  if (c.datePos && d.dateWindow) { const dx = Math.min(c.movementD / 2 - 3.2, a - 3.2), [px, py] = g.dateAt ?? [dx, 0], k = d.datePosition === 'at-430' ? 0.6 : 0; bar('dial', 'date', 0, px - 2.3 - k, py - 2.05 - k, px + 2.3 + k, py + 2.05 + k); }
 
   // hands: generous, so a fine hand can still be picked
   if (c.complications.includes('gmt')) bar('hands', 'hands', 128, -1.5, -reach * 0.86 - 0.3, 1.5, 2.6);
@@ -559,10 +568,16 @@ function drawTop(design, { crop = false, detail = 'full', parts = false } = {}) 
   const mop = d.dialFinish === 'mop', meteorite = d.dialFinish === 'meteorite';
   const skel = d.dialFinish === 'skeleton';
   // a hardstone is its own colour; wood veneer keeps the chosen stain over its brown
-  const dialBase = skel ? '#17140f' : mop ? mix(d.dialColor, '#f4f1ee', 0.3) : STONE_ART[d.dialArt] ?? (d.dialArt === 'wood' ? mix(d.dialColor, '#8a5730', 0.5) : d.dialColor);
+  const dialBase = LUME[d.lume] && d.lumeDial === 'full' && !skel ? LUME[d.lume] : skel ? '#17140f' : mop ? mix(d.dialColor, '#f4f1ee', 0.3) : STONE_ART[d.dialArt] ?? (d.dialArt === 'wood' ? mix(d.dialColor, '#8a5730', 0.5) : d.dialColor);
   const dark = luma(dialBase) <= 0.55;
   const ink = dark ? '#eeeade' : '#1b1b20';
   const lume = LUME[d.lume];
+  // everything buyers ask for: what the newer choices change in the picture
+  const strapKind = { silicone: 'rubber', canvas: 'nato' }[d.strap] ?? d.strap; // drawn on the nearest strap, then told apart
+  const handGlow = d.handLume === 'plain' ? null : lume;
+  const mkMake = markerMakeOf(d), flatMk = d.markerMake === 'printed' || mkMake === 'cutout';
+  const cutInk = mkMake === 'cutout' ? lume ?? shade(dialBase, dark0(dialBase) ? 0.35 : -0.5) : null;
+  let dateAt = null;
   const lug = x.lugToLug / 2, lw = d.lugWidth / 2;
   const tone = HANDS[d.handColor];
   const gilt = d.handColor === 'gold';
@@ -571,7 +586,7 @@ function drawTop(design, { crop = false, detail = 'full', parts = false } = {}) 
   const paleGround = luma(onRing ? CHAPTER[d.chapterColor] : dialBase) > 0.55;
   const printInk = skel ? (paleGround ? '#17161a' : '#eee6d2') : ink;
   const applied = TINT[d.markerColor] ?? (skel ? (d.chapterColor === 'gilt' || paleGround ? '#1b1a1f' : '#dcbc72') : gilt ? '#d8b566' : d.handColor === 'blued' && !dark ? '#3a5294' : d.handColor === 'black' && !dark ? '#2a2a30' : '#d5d8de');
-  const trim = TINT[d.markerColor] ?? (gilt || (d.coating !== 'dlc-black' && (d.coating === 'pvd-gold' || /gold-(yellow|rose)|bronze/.test(d.caseMaterial))) ? '#d8b566' : '#d5d8de');
+  const trim = TINT[d.markerColor] ?? (gilt || (d.coating !== 'dlc-black' && (d.coating === 'pvd-gold' || d.coating === 'pvd-rose' || /gold-(yellow|rose|14k)|bronze/.test(d.caseMaterial))) ? '#d8b566' : '#d5d8de');
   const brushed = M.finish === 'brushed' || M.finish === 'mixed';
   const matte = M.finish === 'beadblast';
   const carbon = d.caseMaterial === 'forged-carbon' && d.coating === 'none';
@@ -616,19 +631,19 @@ function drawTop(design, { crop = false, detail = 'full', parts = false } = {}) 
   // ---------- strap ----------
   const bracelet = d.strap === 'bracelet', mesh = d.strap === 'milanese';
   const leather = ['calf', 'alligator', 'cordovan', 'lizard', 'ostrich', 'suede'].includes(d.strap);
-  const end = 49, top = Math.max(B - 5.5, 6), endW = lw * (d.strap === 'nato' ? 1 : d.strap === 'rubber' ? 0.9 : 0.84);
+  const end = 49, top = Math.max(B - 5.5, 6), endW = lw * (d.strap === 'nato' ? 1 : strapKind === 'rubber' ? 0.9 : d.strap === 'bracelet' && d.braceletTaper === 'taper' ? 0.68 : 0.84);
   const widthAt = (y) => (y <= lug ? lw : lw - ((lw - endW) * (y - lug)) / Math.max(end - lug, 1));
   const strapPath = (inset = 0) => `M ${f(-lw + inset)} ${f(top)} L ${f(lw - inset)} ${f(top)} L ${f(lw - inset)} ${f(lug)} C ${f(lw - inset)} ${f(lug + 6)} ${f(endW - inset)} ${f(end - 8)} ${f(endW - inset)} ${end} L ${f(-endW + inset)} ${end} C ${f(-endW + inset)} ${f(end - 8)} ${f(-lw + inset)} ${f(lug + 6)} ${f(-lw + inset)} ${f(lug)} Z`;
 
   if (!bracelet) {
     // cross-wise padding: rounded, lit from the left
-    const gloss = { cordovan: 0.2, calf: 0.13, alligator: 0.11, lizard: 0.17, ostrich: 0.12, suede: 0.03, rubber: 0.1, nato: 0.08, milanese: 0 }[d.strap] ?? 0.1;
+    const gloss = { cordovan: 0.2, calf: 0.13, alligator: 0.11, lizard: 0.17, ostrich: 0.12, suede: 0.03, rubber: 0.1, nato: 0.08, milanese: 0, silicone: 0.035, canvas: 0.04 }[d.strap] ?? 0.1;
     defs += mesh
       ? `<linearGradient id="${u}s" x1="0" y1="0" x2="1" y2="0">${stops([[0, '#000', 0.65], [0.14, '#fff', 0.28], [0.34, '#fff', 0.02], [0.52, '#fff', 0.34], [0.72, '#000', 0.1], [1, '#000', 0.68]])}</linearGradient>`
       : `<linearGradient id="${u}s" x1="0" y1="0" x2="1" y2="0">${stops([[0, '#000', 0.66], [0.05, '#000', 0.26], [0.13, '#fff', f(gloss * 0.45)], [0.3, '#fff', gloss], [0.44, '#fff', f(gloss * 0.3)], [0.6, '#000', 0.04], [0.83, '#000', 0.24], [0.95, '#000', 0.5], [1, '#000', 0.72]])}</linearGradient>`;
   }
   if (mesh) defs += `<pattern id="${u}w" width="1.1" height=".9" patternUnits="userSpaceOnUse"><rect width="1.1" height=".9" fill="${M.dark(0.55)}"/><path d="M 0 .66 Q .275 -.06 .55 .24 T 1.1 .66" fill="none" stroke="${metal}" stroke-width=".34"/><path d="M .12 .42 Q .3 .08 .5 .18" fill="none" stroke="${M.light(1)}" stroke-width=".13"/><path d="M .55 .9 Q .8 .55 1.1 .9 M 0 .9 Q .2 .7 .3 .9" fill="none" stroke="${M.light(0.4)}" stroke-width=".18"/></pattern>`;
-  if (d.strap === 'nato' && fine) defs += `<pattern id="${u}w" width="1.5" height=".76" patternUnits="userSpaceOnUse"><path d="M 0 .2 Q .375 .02 .75 .2 T 1.5 .2" fill="none" stroke="#fff" stroke-width=".2" opacity=".17"/><path d="M 0 .56 Q .375 .4 .75 .56 T 1.5 .56" fill="none" stroke="#000" stroke-width=".25" opacity=".34"/><path d="M .36 0 V .76 M 1.11 0 V .76" stroke="#000" stroke-width=".09" opacity=".22"/></pattern>`;
+  if (strapKind === 'nato' && fine) defs += `<pattern id="${u}w" width="1.5" height=".76" patternUnits="userSpaceOnUse"><path d="M 0 .2 Q .375 .02 .75 .2 T 1.5 .2" fill="none" stroke="#fff" stroke-width=".2" opacity=".17"/><path d="M 0 .56 Q .375 .4 .75 .56 T 1.5 .56" fill="none" stroke="#000" stroke-width=".25" opacity=".34"/><path d="M .36 0 V .76 M 1.11 0 V .76" stroke="#000" stroke-width=".09" opacity=".22"/></pattern>`;
   if (d.strap === 'calf' && fine) {
     // pebble grain: short curved creases, each with its lit lip, and a few pores
     let grain = '';
@@ -721,7 +736,7 @@ function drawTop(design, { crop = false, detail = 'full', parts = false } = {}) 
       s += `<rect x="${f(-lw - 0.1)}" y="${f(top)}" width="${f(lw * 2 + 0.2)}" height="${f(lug - top + 1)}" rx=".6" fill="${url('h')}"/>`;
     } else {
       s += `<path d="${strapPath()}" fill="${sc}"/>`;
-      if (((d.strap === 'calf' || d.strap === 'nato') && fine) || ['lizard', 'ostrich', 'suede'].includes(d.strap)) s += `<path d="${strapPath()}" fill="${url('w')}"/>`;
+      if (((d.strap === 'calf' || strapKind === 'nato') && fine) || ['lizard', 'ostrich', 'suede'].includes(d.strap)) s += `<path d="${strapPath()}" fill="${url('w')}"/>`;
       if (d.strap === 'alligator') {
         // square-cut belly scales: broad down the centre, small and tight toward the edges
         const r = noise(lower ? 4243 : 1117);
@@ -755,6 +770,10 @@ function drawTop(design, { crop = false, detail = 'full', parts = false } = {}) 
         const w = lw * 0.55;
         s += `<path d="M ${f(-w)} ${f(lug + 2)} C ${f(-w)} ${f(lug + 9)} ${f(-w * 0.65)} ${end - 6} ${f(-w * 0.65)} ${end} H ${f(w * 0.65)} C ${f(w * 0.65)} ${end - 6} ${f(w)} ${f(lug + 9)} ${f(w)} ${f(lug + 2)} Z" fill="#000" opacity=".16" stroke="#fff" stroke-opacity=".16" stroke-width=".22"/>`;
         for (let y = lug + 4; y < lug + 15 && y < end - 2; y += 2.5) s += `<rect x="${f(-w * 0.72)}" y="${f(y)}" width="${f(w * 1.44)}" height="1.1" rx=".55" fill="#000" opacity=".48"/><path d="M ${f(-w * 0.62)} ${f(y + 1.22)} h ${f(w * 1.24)}" stroke="#fff" stroke-width=".18" opacity=".2"/>`;
+      } else if (d.strap === 'silicone') {
+        // moulded in one piece: no seam and no stitches, only a soft channel down the middle
+        const w = lw * 0.5;
+        s += `<path d="M ${f(-w)} ${f(lug + 1.5)} C ${f(-w)} ${f(lug + 9)} ${f(-w * 0.7)} ${end - 6} ${f(-w * 0.7)} ${end} H ${f(w * 0.7)} C ${f(w * 0.7)} ${end - 6} ${f(w)} ${f(lug + 9)} ${f(w)} ${f(lug + 1.5)} Z" fill="#000" opacity=".1" stroke="#fff" stroke-opacity=".1" stroke-width=".2"/>`;
       } else {
         // turned edge, then saddle stitching
         s += `<path d="${strapPath(0.28)}" fill="none" stroke="#000" stroke-width=".4" opacity=".5"/><path d="${strapPath(0.6)}" fill="none" stroke="#fff" stroke-width=".12" opacity=".14"/>`;
@@ -902,12 +921,20 @@ function drawTop(design, { crop = false, detail = 'full', parts = false } = {}) 
     }
     return knurl(x0, d.crown === 'screw-down' ? 2.9 : 2.5, cw);
   };
-  const crownDeg = d.crownPosition === '12' ? -90 : d.crownPosition === '4' ? 30 : 0;
+  const crownDeg = d.crownPosition === '12' ? -90 : d.crownPosition === '4' ? 30 : d.crownPosition === '9' ? 180 : 0;
   // on straight-sided cases a crown at 4 simply sits lower on the flank
   const slid = d.crownPosition === '4' && shape !== 'round' && shape !== 'cushion';
   const reachX = d.crownPosition === '12' ? B : shape === 'cushion' && crownDeg ? A * 1.02 : flank;
+  if (d.crownGuards === 'guards' && d.crownPosition !== '12') {
+    // two shoulders raised from the flank, one each side of the crown
+    const gy = cw * 0.5 + 0.3, gl = 2.3, gw = 1.7;
+    const guard = (sy) => `M ${f(reachX - 1.4)} ${f(sy * (gy + gw + 1.7))} Q ${f(reachX + gl * 0.45)} ${f(sy * (gy + gw + 0.7))} ${f(reachX + gl)} ${f(sy * (gy + gw * 0.5))} Q ${f(reachX + gl + 0.2)} ${f(sy * (gy + 0.05))} ${f(reachX + gl - 0.4)} ${f(sy * gy)} L ${f(reachX - 1.4)} ${f(sy * gy)} Z`;
+    s += `<g transform="${slid ? `translate(0 ${f(B * 0.4)})` : `rotate(${crownDeg})`}">`;
+    for (const sy of [-1, 1]) s += `<path d="${guard(sy)}" transform="translate(.25 .35)" fill="#000" opacity=".3"/><path d="${guard(sy)}" fill="${url('h')}" stroke="${M.dark(0.9)}" stroke-width=".18" stroke-linejoin="round"/><path d="M ${f(reachX - 0.2)} ${f(sy * (gy + gw + 0.9))} Q ${f(reachX + gl * 0.5)} ${f(sy * (gy + gw + 0.3))} ${f(reachX + gl - 0.25)} ${f(sy * (gy + gw * 0.5))}" fill="none" stroke="${M.light(1)}" stroke-width=".22" stroke-linecap="round" opacity="${sy < 0 ? 0.8 : 0.4}"/>`;
+    s += '</g>';
+  }
   s += `<g transform="${slid ? `translate(0 ${f(B * 0.4)})` : `rotate(${crownDeg})`}"><rect x="${f(reachX - 0.6)}" y="${f(-cw * 0.3)}" width="1.5" height="${f(cw * 0.6)}" fill="${url('h')}" stroke="${M.dark(0.85)}" stroke-width=".15"/>${crownAt(reachX + (d.crown === 'screw-down' ? 0.5 : 0.8))}</g>`;
-  if (c.complications.includes('chrono')) for (const deg of d.crownPosition === '4' ? [55, 90] : [60, 120]) {
+  if (c.complications.includes('chrono')) for (const deg of d.crownPosition === '4' ? [55, 90] : d.crownPosition === '9' ? [240, 300] : [60, 120]) {
     s += `<g transform="rotate(${deg - 90})"><rect x="${f(flank - 0.8)}" y="-.95" width="2.4" height="1.9" fill="${url('h')}" stroke="${M.dark(0.85)}" stroke-width=".15"/><rect x="${f(flank + 1.5)}" y="-1.75" width="1.7" height="3.5" rx=".7" fill="${url('h')}" stroke="${M.dark(0.9)}" stroke-width=".18"/><path d="M ${f(flank + 1.9)} -1.35 v 2.7" stroke="${M.light(1)}" stroke-width=".25" opacity=".7"/></g>`;
   }
 
@@ -1014,7 +1041,17 @@ function drawTop(design, { crop = false, detail = 'full', parts = false } = {}) 
   if (inserted) {
     const paint = BEZEL_INK[d.bezelColor];
     // ceramic insert: deep colour with a moving gloss
-    s += sweep(i0, i1, (t) => `fill="${mix(paint, glint(t) > 0 ? '#ffffff' : '#000000', Math.abs(glint(t)) * (glint(t) > 0 ? 0.2 : 0.4))}"`, fine ? 90 : 48);
+    // what the insert is made of shows in how it answers the light: ceramic deep and glossy, aluminium matte and a little faded, sapphire glassy, steel brushed
+    const ins = d.bezelInsert, [up, down] = { aluminium: [0.07, 0.14], steel: [0.32, 0.28], sapphire: [0.3, 0.5] }[ins] ?? [0.2, 0.4];
+    const body = ins === 'aluminium' ? mix(paint, '#9aa0a8', 0.26) : ins === 'steel' ? mix(paint, '#8e9299', 0.14) : paint;
+    s += sweep(i0, i1, (t) => `fill="${mix(body, glint(t) > 0 ? '#ffffff' : '#000000', Math.abs(glint(t)) * (glint(t) > 0 ? up : down))}"`, fine ? 90 : 48);
+    if (ins === 'sapphire') {
+      const rm = (i0 + i1) / 2, w = i1 - i0;
+      for (const [from, to, op, k] of [[296, 352, 0.3, 0.62], [306, 340, 0.4, 0.22], [118, 160, 0.16, 0.5]]) s += `<path d="M ${at(rm, from)} A ${f(rm)} ${f(rm)} 0 0 1 ${at(rm, to)}" fill="none" stroke="#fff" stroke-width="${f(w * k)}" stroke-linecap="round" opacity="${op}"/>`;
+      s += `<circle r="${f(i1 - 0.12)}" fill="none" stroke="#fff" stroke-width=".1" opacity=".5"/>`;
+    }
+    if (ins === 'steel' && fine) for (let i = 0; i < 180; i++) s += `<path d="M ${at(i0 + 0.1, i * 2)} L ${at(i1 - 0.1, i * 2)}" stroke="${i % 2 ? '#fff' : '#000'}" stroke-width=".05" opacity=".16"/>`;
+    if (ins === 'aluminium' && fine) for (let i = 0; i < 70; i++) { const [p, q] = at(i0 + (i1 - i0) * rnd(), rnd() * 360); s += `<circle cx="${p}" cy="${q}" r=".06" fill="#fff" opacity=".16"/>`; }
     for (const r of [i0, i1]) s += `<circle r="${f(r)}" fill="none" stroke="${M.dark(0.9)}" stroke-width=".18"/>`;
     s += `<circle r="${f(i1 + 0.16)}" fill="none" stroke="${url('e')}" stroke-width=".14"/>`;
   }
@@ -1087,6 +1124,11 @@ function drawTop(design, { crop = false, detail = 'full', parts = false } = {}) 
   s += `<g clip-path="${url('k')}">`;
   const box = (fill) => `<rect x="${f(-a)}" y="${f(-b)}" width="${f(2 * a)}" height="${f(2 * b)}" fill="${fill}"/>`;
   s += box(url('d'));
+  if (d.dialFinish === 'gradient') {
+    // fumé: the colour glows at the centre and falls to near black at the rim
+    defs += `<radialGradient id="${u}fu" gradientUnits="userSpaceOnUse" cx="0" cy="0" r="${f(Math.max(a, b) * 1.04)}">${stops([[0, shade(dialBase, 0.3), 0.85], [0.38, dialBase, 0.1], [0.7, '#000', 0.38], [1, '#000', 0.86]])}</radialGradient>`;
+    s += box(url('fu'));
+  }
   if (d.dialFinish === 'matte') s += `<g opacity=".55">${box(url('gn'))}</g>`;
   if (d.dialFinish === 'sunburst') {
     // two broad fans of light, laid as solid sectors so no seams show, then a hair-fine radial grain
@@ -1369,10 +1411,12 @@ function drawTop(design, { crop = false, detail = 'full', parts = false } = {}) 
 
   // ---------- chapter ring ----------
   // a crown at 12 means the movement is turned a quarter, and its subdials with it
-  const turned = (pos) => (d.crownPosition === '12' && c.rotatable ? ((pos + 8) % 12) + 1 : pos);
+  // a crown on the left means the movement is turned half a circle: what it drives changes side, and the date keeps its place on a disc printed for it
+  const turned = (pos) => (d.crownPosition === '12' && c.rotatable ? ((pos + 8) % 12) + 1 : d.crownPosition === '9' ? ((pos + 5) % 12) + 1 : pos);
   const occupied = new Set(c.subdials.map(turned));
-  if (c.datePos && d.dateWindow) occupied.add(c.datePos);
-  if (c.complications.includes('openheart')) occupied.add(9);
+  if (c.datePos && d.dateWindow) occupied.add(dateHour(d));
+  for (const spot of [c.moon, c.gauge]) if (spot) occupied.add(turned(spot));
+  if (c.complications.includes('openheart')) occupied.add(turned(9));
   const lowerGone = (deg) => arc && deg % 360 > 93 && deg % 360 < 267;
   for (let i = 0; i < 240; i++) {
     if (pave || lowerGone(i * 1.5) || (skel && d.chapterRing === 'none') || (d.dialArt === 'cloisonne' && i % 20)) continue;
@@ -1393,18 +1437,22 @@ function drawTop(design, { crop = false, detail = 'full', parts = false } = {}) 
     // shadow offset expressed in the index's own frame, so it always falls to the lower right
     const cast = (dx, dy) => `translate(${f(dx * Math.cos(rad(turn)) + dy * Math.sin(rad(turn)))} ${f(dy * Math.cos(rad(turn)) - dx * Math.sin(rad(turn)))})`;
     const y1 = y0 + len;
+    // printed: flat ink. Sandwich: a slot cut through the top plate, the glowing plate seen below its shadowed edge.
+    if (flatMk) return `<rect x="${f(-w)}" y="${f(y0)}" width="${f(w * 2)}" height="${f(len)}"${cutInk ? ' rx=".12"' : ''} fill="${flatInk}"/>${cutInk ? `<path d="M ${f(-w)} ${f(y1)} V ${f(y0)} H ${f(w)}" fill="none" stroke="#000" stroke-width=".24" opacity=".6"/><path d="M ${f(w)} ${f(y0)} V ${f(y1)} H ${f(-w)}" fill="none" stroke="#fff" stroke-width=".1" opacity=".3"/>` : ''}`;
     const foot = `M ${f(-w)} ${f(y0)} h ${f(w * 2)} V ${f(y1)} h ${f(-w * 2)} Z`;
     return `<path d="${foot}" transform="${cast(0.5, 0.7)}" fill="#000" stroke="#000" stroke-width=".3" opacity=".12"/><path d="${foot}" transform="${cast(0.22, 0.3)}" fill="#000" opacity=".38"/><path d="M ${f(-w)} ${f(y0)} L 0 ${f(y0 + w * 0.7)} V ${f(y1 - w * 0.7)} L ${f(-w)} ${f(y1)} Z" fill="${mix(applied, '#ffffff', 0.7)}"/><path d="M ${f(w)} ${f(y0)} L 0 ${f(y0 + w * 0.7)} V ${f(y1 - w * 0.7)} L ${f(w)} ${f(y1)} Z" fill="${mix(applied, '#000000', 0.42)}"/><path d="M ${f(-w)} ${f(y0)} L 0 ${f(y0 + w * 0.7)} L ${f(w)} ${f(y0)} Z" fill="${applied}"/><path d="M ${f(-w)} ${f(y1)} L 0 ${f(y1 - w * 0.7)} L ${f(w)} ${f(y1)} Z" fill="${mix(applied, '#000000', 0.2)}"/><rect x="${f(-w)}" y="${f(y0)}" width="${f(w * 2)}" height="${f(len)}" fill="none" stroke="${mix(applied, '#000000', 0.55)}" stroke-width=".07"/>`;
   };
-  const lumeDot = (r) => `<circle cx=".5" cy=".7" r="${f(r + 0.15)}" fill="#000" opacity=".12"/><circle cx=".22" cy=".3" r="${f(r)}" fill="#000" opacity=".38"/><circle r="${f(r)}" fill="${url('g')}"/><circle r="${f(r * 0.74)}" fill="${lume ?? '#f1efe8'}"/><circle cx="${f(-r * 0.2)}" cy="${f(-r * 0.24)}" r="${f(r * 0.24)}" fill="#fff" opacity=".65"/>`;
+  const lumeDot = (r) => (flatMk ? `<circle r="${f(r)}" fill="${cutInk ?? lume ?? flatInk}"${cutInk ? '' : ` stroke="${flatInk}" stroke-width=".12"`}/>${cutInk ? `<path d="M ${f(-r * 0.7)} ${f(r * 0.7)} A ${f(r)} ${f(r)} 0 0 1 ${f(r * 0.7)} ${f(-r * 0.7)}" fill="none" stroke="#000" stroke-width=".24" opacity=".55"/>` : ''}` : lumeDotRaised(r));
+  const lumeDotRaised = (r) => `<circle cx=".5" cy=".7" r="${f(r + 0.15)}" fill="#000" opacity=".12"/><circle cx=".22" cy=".3" r="${f(r)}" fill="#000" opacity=".38"/><circle r="${f(r)}" fill="${url('g')}"/><circle r="${f(r * 0.74)}" fill="${lume ?? '#f1efe8'}"/><circle cx="${f(-r * 0.2)}" cy="${f(-r * 0.24)}" r="${f(r * 0.24)}" fill="#fff" opacity=".65"/>`;
   const jewelled = stone && d.gemSetting === 'indices';
-  const flatInk = TINT[d.markerColor] ?? (skel ? applied : ink);
+  const flatInk = cutInk ?? TINT[d.markerColor] ?? (skel ? applied : ink);
   const lettered = ['arabic', 'arabic-raised', 'breguet', 'roman', 'hebrew'].includes(d.markers);
   const marks = []; // [clock angle, distance from centre, half size] of every index drawn, for the hit layer
   for (let h = 0; h < 12; h++) {
     if ((d.markers === 'none' && !jewelled) || (pave && !lettered)) continue;
     // on a skeleton the openworked seconds sit inside the ring, clear of the hours
     if ((!skel && occupied.has(h || 12)) || lowerGone(h * 30)) continue;
+    if (h === 0 && x.personal.marks.some((p) => p.ok && p.replaces12)) continue; // the client's mark stands at 12 on the ring
     const deg = h * 30, e = edge(deg);
     // on shaped dials the indices follow an inner rectangle, clear of the corners
     const inset = onRing ? (ringW + 0.35) / 2 : 0;
@@ -1417,7 +1465,7 @@ function drawTop(design, { crop = false, detail = 'full', parts = false } = {}) 
       s += `<circle cx="${f(gx + 0.25)}" cy="${f(gy + 0.35)}" r="${f(r * 1.4)}" fill="#000" opacity=".35"/><circle cx="${gx}" cy="${gy}" r="${f(r * 1.38)}" fill="${url('t')}"/>${place(`${u}gem`, gx, gy, r)}`;
       for (const t of [45, 135, 225, 315]) { const [p, q] = polar(gx, gy, r * 1.12, t); s += `<circle cx="${p}" cy="${q}" r="${f(r * 0.2)}" fill="${url('t')}" stroke="#000" stroke-opacity=".35" stroke-width=".05"/>`; }
     } else if (lettered) {
-      const isRoman = d.markers === 'roman', hebrew = d.markers === 'hebrew', raised = d.markers === 'arabic-raised', curly = d.markers === 'breguet';
+      const isRoman = d.markers === 'roman', hebrew = d.markers === 'hebrew', raised = (d.markers === 'arabic-raised' || (d.markers === 'arabic' && d.markerMake === 'applied')) && !flatMk, curly = d.markers === 'breguet';
       let size = Math.min(reach * (isRoman ? 0.19 : raised ? 0.25 : hebrew ? 0.245 : curly ? 0.21 : 0.22), a * 0.25);
       if (onRing) size = Math.min(ringW * (raised ? 0.86 : hebrew ? 0.82 : 0.76), isRoman ? a * 0.17 : a * 0.21);
       const [tx, ty] = at(onRing ? ringAt - 0.1 : corner - (pave ? 1 : 1.55) - size * 0.55, deg);
@@ -1426,7 +1474,7 @@ function drawTop(design, { crop = false, detail = 'full', parts = false } = {}) 
       const attrs = `font-size="${f(size)}" font-family="${hebrew ? HEBREW_SERIF : SERIF}" font-weight="${raised || hebrew ? 700 : 600}" style="font-variant-numeric:lining-nums" text-anchor="middle" dominant-baseline="central"${hebrew ? ' direction="rtl"' : ''}`;
       const turn = isRoman ? ` transform="rotate(${deg > 90 && deg < 270 ? deg - 180 : deg} ${tx} ${ty})"` : '';
       // applied metal where the specification or the dial calls for it, printed enamel otherwise
-      const metalNumeral = raised || d.markerColor === 'gilt' || d.markerColor === 'silver' || (d.markerColor === 'auto' && (skel ? !paleGround && d.chapterColor !== 'gilt' : gilt || dark || pave));
+      const metalNumeral = !flatMk && (raised || d.markerColor === 'gilt' || d.markerColor === 'silver' || (d.markerColor === 'auto' && (skel ? !paleGround && d.chapterColor !== 'gilt' : gilt || dark || pave)));
       if (curly) {
         if (metalNumeral) s += breguet(text, tx + 0.22, ty + 0.32, size, '#000').replace('<g ', '<g opacity=".5" ');
         else if (pave) s += breguet(text, tx, ty, size * 1.08, '#fff');
@@ -1450,7 +1498,7 @@ function drawTop(design, { crop = false, detail = 'full', parts = false } = {}) 
     } else if (d.markers === 'dots') {
       marks.push([deg, corner - 1.9 - a * (h % 3 ? 0.075 : 0.1), a * (h % 3 ? 0.09 : 0.13)]);
       s += `<g transform="rotate(${deg}) translate(0 ${f(-(corner - 1.9 - a * 0.075))})">`;
-      if (h === 0) s += `<path d="M ${f(-a * 0.11)} ${f(-a * 0.075)} h ${f(a * 0.22)} L 0 ${f(a * 0.14)} Z" transform="translate(.28 .38)" fill="#000" opacity=".4"/><path d="M ${f(-a * 0.11)} ${f(-a * 0.075)} h ${f(a * 0.22)} L 0 ${f(a * 0.14)} Z" fill="${lume ?? '#f1efe8'}" stroke="${url('g')}" stroke-width=".34" stroke-linejoin="round"/>`;
+      if (h === 0) s += `<path d="M ${f(-a * 0.11)} ${f(-a * 0.075)} h ${f(a * 0.22)} L 0 ${f(a * 0.14)} Z" transform="translate(.28 .38)" fill="#000" opacity=".4"/><path d="M ${f(-a * 0.11)} ${f(-a * 0.075)} h ${f(a * 0.22)} L 0 ${f(a * 0.14)} Z" fill="${lume ?? '#f1efe8'}" stroke="${flatMk ? flatInk : url('g')}" stroke-width="${flatMk ? 0.12 : 0.34}" stroke-linejoin="round"/>`;
       else if (h % 3 === 0) s += `<g transform="translate(0 ${f(-a * 0.075)})">${baton(a * 0.042, 0, a * 0.2, h * 30)}<rect x="${f(-a * 0.022)}" y="${f(a * 0.022)}" width="${f(a * 0.044)}" height="${f(a * 0.156)}" rx=".1" fill="${lume ?? '#f1efe8'}"/></g>`;
       else s += lumeDot(a * 0.072);
       s += '</g>';
@@ -1459,7 +1507,7 @@ function drawTop(design, { crop = false, detail = 'full', parts = false } = {}) 
       marks.push([deg, corner - 1.65 - len / 2, len / 2 + 0.3]);
       for (const off of h === 0 ? [-w * 1.45, w * 1.45] : [0]) {
         s += `<g transform="rotate(${deg}) translate(${f(off)} 0)">${baton(w, top0, len, deg)}`;
-        if (lume) s += `<rect x="${f(-w * 0.34)}" y="${f(top0 + len * 0.1)}" width="${f(w * 0.68)}" height="${f(len * 0.42)}" rx=".08" fill="${lume}"/>`;
+        if (lume && !cutInk) s += `<rect x="${f(-w * 0.34)}" y="${f(top0 + len * 0.1)}" width="${f(w * 0.68)}" height="${f(len * 0.42)}" rx=".08" fill="${lume}"/>`;
         s += '</g>';
       }
     }
@@ -1468,7 +1516,8 @@ function drawTop(design, { crop = false, detail = 'full', parts = false } = {}) 
   // ---------- printing: only what the specification states ----------
   const print = (y, text, size, spacing = 0.18) => `<text x="0" y="${f(y)}" fill="${ink}" font-size="${f(size)}" letter-spacing="${spacing}" font-family="${SANS}" font-weight="400" text-anchor="middle" dominant-baseline="central" opacity=".82">${text}</text>`;
   const movementWord = { automatic: 'AUTOMATIC', manual: 'HAND WOUND', quartz: 'QUARTZ' }[c.type] ?? '';
-  if (!skel && !pave && !occupied.has(6) && movementWord && d.quality !== 'standard') {
+  const ownAt6 = x.personal.marks.some((p) => p.ok && p.view === 'front' && p.y > 0 && p.place !== 'bezel'); // the client's mark takes the place of the house print
+  if (!skel && !pave && !occupied.has(6) && !ownAt6 && movementWord && d.quality !== 'standard') {
     const y = (shaped ? b : a) * 0.4;
     s += print(y, movementWord, Math.max(0.95, a * 0.068));
     if (d.waterResistance >= 100) s += print(y + a * 0.11, `${d.waterResistance} m`, Math.max(0.95, a * 0.07), 0.08);
@@ -1495,7 +1544,7 @@ function drawTop(design, { crop = false, detail = 'full', parts = false } = {}) 
     s += `<g transform="translate(.22 .3) rotate(${turn})"><path d="M -.2 ${f(r * 0.25)} L 0 ${f(-r * 0.82)} L .2 ${f(r * 0.25)} Z" fill="#000" opacity=".35"/></g><g transform="rotate(${turn})"><path d="M -.24 ${f(r * 0.25)} L -.06 ${f(-r * 0.82)} H .06 L .24 ${f(r * 0.25)} Z" fill="${hc}"/></g><circle r=".55" fill="${url('g')}"/><circle r=".18" fill="#222"/></g>`;
   }
   if (c.complications.includes('openheart')) {
-    const [px, py] = at(inner, 270), r = a * 0.26;
+    const [px, py] = at(inner, turned(9) * 30), r = a * 0.26;
     s += `<g transform="translate(${px} ${py})"><circle r="${f(r + 0.35)}" fill="#0d0b09" stroke="${url('g')}" stroke-width=".65"/><circle r="${f(r * 0.9)}" fill="#3a352c"/>`;
     for (const [gx, gy, gr] of [[-0.45, 0.4, 0.45], [0.5, 0.45, 0.32]]) s += `<circle cx="${f(r * gx)}" cy="${f(r * gy)}" r="${f(r * gr)}" fill="none" stroke="#9c9a93" stroke-width=".5" stroke-dasharray=".25 .2"/>`;
     let spiral = 'M 0 0';
@@ -1505,15 +1554,42 @@ function drawTop(design, { crop = false, detail = 'full', parts = false } = {}) 
     for (let t = 0; t < 360; t += 45) { const [p, q] = at(r * 0.68, t); s += `<circle cx="${p}" cy="${q}" r=".22" fill="#f0d596"/>`; }
     s += `<path d="M ${f(-r * 0.9)} ${f(-r * 0.15)} Q ${f(-r * 0.3)} ${f(-r * 0.4)} 0 ${f(-r * 0.1)} L 0 ${f(r * 0.12)} Q ${f(-r * 0.4)} ${f(-r * 0.1)} ${f(-r * 0.86)} ${f(r * 0.22)} Z" fill="#c7cad1" stroke="#55565c" stroke-width=".08"/><circle r="${f(r * 0.13)}" fill="#b02a4a" stroke="#e8cf8e" stroke-width=".18"/></g>`;
   }
-  if (c.datePos && d.dateWindow) {
+  if (c.moon) {
+    // moon phase: a window with two shoulders, a night-blue disc turning behind it, a gold moon and stars
+    const [px, py] = at(shaped ? b * 0.5 : inner, turned(c.moon) * 30), r = Math.min(a * 0.3, inner * 0.7), h = f(r / 2);
+    const win = `M ${f(-r)} 0 A ${f(r)} ${f(r)} 0 0 1 ${f(r)} 0 A ${h} ${h} 0 0 0 0 0 A ${h} ${h} 0 0 0 ${f(-r)} 0 Z`;
+    defs += `<clipPath id="${u}mo"><path d="${win}"/></clipPath>`;
+    s += `<g transform="translate(${px} ${f(py + r * 0.45)})"><path d="${win}" transform="translate(.2 .28)" fill="#000" opacity=".35"/><path d="${win}" fill="#0f1b4d"/><g clip-path="${url('mo')}"><circle cx="${f(-r * 0.22)}" cy="${f(-r * 0.5)}" r="${f(r * 0.36)}" fill="#f0d38a"/><circle cx="${f(-r * 0.3)}" cy="${f(-r * 0.58)}" r="${f(r * 0.09)}" fill="#d9b565" opacity=".6"/>`;
+    for (const [sx, sy, sr] of [[0.45, -0.62, 0.05], [0.68, -0.3, 0.04], [0.2, -0.84, 0.035], [-0.72, -0.28, 0.04], [0.5, -0.16, 0.03]]) s += `<circle cx="${f(r * sx)}" cy="${f(r * sy)}" r="${f(r * sr)}" fill="#f6e7b8"/>`;
+    s += `</g><path d="${win}" fill="none" stroke="${url('g')}" stroke-width=".36" stroke-linejoin="round"/></g>`;
+  }
+  if (c.gauge) {
+    // power reserve: an arc from empty to full, with a small hand
+    const [px, py] = at(shaped ? b * 0.5 : inner, turned(c.gauge) * 30), r = Math.min(a * 0.26, inner * 0.62), gInk = skel ? '#eee6d2' : ink;
+    const P = (rr, deg) => polar(0, 0, rr, deg).join(' ');
+    s += `<g transform="translate(${px} ${f(py + r * 0.3)})"><path d="M ${P(r, -62)} A ${f(r)} ${f(r)} 0 0 1 ${P(r, 62)}" fill="none" stroke="${gInk}" stroke-width=".14" opacity=".9"/><path d="M ${P(r, -62)} A ${f(r)} ${f(r)} 0 0 1 ${P(r, -38)}" fill="none" stroke="#c8402a" stroke-width=".42"/>`;
+    for (const t of [-62, -31, 0, 31, 62]) s += `<path d="M ${P(r, t)} L ${P(r * 0.84, t)}" stroke="${gInk}" stroke-width=".16"/>`;
+    s += `<text x="${polar(0, 0, r * 0.62, 62)[0]}" y="${polar(0, 0, r * 0.62, 62)[1]}" fill="${gInk}" font-size="${f(r * 0.24)}" font-family="${SANS}" text-anchor="middle" dominant-baseline="central" opacity=".85">40</text><text x="${polar(0, 0, r * 0.62, -62)[0]}" y="${polar(0, 0, r * 0.62, -62)[1]}" fill="${gInk}" font-size="${f(r * 0.24)}" font-family="${SANS}" text-anchor="middle" dominant-baseline="central" opacity=".85">0</text>`;
+    s += `<g transform="rotate(34)"><path d="M -.2 ${f(r * 0.12)} L 0 ${f(-r * 0.86)} L .2 ${f(r * 0.12)} Z" fill="${tone}"/></g><circle r=".5" fill="${url('g')}"/></g>`;
+  }
+  if (c.datePos && d.dateWindow && (d.datePosition !== 'at-3' || d.dateDisc !== 'white')) {
+    // the window where the client put it, on the disc colour chosen; between 4 and 5 it sits at an angle, as on a real watch
+    const hr = dateHour(d), r0 = Math.min(c.movementD / 2 - 3.2, a - 3.2);
+    dateAt = hr === 3 ? [r0, 0] : at(r0, hr * 30).map(Number);
+    const disc = d.dateDisc === 'black' ? '#15161a' : d.dateDisc === 'matched' ? dialBase : '#f8f6ef', figure = luma(disc) > 0.55 ? '#17181b' : '#f1efe8';
+    s += `<g transform="translate(${f(dateAt[0])} ${f(dateAt[1])})"><rect x="-1.95" y="-1.7" width="3.9" height="3.4" rx=".35" fill="${url('g')}"/><rect x="-1.5" y="-1.27" width="3" height="2.54" rx=".12" fill="${disc}"/><path d="M -1.5 1.27 V -1.27 H 1.5" fill="none" stroke="#000" stroke-width=".3" opacity=".3"/><text x="0" y=".1" font-size="2.05" font-family="${SANS}" font-weight="500" text-anchor="middle" dominant-baseline="central" fill="${figure}">24</text></g>`;
+  } else if (c.datePos && d.dateWindow) {
     const dx = f(Math.min(c.movementD / 2 - 3.2, a - 3.2));
     s += `<rect x="${f(dx - 1.95)}" y="-1.7" width="3.9" height="3.4" rx=".35" fill="${url('g')}"/><rect x="${f(dx - 1.5)}" y="-1.27" width="3" height="2.54" rx=".12" fill="#f8f6ef"/><path d="M ${f(dx - 1.5)} 1.27 V -1.27 H ${f(dx + 1.5)}" fill="none" stroke="#000" stroke-width=".3" opacity=".3"/><text x="${dx}" y=".1" font-size="2.05" font-family="${SANS}" font-weight="500" text-anchor="middle" dominant-baseline="central" fill="#17181b">24</text>`;
   }
 
+  // ---------- the client's own marks (personalart.js): drawn exactly, under the hands ----------
+  { const own = frontMarks(d, x, { u, ink, printInk, applied, dialBase, metal }); defs += own.defs; s += own.svg; }
+
   // ---------- hands at ten past ten ----------
   const st = d.handStyle;
   const hand = (deg, length, width, hour) => {
-    const L = length, w = width;
+    const L = length, w = width, lume = handGlow; // hands may be left plain while the markers glow
     let p, core = 0.82; // half outline (x >= 0) from tail to tip
     if (st === 'dauphine') p = `M 0 ${f(L * 0.17)} L ${f(w * 0.5)} ${f(L * 0.1)} L ${f(w * 1.12)} ${f(-L * 0.04)} L 0 ${f(-L)} Z`;
     else if (st === 'sword') p = `M 0 2.6 L ${f(w * 0.5)} 2.4 L ${f(w * 0.58)} 0 L ${f(w * 1.02)} ${f(-L * 0.76)} L 0 ${f(-L)} Z`;
@@ -1532,8 +1608,8 @@ function drawTop(design, { crop = false, detail = 'full', parts = false } = {}) 
     }
     else p = `M 0 3 H ${f(w * 0.62)} L ${f(w * 0.46)} ${f(-L + 0.25)} L ${f(w * 0.2)} ${f(-L)} H 0 Z`;
     const lit = -0.7 * Math.cos(rad(deg)) - 0.7 * Math.sin(rad(deg)) > 0; // is the right-hand facet toward the lamp
-    const hi = mix(tone, '#ffffff', d.handColor === 'black' ? 0.3 : d.handColor === 'blued' ? 0.4 : 0.7);
-    const lo = mix(tone, d.handColor === 'blued' ? '#05061a' : '#000000', d.handColor === 'white' ? 0.14 : 0.38);
+    const hi = mix(tone, '#ffffff', d.handColor === 'blue-painted' ? 0.1 : d.handColor === 'black' ? 0.3 : d.handColor === 'blued' ? 0.4 : 0.7); // lacquer is one flat blue
+    const lo = mix(tone, d.handColor === 'blued' ? '#05061a' : '#000000', d.handColor === 'blue-painted' ? 0.08 : d.handColor === 'white' ? 0.14 : 0.38);
     const both = (attrs, mirrorAttrs = attrs) => `<path d="${p}" ${attrs}/><path d="${p}" transform="scale(-1 1)" ${mirrorAttrs}/>`;
     const disc = st === 'mercedes' && hour ? `<circle cy="${f(-L * 0.64)}" r="${f(w * 1.5)}"` : null;
     const cast = (dx, dy, op, spread) => `<g transform="translate(${dx} ${dy}) rotate(${deg})" opacity="${op}">${both(`fill="#000" stroke="#000" stroke-width="${spread}"`)}${disc ? `${disc} fill="#000"/>` : ''}</g>`;
@@ -1609,7 +1685,7 @@ function drawTop(design, { crop = false, detail = 'full', parts = false } = {}) 
   if (parts) {
     const hit = hitLayer({
       d, x, c, u, vb: crop ? [-27, -31, 27, 31] : [-31, -48, 31, 48], shape, bShape, shaped, A, B, a, b, bA, bB, lug, lw, top, end, endW, rootY, lugGeo,
-      cw, flank, reachX, crownDeg, slid, skel, onRing, arc, ringW, marks, pave, jewelled, reach, inner, turned, edge,
+      cw, flank, reachX, crownDeg, slid, skel, onRing, arc, ringW, marks, pave, jewelled, reach, inner, turned, edge, dateAt,
     });
     s += hit.svg;
     anchors = hit.anchors;

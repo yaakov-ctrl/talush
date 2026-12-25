@@ -2,8 +2,11 @@
 // The same prompt and validation serve the server (Claude API), the shared page (Claude in the page)
 // and the offline sketch reader. Whatever proposes a design, the engine has the last word.
 import { CALIBERS, CASE_MATERIALS, BEZELS, GEMS, OPTIONS, SHAPES, WR, LUG_WIDTHS, GEM_SIZES, RANGES, PRESETS, DIAL_ART } from './catalog.js';
+import { MARK_OPTIONS } from './catalog.js';
 import { normalize, derive, validate, autofix, closest, OTHER_HOUSES } from './engine.js';
+import { readPersonal, readMarks, markName, markSentence, choices as markChoices, NOT_DRAWN, honestReply } from './personal.js';
 import * as G from './guide.js';
+import { KNOWHOW } from './knowhow.js';
 import { PART_KEYS, partFields } from './render.js';
 
 // The parts of a watch as the drawing knows them: the build goes through them in this order.
@@ -18,6 +21,8 @@ export const LOCKS = {
   Case: ['caseShape', 'caseDiameter', 'lugLength', 'lugStyle', 'caseFinish', 'engravingMotif', 'engravingOn'], Metal: ['caseMaterial', 'coating'], Crown: ['crownStyle', 'crownPosition'], Bezel: ['bezel', 'bezelColor', 'gem', 'gemSize', 'gemSetting'],
   Dial: ['dialColor', 'dialFinish', 'dateWindow', 'dialArt', 'dialLayout', 'bridgeStyle', 'bridgeFinish', 'bridgeColor', 'chapterRing', 'chapterColor'], Markers: ['markers', 'markerColor'], Hands: ['handStyle', 'handColor'], Movement: ['caliber'], Strap: ['strap', 'strapColor', 'stitching', 'lugWidth'],
 };
+// everything buyers ask for: a kept part also keeps its newer visible choices
+for (const [part, fields] of Object.entries({ Bezel: ['bezelInsert'], Dial: ['datePosition', 'dateDisc'], Markers: ['markerMake', 'lumeDial'], Hands: ['handLume'], Crown: ['crownGuards'], Strap: ['clasp', 'braceletTaper'] })) LOCKS[part].push(...fields);
 /** Locks saved before Markers and Crown were parts of their own: Dial then held the markers, and Case the crown. */
 export const upgradeLocks = (locks = []) => [...new Set(locks.flatMap((part) => (part === 'Dial' ? ['Dial', 'Markers'] : part === 'Case' ? ['Case', 'Crown'] : [part])))];
 const PLURAL = ['Hands', 'Markers'];
@@ -110,9 +115,9 @@ export function facts(design) {
     thicknessStackMm: Object.fromEntries(x.stack.map((s) => [s.label, s.mm])),
     lugToLugMm: x.lugToLug, estimatedWristWidthMm: x.wristWidth, estimatedWeightG: x.weight,
     dialOpeningMm: x.dialD, smallestPossibleCaseMm: x.minCaseD, caseWallMm: x.wall, crystalThicknessMm: x.crystalT, bezelWidthMm: x.bezelWidth,
-    movement: { name: c.name, type: c.type, jewels: c.jewels, powerReserveHours: c.reserve, beatsPerHour: c.vph, casingDiameterMm: c.casingD, heightMm: c.height },
+    movement: { name: c.name, plainWords: G.movementWords(d).plain, madeIn: c.origin, type: c.type, jewels: c.jewels, powerReserveHours: c.reserve, beatsPerHour: c.vph, casingDiameterMm: c.casingD, heightMm: c.height },
     stones: x.gemCount + x.dialStones, productionRoute: productionRoute(d),
-    roughEstimateUSD: (({ low, high, drivers }) => ({ low, high, mainDrivers: drivers.slice(0, 3).map((l) => `${l.part}: ${l.note}`) }))(G.estimate(d)), fit: G.fitOf(d), level: G.LEVELS[G.levelOf(d)].label, engineNotes: validate(d).map((i) => `${i.level}: ${i.message}`),
+    roughEstimateUSD: (({ low, high, drivers }) => ({ low, high, mainDrivers: drivers.slice(0, 3).map((l) => `${l.part}: ${l.note}`) }))(G.estimate(d)), fit: G.fitOf(d), level: G.LEVELS[G.levelOf(d)].label, accuracyPromise: G.accuracyPromise(d), originLabel: G.originLabel(d).line, weightInWords: G.weightWords(d), notShownInTheDrawingYet: G.notShown(d).map((n) => n.label), personalisation: marksFacts(d, x), engineNotes: validate(d).map((i) => `${i.level}: ${i.message}`),
   };
 }
 
@@ -130,7 +135,11 @@ export function instructions() {
 2. Do what is asked. Only physics refuses.
 - The catalog is what the drawing can show, never the limit of what can be made. "Not in our list", "not offered", "unavailable" are never reasons and you never say them.
 - FIRST look for a real catalog value: the drawing shows every catalog value, so the client sees what they asked for. Skeleton, openworked, "see the movement" is dialFinish "skeleton" (with caseback "display" and dateWindow "no"), dressed with bridgeStyle, bridgeFinish, bridgeColor, chapterRing and chapterColor. Hebrew or Aleph-Bet numerals are markers "hebrew". Hand engraving is engravingMotif with engravingOn (case, bezel, case-bezel, or "movement" for engraved bridges). Guilloché, enamel techniques, hardstone, marquetry are dialFinish with dialArt. Stones are gem with gemSetting. Also crownStyle, crownPosition, lugStyle, dialLayout, markerColor, stitching, coating. When a catalog value exists you use it, and you NEVER say the picture cannot show it, that it is "noted for the watchmaker" instead, or that it needs to be confirmed before it can be drawn.
-- "customWork" is only for what truly has no catalog value (a tourbillon, a moon phase, the client's own artwork, a script or material the catalog lacks, a size outside the range). Then draw the nearest catalog value, write the exact wish completely into "customWork", and say in one sentence what the drawing shows meanwhile and that the watchmaker confirms and prices the rest. Keep earlier customWork unless the client changes it.
+- The client's own words, letters, symbols and logo are DRAWN, exactly, never only noted. Words for the back (a dedication, a date, up to three lines of 40 characters) are "engraving", "engraving2", "engraving3", with "engravingFont" (block, serif, script) and "engravingLayout" (straight, arc). A letter, monogram, word (up to 20 characters) or symbol placed anywhere else is a mark: set "marksAction" to "replace" and give the COMPLETE new list in "marks" (the current marks are in the design; keep the ones the client did not mention; at most 6). Each mark has kind (text, symbol, logo), text, symbol (star, heart, anchor, crown, circle = initials in a circle, starofdavid, cross, crescent, hamsa, infinity), place, font, technique (printed, applied, engraved), size (small, medium, bold) and color (auto, silver, gilt, black, white, blue). Places: dial12, dial6, dialCentre (a solid dial only); bridge, plaque, ring (an openworked watch: a real bridge area, a small applied plaque, the chapter ring at 12; a plaque also works on a solid dial); bezel (plain bezels only); flank (the left side of the case); crown (the end of the crown: one or two letters or a symbol); back; rotor (automatic with a glass back); or "auto" for the most noticeable place that works. The engine moves a mark that cannot go where asked and says why. "Make it more noticeable", "I cannot see it", "somewhere beautiful": move the mark to the first entry of facts.personalisation.otherPlacesForTheLastMark and its size, and say exactly where it now is and which view shows it (facts.personalisation ... seenIn). "kind": "logo" only when logoUploaded is true; otherwise ask the client to press Personalise and upload it. Never put a letter, monogram, name, date or symbol into customWork.
+- Honesty about the drawing. Never write "Done" or "now on" for anything the drawing does not show. If a wish can only be kept as a note (customWork), your FIRST sentence is: "I can note this for the watchmaker, but the drawing cannot show it yet", and you offer the nearest thing that can be drawn.
+- "customWork" is only for what truly has no catalog value (a tourbillon, a perpetual calendar, the client's own artwork, a script or material the catalog lacks, a size outside the range). Then draw the nearest catalog value, write the exact wish completely into "customWork", and say in one sentence what the drawing shows meanwhile and that the watchmaker confirms and prices the rest. Keep earlier customWork unless the client changes it.
+- Every choice below is a real catalog field, never customWork: accuracy (delivered, regulated, chronometer: Swiss movements only), movementDecor, a moon phase (caliber sellita-sw280-1), a power-reserve gauge (miyota-9130), a self-winding chronograph (sellita-sw500-1), a light-powered movement (epson-vs42), 14K gold and hardened steel cases, the rose-tone coating (pvd-rose), bezelInsert and bezelClicks, emerald, gemGrade and gemCertificate, a gradient (fumé) dial, a sandwich dial layout, datePosition and dateDisc, markerMake (applied or printed), lume cream, lumeGrade, lumeDial, handLume, painted blue hands, crownGuards, a crown at 9 for the right wrist, silicone and canvas straps, clasp, braceletLinks, braceletFix, braceletTaper, strapBars, leatherGrade, strapLining, strapMake, hallmark, assembly and the origin of the case, dial, hands and strap, and thicknessTarget (a limit in mm; 0 means none). A German movement is the one thing that stays custom work.
+- Origin words are regulated. Say "Swiss made" or "Made in Germany" only when facts.originLabel says the watch may; otherwise state what facts.originLabel says is missing. Accuracy, origin, hallmark, stone grade and papers cannot be seen on a watch: state them as facts, never as something the drawing shows. For a choice listed in facts.notShownInTheDrawingYet, say that the drawing does not show it yet.
 - Refuse only what cannot physically be built or cannot fit together (a movement wider than the case, a 3 mm thick diver, a rotating bezel on a square opening, a date on a calibre with no date mechanism). Then say exactly what stops it, with the figures, and give the closest version that works as options[0].
 - When an "Engine feasibility check" is given, the engine has already measured: agree with its verdicts and figures. "custom work" there means accepted, for the watchmaker to confirm; never turn it into a refusal.
 - Any mechanical calibre can be openworked by a skilled hand: keep the client's movement when they ask for a skeleton (only a quartz module has nothing to open). An open heart is a small window onto the balance, not a skeleton: never offer it in place of one.
@@ -203,6 +212,37 @@ const turn = (h) => (h && typeof h === 'object'
   : { from: 'client', text: String(h).slice(0, 2500) });
 
 /** This turn's data. History entries may be plain strings (client) or {who:'me'|'house', text}. */
+/**
+ * The last word on every reply, from the reader or the model: it never says "Done" for what the drawing does not
+ * show, and when a mark or the back engraving changed it says where it is drawn and which view shows it (`show`).
+ */
+export function truthful(out, base) {
+  const first = out?.options?.[0];
+  if (!first || !out.inPlace || !base) return out;
+  const b = normalize(base), a = normalize(first.design), changed = Object.keys(a).filter((k) => a[k] !== b[k]);
+  for (const key of ['message', 'detail']) if (typeof out[key] === 'string' && out[key]) out[key] = honestReply(out[key], changed);
+  if (changed.length && changed.every((k) => k === 'customWork')) out.noted = true;
+  const marks = derive(a).personal.marks, was = readMarks(b.marks);
+  const at = changed.includes('marks') ? marks.findLastIndex((p, i) => JSON.stringify(p.mark) !== JSON.stringify(was[i])) : -1;
+  const where = at >= 0 && marks[at].ok ? markSentence(marks[at]) : ['engraving', 'engraving2', 'engraving3', 'engravingFont', 'engravingLayout'].some((k) => changed.includes(k)) && a.engraving
+    ? `Your words are engraved ${a.caseback === 'display' ? 'around the metal ring of the glass back' : 'on the back'}, exactly as written. Look at the Back view (the tabs above the watch).` : '';
+  if (where) {
+    out.show = at >= 0 ? at : 'back';
+    const lead = `${where}${at >= 0 && marks[at].notes.length ? ` ${marks[at].notes.join(' ')}` : ''}`;
+    out.message = out.detail ? `${lead} ${out.message}` : `${lead}\n\n${out.message}`;
+  }
+  return out;
+}
+/** The design as the model reads it: the marks as a list, the logo picture never sent (only whether there is one). */
+const forModel = ({ markImage, marks, ...d }) => ({ ...d, marks: readMarks(marks), logoUploaded: Boolean(markImage) });
+/** Where each of the client's marks is drawn, and where else it could go, measured by the engine. */
+function marksFacts(d, x) {
+  return {
+    backEngraving: x.personal.back.on ? { lines: x.personal.back.lines, where: x.personal.back.where === 'ring' ? 'around the metal ring of the glass back' : 'on the solid back', letterMm: x.personal.back.h, seenIn: 'the Back view' } : 'none',
+    marks: x.personal.marks.map((p) => ({ mark: markName(p.mark), place: p.place, drawn: p.ok ? p.where : `NOT POSSIBLE: ${p.why}`, letterMm: p.letter, technique: p.technique, seenIn: p.look, noticeable: p.score })),
+    otherPlacesForTheLastMark: x.personal.marks.length ? markChoices(d, x, x.personal.marks.length - 1, { bigger: true }).slice(0, 6).map((c) => ({ place: c.place, size: c.size, letterMm: c.letter, noticeable: c.score })) : [],
+  };
+}
 export function requestText({ brief, current, history = [], locks = [], imageCount = 0, state }) {
   const held = locks.filter((l) => Object.hasOwn(LOCKS, l));
   const checked = feasibility(brief, current, held);
@@ -210,7 +250,7 @@ export function requestText({ brief, current, history = [], locks = [], imageCou
   const known = { budget: st.budget ? G.budgetText(st.budget) : 'not said', wristCm: st.wrist ?? 'not said', 'invited already': Object.keys(st.asked).filter((k) => st.asked[k]), ...(st.build.at && { buildOpenAt: st.build.at }) };
   const ladder = current ? G.levels(current, currency).map((t) => ({ level: t.level, label: t.label, estimate: t.estimate, design: Object.fromEntries(Object.keys(t.design).filter((k) => t.design[k] !== normalize(current)[k]).map((k) => [k, t.design[k]])), differsFromLevelBelow: t.why })) : null;
   const fit = current && st.wrist ? G.sizeFor(st.wrist, current) : null;
-  return `Current design: ${current ? JSON.stringify(current) : 'none (a blank page)'}
+  return `Current design: ${current ? JSON.stringify(forModel(current)) : 'none (a blank page)'}
 ${current ? `facts: ${JSON.stringify(facts(current))}\n` : ''}Locked parts: ${held.length ? held.join(', ') : 'none'}
 Reference photos attached: ${Number(imageCount) || 0}
 Known about the client: ${JSON.stringify(known)}
@@ -243,15 +283,26 @@ const FIELDS = {
   bridgeFinish: 'bridge finish', bridgeColor: 'bridge colour', chapterRing: 'chapter ring', chapterColor: 'chapter ring colour', bridgeStyle: 'bridge style', dialArt: 'dial work', dialLayout: 'dial layout',
   markerColor: 'marker colour', crownStyle: 'crown style', crownPosition: 'crown position', lugStyle: 'lugs', stitching: 'stitching', gemSetting: 'stone setting', engravingMotif: 'engraving', engravingOn: 'engraving placement',
   strap: 'strap', strapColor: 'strap colour', lugWidth: 'strap width', quality: 'finish level', engraving: 'engraved text', customWork: 'watchmaker’s notes',
+  engraving2: 'engraved text, line 2', engraving3: 'engraved text, line 3', engravingFont: 'engraving lettering', engravingLayout: 'engraving layout', marks: 'your marks', markImage: 'your logo',
 };
+// everything buyers ask for: the newer fields in plain words
+Object.assign(FIELDS, {
+  accuracy: 'accuracy', movementDecor: 'movement finish', hallmark: 'hallmark', assembly: 'place of assembly', caseOrigin: 'case origin', dialOrigin: 'dial origin', handsOrigin: 'hands origin', strapOrigin: 'strap origin',
+  thicknessTarget: 'thickness limit', bezelInsert: 'bezel scale ring', bezelClicks: 'bezel clicks', gemGrade: 'stone quality', gemCertificate: 'stone certificate', patternMake: 'how the pattern is cut',
+  datePosition: 'date position', dateDisc: 'date colour', markerMake: 'marker make', lumeGrade: 'glow strength', lumeDial: 'glowing dial', handLume: 'glow on the hands', crownGuards: 'crown guards', clasp: 'clasp',
+  braceletLinks: 'bracelet links', braceletFix: 'link fixing', braceletTaper: 'bracelet taper', strapBars: 'strap bars', leatherGrade: 'leather quality', strapLining: 'strap lining', strapMake: 'how the strap is made',
+});
 const fieldName = (key) => FIELDS[key] ?? key;
 const colourName = G.colourName;
 const valueName = (key, v) => {
   if (key === 'dateWindow') return v ? 'shown' : 'none';
   if (key === 'caseDiameter' || key === 'lugWidth' || key === 'gemSize') return `${v} mm`;
   if (key === 'waterResistance') return `${v} m`;
+  if (key === 'thicknessTarget') return v ? `${v} mm at most` : 'no limit';
   if (key === 'wrist') return `${v} cm`;
-  if (key === 'engraving' || key === 'customWork') return v ? `“${v}”` : 'none';
+  if (key === 'engraving' || key === 'customWork' || key === 'engraving2' || key === 'engraving3') return v ? `“${v}”` : 'none';
+  if (key === 'marks') return readMarks(v).map((m) => `${markName(m)} (${MARK_OPTIONS.place[m.place].toLowerCase()}, ${m.size})`).join('; ') || 'none';
+  if (key === 'markImage') return v ? 'uploaded' : 'none';
   if (key === 'dialColor' || key === 'strapColor') return colourName(v);
   return OPTIONS[key]?.[v] ?? CALIBERS[v]?.name ?? CASE_MATERIALS[v]?.name ?? BEZELS[v]?.name ?? GEMS[v]?.name ?? String(v);
 };
@@ -270,6 +321,12 @@ function changesBetween(before, after, askedKeys = [], issues = []) {
   return Object.keys(b).filter((k) => a[k] !== b[k] && !(silent(k, a) && silent(k, b))).map((k) => {
     const issue = issues.find((i) => i.fix && Object.hasOwn(i.fix, k) && i.fix[k] === b[k]);
     const asked = askedKeys.includes(k) && !issue;
+    if (k === 'marks') {
+      // only the marks that changed are named, not the whole list each time
+      const was = readMarks(a.marks), now = readMarks(b.marks), n = Math.max(was.length, now.length), name = (m) => (m ? `${markName(m)} (${MARK_OPTIONS.place[m.place].toLowerCase()}, ${m.size})` : 'none');
+      const moved = [...Array(n).keys()].filter((i) => JSON.stringify(was[i]) !== JSON.stringify(now[i]));
+      return { field: k, label: 'your mark', from: moved.map((i) => name(was[i])).join('; '), to: moved.map((i) => name(now[i])).join('; '), asked, ...(!asked && { why: issue?.message ?? 'It follows from the change you asked for.' }) };
+    }
     return { field: k, label: fieldName(k), from: valueName(k, a[k]), to: valueName(k, b[k]), asked, ...(!asked && { why: issue?.message ?? CONSEQUENCE[k]?.(a, b) ?? 'It follows from the change you asked for.' }) };
   });
 }
@@ -308,9 +365,13 @@ export function readReply(reply, current, brief, turn = {}) {
   const named = inPlace && spoken ? namedOutright(String(spoken).toLowerCase(), before) : {};
   const options = reply.options.slice(0, 3).map((o, i) => {
     const wanted = { ...current, ...o?.design };
+    if (o?.design?.marksAction === 'keep' || (Array.isArray(o?.design?.marks) && !o.design.marks.length && o.design.marksAction !== 'replace')) wanted.marks = current?.marks ?? ''; // an empty list without "replace" means: leave the marks alone
+    delete wanted.marksAction;
     // What the client named outright and the catalog can show is shown, even if the model left it out.
     const forced = Object.keys(named).filter((k) => wanted[k] === before[k] && named[k] !== before[k]);
     for (const k of forced) wanted[k] = named[k];
+    // a letter, word or symbol the client asked for is drawn even if the model only noted it
+    if (i === 0 && inPlace && spoken) { const own = readPersonal(String(spoken), before, derive(before)); for (const [k, v] of Object.entries(own?.patch ?? {})) if (JSON.stringify(normalize(wanted)[k]) === JSON.stringify(before[k])) wanted[k] = v; }
     const copied = OTHER_HOUSES.test(String(wanted.engraving ?? ''));
     if (copied) wanted.engraving = '';
     const fixed = autofix(normalize(wanted));
@@ -383,10 +444,9 @@ const describe = (d) => {
 // Complications, materials and powers this catalogue simply does not have.
 const ABSENT = [
   [/tourbillon/, 'A tourbillon', 'It is not one of the ready movements here, but it can be commissioned as custom work.', 'An open-heart dial on the Seiko TMI NH38A, or a skeleton dial, so you can watch the balance at work.'],
-  [/moon[ -]?phase/, 'A moon phase', 'None of the movements here drives a moon disc.', 'A deep blue enamel or meteorite dial for the same night-sky mood.'],
   [/perpetual calendar|annual calendar/, 'A perpetual or annual calendar', 'The movements here offer a simple date only.', 'A date window, for example on the Miyota 9015.'],
   [/minute repeater|\brepeater\b|\bchiming\b/, 'A chiming repeater', 'No movement here strikes the hours.', 'A display back over a mechanical movement.'],
-  [/rattrapante|split[ -]second/, 'A split-seconds chronograph', 'The only chronograph here is the single Seagull ST1901.', 'The column-wheel Seagull ST1901 chronograph.'],
+  [/rattrapante|split[ -]second/, 'A split-seconds chronograph', 'The chronographs here time one event at a time.', 'The hand-wound Seagull ST1901 or the self-winding Sellita SW500-1 chronograph.'],
   [/world[ -]?tim/, 'A world-time display', 'No movement here has a world-time ring.', 'A second time zone on the Seiko TMI NH34A (GMT).'],
   [/\balarm\b/, 'A mechanical alarm', 'No movement here has an alarm.', 'A plain or GMT movement.'],
   [/smart ?watch|\bgps\b|heart[ -]?rate|bluetooth/, 'Smart-watch functions', 'That is electronics rather than watchmaking: a hybrid module, its battery and an antenna window have to be engineered into the case by a specialist.', 'A quartz (Miyota 2035) or mechanical analogue watch.'],
@@ -677,13 +737,13 @@ const MOODS = [
   [/\bwarm(?!er\b)|\bwarmer,? (and )?more vintage/, { handColor: 'gold', markerColor: 'gilt' }], [/\barchitectur/, { caseShape: 'square', markers: 'batons' }], [/\bdeeper\b.*\b(dial|colou?r)/, { dialColor: '#101a33', dialFinish: 'sunburst' }],
   [/\b(div(e|er|ing)|ocean|sea|swim)/, PRESETS.dive.patch, 'dive'], [/\b(dress|elegant|formal|wedding|evening)/, modest(PRESETS.dress.patch), 'dress'],
   [/\b(field|military|expedition|hik|outdoor)/, PRESETS.field.patch, 'field'], [/\b(gmt|travel|time ?zone|pilot)/, PRESETS.travel.patch, 'travel'],
-  [/\b(chrono|racing|motorsport)/, PRESETS.chrono.patch, 'chrono'], [/\b(deco|gatsby|1920|tank)/, modest(PRESETS.salon.patch), 'salon'],
+  [/\b(chrono(?!met)|racing|motorsport)/, PRESETS.chrono.patch, 'chrono'], [/\b(deco|gatsby|1920|tank)/, modest(PRESETS.salon.patch), 'salon'],
 ];
 // What the client names outright overrides everything else.
 const RULES = [
   [/\bred[ -]?gold(?! ([a-z]+ )?(hands|numerals|markers|bridges|dial))/, { caseMaterial: 'gold-rose' }], [/\byellow[ -]?gold(?! ([a-z]+ )?(hands|numerals|markers|bridges|dial))|\bgold(en)? (case|watch)|\bsolid gold/, { caseMaterial: 'gold-yellow' }], [/\brose[ -]?gold(?! ([a-z]+ )?(hands|numerals|markers|bridges|dial))/, { caseMaterial: 'gold-rose' }],
   [/\bwhite[ -]?gold(?! ([a-z]+ )?(hands|numerals|markers|bridges|dial))/, { caseMaterial: 'gold-white' }], [/\bplatinum/, { caseMaterial: 'platinum' }], [/\btitanium/, { caseMaterial: 'titanium-5' }],
-  [/\bbronze/, { caseMaterial: 'bronze', coating: 'none' }], [/\bceramic/, { caseMaterial: 'ceramic', caseFinish: 'polished', coating: 'none' }], [/\bcarbon/, { caseMaterial: 'forged-carbon', caseFinish: 'beadblast', coating: 'none' }],
+  [/\bbronze/, { caseMaterial: 'bronze', coating: 'none' }], [/\bceramic(?! (insert|bezel|ring|scale))/, { caseMaterial: 'ceramic', caseFinish: 'polished', coating: 'none' }], [/\bcarbon/, { caseMaterial: 'forged-carbon', caseFinish: 'beadblast', coating: 'none' }],
   [/(?<!blued )\bsteel\b(?! ([a-z]+ )?hands)/, { caseMaterial: 'steel-316l' }], [/\bblacked[ -]?out|\bstealth|\bdlc/, { coating: 'dlc-black' }],
   [/\brectang/, { caseShape: 'rectangular' }], [/\bsquare/, { caseShape: 'square' }], [/\bcushion/, { caseShape: 'cushion' }], [/\btonneau|\bbarrel/, { caseShape: 'tonneau' }], [/\bround\b/, { caseShape: 'round' }],
   [/\bdiamond/, { gem: 'lab-diamond', bezel: 'gemset' }], [/\bruby|rubies/, { gem: 'ruby', bezel: 'gemset' }], [/\bsapphires|sapphire stones/, { gem: 'sapphire', bezel: 'gemset' }],
@@ -703,12 +763,55 @@ const RULES = [
   [/sword hands/, { handStyle: 'sword' }, 1], [/dauphine/, { handStyle: 'dauphine' }, 1], [/leaf hands/, { handStyle: 'leaf' }, 1], [/baton hands/, { handStyle: 'baton' }, 1], [/mercedes/, { handStyle: 'mercedes' }, 1], [/cathedral/, { handStyle: 'cathedral' }, 1], [/syringe/, { handStyle: 'syringe' }, 1],
   [/\blizard/, { strap: 'lizard' }, 1], [/\bostrich/, { strap: 'ostrich' }, 1], [/\bsuede/, { strap: 'suede' }, 1], [/contrast stitch/, { stitching: 'contrast' }], [/no stitch/, { stitching: 'none' }],
   [/\bbaguette/, { gem: 'lab-diamond', bezel: 'gemset', gemSetting: 'baguette' }], [/pav[eé]/, { gem: 'lab-diamond', gemSetting: 'pave' }], [/(diamond|stone) (hour )?(markers|indices)/, { gem: 'lab-diamond', gemSetting: 'indices', bezel: 'smooth' }],
-  [/\bfluted/, { bezel: 'fluted' }, 1], [/\bstepped/, { bezel: 'stepped' }], [/coin[ -]?edge/, { bezel: 'coin' }, 1], [/\balligator|croc/, { strap: 'alligator' }, 1], [/\bleather/, { strap: 'calf' }], [/\brubber/, { strap: 'rubber' }], [/\bbracelet/, { strap: 'bracelet' }], [/\bmesh|milanese/, { strap: 'milanese' }, 1], [/\bnato/, { strap: 'nato' }, 1],
+  [/\bfluted/, { bezel: 'fluted' }, 1], [/\bstepped/, { bezel: 'stepped' }], [/coin[ -]?edge/, { bezel: 'coin' }, 1], [/\balligator|croc/, { strap: 'alligator' }, 1], [/\bleather/, { strap: 'calf' }], [/\brubber(?!i[sz]ed|[ -]lined)/, { strap: 'rubber' }], [/\bbracelet/, { strap: 'bracelet' }], [/\bmesh|milanese/, { strap: 'milanese' }, 1], [/\bnato/, { strap: 'nato' }, 1],
   [/\bopen[ -]?heart/, { caliber: 'tmi-nh38a', dateWindow: false }], [/\bskelet|\bopen[ -]?work/, { dialFinish: 'skeleton', caseback: 'display', dateWindow: false }, 1], [/\bswiss/, { caliber: 'sellita-sw200-1' }], [/\bhand[ -]?wound|manual/, { caliber: 'peseux-7001', dateWindow: false }], [/\bquartz/, { caliber: 'miyota-2035', dateWindow: false }],
   [/\bno date/, { dateWindow: false }], [/\bvintage|retro|heritage/, { crystalShape: 'box', handColor: 'gold', lume: 'c3' }],
   [/\b(thin|slim)/, { caliber: 'peseux-7001', dateWindow: false, waterResistance: 30, crystalShape: 'flat', caseback: 'solid', crown: 'push-pull', bezel: 'smooth' }],
 ];
-const UNAVAILABLE = /tourbillon|moon ?phase|perpetual|minute repeater/;
+// ---------- everything buyers ask for (begin): the newer choices, in the plain phrases people use ----------
+RULES.push(
+  [/moon[ -]?phase/, { caliber: 'sellita-sw280-1' }, 1],
+  [/power[ -]?reserve (gauge|indicator|display|hand)|fuel gauge|power gauge/, { caliber: 'miyota-9130' }, 1],
+  [/(automatic|self[ -]?winding) (chrono(graph)?|stopwatch)|(chrono(graph)?|stopwatch) (that is |which is )?(automatic|self[ -]?winding)/, { caliber: 'sellita-sw500-1' }, 1],
+  [/\bsolar\b|light[ -]powered|charged? (by|from) (the )?(sun|light)/, { caliber: 'epson-vs42' }, 1],
+  [/\b14 ?(k|kt|ct|carat|karat)\b/, { caseMaterial: 'gold-14k', coating: 'none' }, 1],
+  [/hardened steel|scratch[ -]?(proof|resistant) steel/, { caseMaterial: 'steel-hardened' }, 1],
+  [/rose[ -]?(gold[ -]?)?(tone[ -]?|colou?r(ed)?[ -]?)?(pvd|coating|coated|plated|plating)/, { coating: 'pvd-rose' }, 1],
+  [/\bemeralds?\b/, { gem: 'emerald', bezel: 'gemset' }, 1],
+  [/alumin(i)?um (insert|bezel|ring|scale)/, { bezelInsert: 'aluminium' }, 1], [/ceramic (insert|bezel|ring|scale)/, { bezelInsert: 'ceramic' }, 1], [/sapphire (insert|bezel|ring|scale)/, { bezelInsert: 'sapphire' }, 1], [/steel (insert|scale)/, { bezelInsert: 'steel' }, 1],
+  [/\b60[ -]?clicks?/, { bezelClicks: '60' }, 1], [/\b120[ -]?clicks?/, { bezelClicks: '120' }, 1],
+  [/fum[eé]|gradient dial|smoked dial|fading (dial|colou?r)/, { dialFinish: 'gradient' }, 1], [/sandwich/, { dialLayout: 'sandwich' }, 1],
+  [/date (at|to) (3|three)/, { datePosition: 'at-3', dateWindow: true }, 1], [/date (at|to) (6|six)/, { datePosition: 'at-6', dateWindow: true }, 1],
+  [/date (at|to) (4[:.]30|half past four)|date between (4|four) and (5|five)/, { datePosition: 'at-430', dateWindow: true }, 1],
+  [/(colou?r[- ])?matched date|date (disc|wheel) (matched|matching|in the dial colou?r)|match(ing)? the date/, { dateDisc: 'matched' }, 1], [/black date (disc|wheel)/, { dateDisc: 'black' }, 1], [/white date (disc|wheel)/, { dateDisc: 'white' }, 1],
+  [/printed (markers|numerals|indices|batons)/, { markerMake: 'printed' }, 1], [/(applied|raised) (markers|indices|batons)/, { markerMake: 'applied' }, 1],
+  [/(cream|vintage|aged|beige) (lume|glow)|(lume|glow) in (cream|a vintage tone)/, { lume: 'cream' }, 1],
+  [/(stronger|extra[ -]strong|brighter|long(er)?[ -]lasting) (lume|glow)/, { lumeGrade: 'strong' }, 1],
+  [/full[ -]lume|lumed? dial|whole dial glow|glowing dial|dial (that )?glows/, { lumeDial: 'full' }, 1],
+  [/(lumed|glowing) hands/, { handLume: 'lumed' }, 1], [/(plain|unlumed|no[ -]lume) hands|hands (without|with no) (lume|glow)/, { handLume: 'plain' }, 1],
+  [/(painted|lacquer(ed)?) blue hands|blue[ -](painted|lacquer(ed)?) hands/, { handColor: 'blue-painted' }, 1],
+  [/crown guards?|protect(ed)? crown/, { crownGuards: 'guards' }, 1], [/(no|without|remove the|lose the) crown guards?/, { crownGuards: 'none' }, 1],
+  [/crown (at|to|on) (9|nine|the left)|left[ -]?hand(ed)? crown|\bdestro\b|for (a )?left[ -]?handed|on (the|my) right wrist/, { crownPosition: '9' }, 1],
+  [/\bsilicone/, { strap: 'silicone' }, 1], [/\bcanvas|sailcloth/, { strap: 'canvas' }, 1],
+  [/(deployant|folding) (clasp|buckle)|\bdeployant\b/, { clasp: 'folding' }, 1], [/butterfly/, { clasp: 'butterfly' }, 1], [/micro[ -]?adjust|quick[ -]adjust(ment)?|on[ -]the[ -]fly/, { clasp: 'micro' }, 1],
+  [/(dive|diver.?s|wetsuit) extension/, { clasp: 'dive' }, 1], [/(pin|tang) buckle/, { clasp: 'pin' }, 1],
+  [/screw(ed)? links|screws in the links/, { braceletFix: 'screws' }, 1], [/pin(ned)? links/, { braceletFix: 'pins' }, 1], [/solid (end )?links/, { braceletLinks: 'solid' }, 1], [/folded links/, { braceletLinks: 'folded' }, 1],
+  [/taper(ed|ing)? bracelet|bracelet (that )?tapers?|taper(ed|s)? (toward|to) the clasp/, { braceletTaper: 'taper' }, 1],
+  [/quick[ -]release/, { strapBars: 'quick' }, 1], [/drilled lugs|lug holes/, { strapBars: 'drilled' }, 1],
+  [/full[ -]grain|top[ -]layer leather/, { leatherGrade: 'full-grain' }, 1], [/(sweat[ -]?proof|rubberi[sz]ed|waterproof) lining|rubber[ -]lined/, { strapLining: 'rubberised' }, 1],
+  [/hand[ -]?(stitched|sewn|made) strap|strap (sewn|stitched|made) by hand/, { strapMake: 'hand' }, 1],
+  [/regulated|adjusted by (the|my|your|a) watchmaker|more accurate/, { accuracy: 'regulated' }, 1], [/chronometer|certified accura/, { accuracy: 'chronometer' }, 1],
+  [/(decorated|finished) movement|decorate the movement|striped bridges|geneva stripes|blued screws/, { movementDecor: 'decorated' }, 1], [/(custom|engraved|my own|personal) (rotor|winding weight|oscillating weight)/, { movementDecor: 'custom-rotor' }, 1],
+  [/hallmark|assay/, { hallmark: 'assay' }, 1],
+  [/swiss[ -]made|(assembled|made|built|cased) in switzerland/, { assembly: 'switzerland', caseOrigin: 'switzerland', dialOrigin: 'switzerland', handsOrigin: 'switzerland' }, 1],
+  [/(assembled|made|built) in germany|german[ -]made/, { assembly: 'germany', caseOrigin: 'germany' }, 1], [/(assembled|made|built) in (china|hong kong|asia)/, { assembly: 'asia' }, 1],
+  [/lab(oratory)? certificate|certified (stones|diamonds)|stone certificate/, { gemCertificate: 'lab' }, 1], [/(top|best|finest|flawless) (quality |grade )?(stones|diamonds)/, { gemGrade: 'top' }, 1],
+  [/hand[ -]?(turned|cut) (guilloch|pattern)|rose engine/, { patternMake: 'hand', dialFinish: 'guilloche' }, 1], [/(pressed|stamped) (guilloch|pattern)/, { patternMake: 'stamped', dialFinish: 'guilloche' }, 1],
+);
+/** "no thicker than 10 mm", "under 11 mm thick": a thickness limit the engine then meets or explains. */
+export const thicknessWish = (words) => { const m = String(words).match(/(?:under|below|less than|no (?:more|thicker) than|at most|max(?:imum)?(?: of)?|keep it (?:under|below)) (\d{1,2}(?:\.\d)?) ?mm(?: thick| thin| tall| high)?|(\d{1,2}(?:\.\d)?) ?mm thick (?:or less|at most|max(?:imum)?)/); const n = m ? Number(m[1] ?? m[2]) : NaN; return n >= 5 && n <= 25 ? n : null; };
+// ---------- everything buyers ask for (end) ----------
+const UNAVAILABLE = /tourbillon|perpetual|minute repeater/;
 
 /** Catalogue values the client named outright and unambiguously: the drawing must show them. */
 function namedOutright(words, before) {
@@ -726,8 +829,8 @@ const BRANDS = /\b(rolex|omega|patek|cartier|audemars|submariner|daytona|nautilu
 const PHOTO = /\b(photos?|pictures?|pics?|images?|attached|attachment|screenshot)\b/;
 const BLIND = 'This offline sketch reader cannot see photos, so nothing in them has shaped my answer.';
 
-const isQuestion = (words) => !/^(how about|what about|what if|why not|why don|what i(’|'| woul)?d? (want|like))/.test(words)
-  && (/^(what|why|how|is|are|does|do|will|which|who|explain|compare|tell me|should|can i (swim|wear|dive|shower))\b|^what’s|\bdifference between\b|\b(versus|vs\.?)\s/.test(words)
+const isQuestion = (words) => /^what if i (change my mind|cancel|do not like|don.?t like)/.test(words) || !/^(how about|what about|what if|why not|why don|what i(’|'| woul)?d? (want|like))/.test(words)
+  && (/^(what|why|how|is|are|does|do|will|which|who|explain|compare|tell me|should|where (is|are|was|will|does|do|can)|can i (swim|wear|dive|shower|cancel|return|change my mind))\b|^what’s|\bdifference between\b|\b(versus|vs\.?)\s/.test(words)
     || (/\?\s*$/.test(words) && !/^(can|could|would|will) (you|we|it be|i have|i get)\b|^(make|add|give|use|try|show)\b/.test(words) && /^(can|could|would|has|have)\b/.test(words)));
 
 const MATERIAL_WORDS = [[/904/, 'steel-904l'], [/\bsteel\b|316/, 'steel-316l'], [/grade ?2/, 'titanium-2'], [/titanium/, 'titanium-5'], [/bronze/, 'bronze'], [/rose[ -]?gold/, 'gold-rose'], [/white[ -]?gold/, 'gold-white'], [/(yellow[ -]?)?\bgold\b(?<!rose gold)(?<!white gold)/, 'gold-yellow'], [/platinum/, 'platinum'], [/ceramic/, 'ceramic'], [/carbon/, 'forged-carbon']];
@@ -735,21 +838,21 @@ const MATERIAL_WORDS = [[/904/, 'steel-904l'], [/\bsteel\b|316/, 'steel-316l'], 
 const GLOSSARY = [
   [/skelet|open[ -]?work/, 'A skeleton watch has its plate and bridges cut away by hand until the gear train and balance are visible, then bevelled and finished. An open heart is only a small window onto the balance. It is specialist work: slower, dearer and a little harder to read.'],
   [/tourbillon/, 'A tourbillon turns the escapement and balance in a rotating cage to average out the effect of gravity on timekeeping. It can be commissioned as custom work from a specialist, who confirms the movement, size and price.'],
-  [/moon ?phase/, 'A moon phase shows the shape of the moon on a turning disc. It is not one of the ready movements here, but it can be commissioned as custom work.'],
+  [/moon ?phase/, 'A moon phase shows the shape of the moon on a turning disc. Here the Swiss Sellita SW280-1 drives one: say “add a moon phase” and I will draw it.'],
   [/perpetual/, 'A perpetual calendar keeps the date correct through short months and leap years. It is not one of the ready movements here, but it can be commissioned as custom work.'],
   [/repeater/, 'A minute repeater chimes the time on demand with tiny hammers and gongs. It can be commissioned as custom work from a specialist.'],
   [/\b(swiss|japanese|chinese|german)\b/, 'Where a movement is made matters less than how well it is made. Japanese ones are dependable and cheap to keep, Swiss ones cost more and carry more prestige, Chinese ones are honest value; a German watch at this scale takes a Swiss base finished in Germany.'],
   [/\bgmt\b|time ?zone/, 'A GMT watch has an extra hand that turns once in 24 hours, so it can show a second time zone. Here that is the Seiko TMI NH34A.'],
   [/tachy/, 'A tachymeter scale turns the time taken over a known distance into an average speed. It only works with a chronograph.'],
-  [/chrono/, 'A chronograph is a stopwatch built into the watch, started and stopped with pushers. Here that is the hand-wound Seagull ST1901.'],
+  [/chrono(?!met)/, 'A chronograph is a stopwatch built into the watch, started and stopped with pushers. Here that is the hand-wound Seagull ST1901 or the self-winding Swiss Sellita SW500-1.'],
   [/quartz|automatic|hand[ -]?w(ou|i)nd|manual|mechanical/, 'An automatic is wound by the movement of your wrist, a hand-wound watch by turning the crown, and a quartz watch runs on a battery and is the most accurate of the three.'],
   [/sapphire/, 'Sapphire crystal is synthetic corundum: very hard to scratch, though a sharp blow can still break it. Mineral glass and acrylic scratch more easily.'],
   [/enamel/, 'Grand feu enamel is powdered glass fired onto the dial in a kiln. It keeps its colour, and failed firings are common, which adds time and cost.'],
   [/guilloch/, 'Guilloché is a fine repeating pattern cut into the dial on an engine-turning lathe.'],
   [/meteorite/, 'A meteorite dial is a thin slice of iron meteorite, etched to show its natural crystal pattern, so no two are alike.'],
   [/mother of pearl/, 'Mother of pearl is the iridescent inner layer of a shell, cut thin for the dial.'],
-  [/\blume|luminova|glow/, 'Super-LumiNova is a paint that charges in light and glows in the dark. C3 glows green, BGW9 blue.'],
-  [/\bdlc\b|\bpvd\b|coating/, 'DLC is a very hard black coating; PVD is a thin deposited layer, offered here in gold tone. Both are only for steel and titanium in this atelier.'],
+  [/\blume|luminova|glow/, 'Super-LumiNova is a paint that charges in light and glows in the dark. C3 glows green, BGW9 blue; a cream vintage tone, an extra-strong grade and a fully glowing dial are offered too.'],
+  [/\bdlc\b|\bpvd\b|coating/, 'DLC is a very hard black coating; PVD is a thin deposited layer, offered here in gold and rose-gold tone. Both are only for steel and titanium in this atelier.'],
 ];
 
 const materialLine = (key, base) => {
@@ -770,6 +873,10 @@ function thickness(base) {
 
 /** Common questions, answered from the catalog and the engine only. */
 function answer(words, base) {
+  // what buyers ask about any watch (accuracy, where it is made, papers, resale, magnets, skin, travel, weight in words): two short sentences from this design
+  const asked = G.buyerAnswer(words, base, null);
+  if (asked && !['water', 'price'].includes(asked.key)) return asked.text;
+  if (/\b\d{2,3} ?m(etres?|eters?)?\b/.test(words) && /mean|what (is|does|are)/.test(words)) { const depth = G.buyerAnswer(words, base, KNOWHOW); if (depth) return depth.text; }
   const mentioned = MATERIAL_WORDS.filter(([re]) => re.test(words)).map(([, k]) => k);
   if (mentioned.length > 1) return mentioned.slice(0, 3).map((k) => materialLine(k, base)).join(' ');
   if (/\bprice|\bcost|how much (is|would|will|does|for)|expensive|budget/.test(words)) return base ? G.estimateLine(base) : 'The level decides the price far more than the style. Describe the watch and I give a rough range for it at three levels; the offers watchmakers send you replace any estimate of mine.';
@@ -786,6 +893,9 @@ function answer(words, base) {
     const c = derive(base).caliber;
     return `Your movement is the ${c.name}: ${c.type}, ${c.jewels} jewels${c.reserve ? `, ${c.reserve} hours of reserve` : ''}${c.vph ? `, ${c.vph} beats per hour` : ''}. ${c.note}.`;
   }
+  // "is sapphire worth it?", "what does 100 m mean?": the choice's own plain line and its trade-off, from the know-how
+  const known = /worth|should i|better|mean\b|what is an? |what are |what.s an? /.test(words) ? G.buyerAnswer(words, base, KNOWHOW) : null;
+  if (known) return known.text;
   const term = GLOSSARY.find(([re]) => re.test(words));
   if (term) return term[1];
   if (mentioned.length) return materialLine(mentioned[0], base);
@@ -1103,6 +1213,8 @@ function buildReply(ctx) {
       const following = G.componentStep(first.design, next, st, PARTS_MAP);
       return { message: `${lead}${G.stepText(following, st)}`, short: stepShort(following, shortLead), options: [first], suggestions: chips(following), inPlace: true, applied, component: following };
     }
+    // "more detail": the finer choices of this part, which are otherwise left to "More choices"
+    if (G.BUILD.detail.test(words)) { st.build.detail = at; return show(at); }
     const kept = G.BUILD.keep.test(words), skipped = G.BUILD.skip.test(words);
     if (kept || skipped) {
       done[at] = kept ? 'kept' : 'skipped';
@@ -1316,7 +1428,7 @@ function close(out, ctx, { model = false } = {}) {
   delete out.tiered; delete out.sized;
   Object.assign(out, G.echo(st));
   if (!ctx.passed) G.remember(st);
-  return out;
+  return truthful(out, base);
 }
 
 /**
@@ -1335,6 +1447,9 @@ export function sketch(request) {
   const ctx = { ...open(request), passed: Boolean(state) || Array.isArray(history) };
   const { words, base, st } = ctx;
   if (undoReply(brief, base)) return read(request, ctx);
+  // a request about the client's own mark that changes nothing (a logo not yet uploaded, already the best place) is answered plainly
+  const own = readPersonal(brief, normalize(base ?? {}), derive(normalize(base ?? {})));
+  if (own && !Object.keys(own.patch).length) return close({ message: own.lead, options: [], suggestions: own.needsLogo ? ['Add my initials instead', 'Add a small star above 6'] : ['Make it bolder', 'Move it to the bezel'] }, ctx);
   const built = buildReply(ctx);
   if (built) return close(built, ctx);
   const asking = isQuestion(words) || DEFINING.test(words);
@@ -1394,6 +1509,9 @@ function read({ brief, current, imageCount = 0, locks = [] }, ctx) {
     mood.dialColor = `#${base.dialColor.slice(1).match(/../g).map((h) => Math.round(parseInt(h, 16) * 0.55).toString(16).padStart(2, '0')).join('')}`;
   }
   for (const [re, patch] of RULES) if (said(words, re)) wanted = { ...wanted, ...patch };
+  if (thicknessWish(words) && /thick|thin|slim|tall|high/.test(words)) wanted = { ...wanted, thicknessTarget: thicknessWish(words) };
+  // a chronometer certificate is only given to Swiss movements, so asking for one brings a Swiss movement with it, and the reply says so
+  if (wanted.accuracy === 'chronometer' && !wanted.caliber && CALIBERS[normalize({ ...base, ...mood }).caliber].origin !== 'Switzerland') wanted = { ...wanted, caliber: 'sellita-sw200-1' };
 
   // "Gold" is a colour before it is a metal: without a word for solid gold or a budget that reaches it, the case is drawn
   // in gold-tone PVD on steel, the reading is said, and solid 18K is offered as the upper level.
@@ -1450,7 +1568,9 @@ function read({ brief, current, imageCount = 0, locks = [] }, ctx) {
   const wears = words.match(/wears? (a (bit|little) )?(bigger|larger|smaller)/);
   const by = words.match(/(\d+(?:\.\d)?)\s*(?:mm|millimet(?:re|er)s?)\s*(bigger|larger|wider|smaller|narrower)/);
   const step = by ? Number(by[1]) : /\b(a (bit|little|touch|shade|hair|tad)|slightly)\b/.test(words) ? 1 : /\b(much|a lot|far|way)\b/.test(words) ? 4 : 2;
-  const sizeTalk = !/wrists?\b/.test(words.replace(/(small|slim|big|large|thin|narrow|wide)[a-z ]{0,10}wrists?/, 'wrist')) || true;
+  const caseTalk = !/wrists?\b/.test(words.replace(/(small|slim|big|large|thin|narrow|wide)[a-z ]{0,10}wrists?/, 'wrist')) || true;
+  const own = readPersonal(brief, base, derive(base)); // the client's own words and marks: read by personal.js, drawn by the engine's placement
+  const sizeTalk = caseTalk && !(own && !/\b(case|watch)\b/.test(words)); // "a small W" is about the mark, not the case
   if (!wears && sizeTalk && /\b(bigger|larger|wider|oversized?|more presence)\b|\blarge\b(?! (wrists?|seconds|date|numerals))/.test(words)) wanted.caseDiameter = from + step;
   if (!wears && sizeTalk && /\b(smaller|narrower|petite|more discreet)\b|\bsmall\b(?! (wrists?|seconds|date|numerals))/.test(words)) wanted.caseDiameter = from - step;
   if (wears) {
@@ -1472,8 +1592,7 @@ function read({ brief, current, imageCount = 0, locks = [] }, ctx) {
   }
   const lw = words.match(/(\d{2})\s*mm\s*(?:wide\s*)?(?:strap|lugs?|band|bracelet)|(?:strap|lug|band)\s*width[^\d]{0,12}(\d{2})/);
   if (lw) wanted.lugWidth = G.lugFor(Number(lw[1] ?? lw[2]) * 2);
-  const engraved = brief.match(/engrav\w*[^"“]*["“]([^"”]{1,40})["”]/i);
-  if (engraved) wanted.engraving = engraved[1];
+  if (own) { Object.assign(wanted, own.patch); if (own.lead) shorts.push(own.lead); }
 
   // "a blue skeleton" colours the bridges: there is no dial to colour.
   if (wanted.dialFinish === 'skeleton' || (current && base.dialFinish === 'skeleton' && /bridges?|movement|skelet/.test(words))) {
@@ -1575,7 +1694,7 @@ function read({ brief, current, imageCount = 0, locks = [] }, ctx) {
     if (Math.abs(rec.diameter - d.caseDiameter) >= 1 && wanted.caseDiameter == null) sides.push([`At ${rec.diameter} mm`, `Your watch at ${rec.diameter} mm, the size I would choose for a ${d.wrist} cm wrist.`, { caseDiameter: rec.diameter, lugWidth: G.resized(d, rec.diameter).lugWidth }]);
   }
   const hints = [
-    UNAVAILABLE.test(words) && 'Tourbillons, moon phases, perpetual calendars and repeaters are custom work: a specialist watchmaker confirms and prices them.',
+    UNAVAILABLE.test(words) && 'Tourbillons, perpetual calendars and repeaters are custom work: a specialist watchmaker confirms and prices them.',
     BRANDS.test(words) && 'I will not copy another house’s design, name or logo, but I can draw an original watch in a similar spirit.',
   ].filter(Boolean).join(' ');
   const lead = `${blind}${hints ? `${hints} ` : ''}`;

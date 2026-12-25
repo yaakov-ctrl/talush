@@ -2,9 +2,14 @@
 // what the engine says about each choice, and the panel that lists them. No state lives here; the studio owns it.
 import { CASE_MATERIALS, CALIBERS, BEZELS, GEMS, OPTIONS, WR, LUG_WIDTHS, GEM_SIZES, RANGES, DIAL_ART } from '../catalog.js';
 import { normalize, autofix, validate, derive } from '../engine.js';
+import { readMarks } from '../personal.js';
 import { renderTop, PART_KEYS, partFields, partAnchor } from '../render.js';
 import { LOCKS, PARTS } from '../designer.js';
 import { estimate, deltaOf, deltaText } from '../guide.js';
+import { RUNS, EXTRAS, runOf, extraOf, movementWords, calibreFacts, buyerNotes, originLabel, shownAs, NOT_SHOWN } from '../guide.js';
+import { markerMakeOf, dateHour, isElectric, LEATHERS } from '../catalog.js';
+import { KNOWHOW } from '../knowhow.js';
+export { movementWords };
 import { el, svg } from './dom.js';
 import { colourName } from './spec.js';
 
@@ -70,7 +75,7 @@ export function neighbours(hex) {
   }
   return out;
 }
-const HAND_TONES = { silver: '#dfe2e8', gold: '#d9b565', black: '#1d1d22', blued: '#27479c', white: '#f4f2ea' }; // as drawn by render.js
+const HAND_TONES = { silver: '#dfe2e8', gold: '#d9b565', black: '#1d1d22', blued: '#27479c', white: '#f4f2ea', 'blue-painted': '#2f62c8' }; // as drawn by render.js
 const INK = { silver: '#dfe2e8', gilt: '#d9b565', gold: '#d9b565', rose: '#d49a7a', rhodium: '#d5d7db', black: '#1d1d22', white: '#f4f2ea', blue: '#27479c', blued: '#27479c', green: '#0f4330' };
 const BEZEL_INK = { black: '#0e0f12', blue: '#13306a', green: '#0f4330' };
 const WARM = ['gold-yellow', 'gold-rose', 'bronze'];
@@ -130,7 +135,7 @@ const DECISIONS = {
     { field: 'caseMaterial', label: 'Metal', kind: 'metal', main: true, options: () => [...metalFirst, ...Object.keys(CASE_MATERIALS).filter((k) => !metalFirst.includes(k))].filter((k) => CASE_MATERIALS[k]).map((value) => ({ value, name: CASE_MATERIALS[value].name, color: CASE_MATERIALS[value].color })) },
     { field: 'caseDiameter', label: 'Size', kind: 'size', main: true, unit: 'mm', range: () => RANGES.caseDiameter, common: sizes },
     { field: 'caseFinish', label: 'Finish', kind: 'text', options: hinted(opts('caseFinish'), HINTS.caseFinish) },
-    { field: 'coating', label: 'Coating', kind: 'tone', options: hinted((d) => [{ value: 'none', name: 'Uncoated', color: CASE_MATERIALS[d.caseMaterial].color }, { value: 'dlc-black', name: 'Black DLC', color: '#1b1c1f' }, { value: 'pvd-gold', name: 'Gold-tone PVD', color: '#d9b45b' }], HINTS.coating) },
+    { field: 'coating', label: 'Coating', kind: 'tone', options: hinted((d) => [{ value: 'none', name: 'Uncoated', color: CASE_MATERIALS[d.caseMaterial].color }, { value: 'dlc-black', name: 'Black DLC', color: '#1b1c1f' }, { value: 'pvd-gold', name: 'Gold-tone PVD', color: '#d9b45b' }, { value: 'pvd-rose', name: 'Rose-tone PVD', color: '#d39c82' }], HINTS.coating) },
     { field: 'lugStyle', label: 'Lugs', about: 'The arms that hold the strap.', kind: 'look', view: 'whole', options: hinted(opts('lugStyle'), HINTS.lugStyle) },
     { field: 'lugLength', label: 'Lug length', kind: 'text', options: opts('lugLength') },
     { field: 'waterResistance', label: 'Water resistance', kind: 'text', options: hinted(() => Object.keys(WR).map((value) => ({ value: Number(value), name: `${value} m` })), HINTS.waterResistance) },
@@ -160,7 +165,7 @@ const DECISIONS = {
   markers: [
     { field: 'markers', label: 'Style', kind: 'look', view: 'face', main: true, options: opts('markers') },
     { field: 'markerColor', label: 'Colour', kind: 'tone', main: true, options: (d) => Object.entries(OPTIONS.markerColor).map(([value, name]) => ({ value, name, color: value === 'auto' ? HAND_TONES[d.handColor] : INK[value] })) },
-    { field: 'lume', label: 'Glow in the dark', kind: 'tone', options: () => [{ value: 'none', name: 'No lume', color: null }, { value: 'c3', name: 'Super-LumiNova C3 (green glow)', color: '#dcecc0' }, { value: 'bgw9', name: 'Super-LumiNova BGW9 (blue glow)', color: '#d5f0f4' }] },
+    { field: 'lume', label: 'Glow in the dark', kind: 'tone', options: () => [{ value: 'none', name: 'No lume', color: null }, { value: 'c3', name: 'Super-LumiNova C3 (green glow)', color: '#dcecc0' }, { value: 'bgw9', name: 'Super-LumiNova BGW9 (blue glow)', color: '#d5f0f4' }, { value: 'cream', name: OPTIONS.lume.cream, color: '#e7d3a1' }] },
   ],
   hands: [
     { field: 'handStyle', label: 'Style', kind: 'look', view: 'face', main: true, options: opts('handStyle') },
@@ -179,7 +184,7 @@ const DECISIONS = {
   strap: [
     { field: 'strap', label: 'Material', kind: 'look', view: 'strap', main: true, options: opts('strap') },
     { field: 'strapColor', label: 'Colour', kind: 'colour', main: true, when: leather },
-    { field: 'stitching', label: 'Stitching', kind: 'text', when: (d) => leather(d) && d.strap !== 'rubber', options: () => Object.entries(OPTIONS.stitching).map(([value, name]) => ({ value, name: name.replace(/ stitching$/, '').replace(/^No$/, 'None') })) },
+    { field: 'stitching', label: 'Stitching', kind: 'text', when: (d) => leather(d) && d.strap !== 'rubber' && d.strap !== 'silicone', options: () => Object.entries(OPTIONS.stitching).map(([value, name]) => ({ value, name: name.replace(/ stitching$/, '').replace(/^No$/, 'None') })) },
     { field: 'lugWidth', label: 'Width at the case', kind: 'text', options: () => LUG_WIDTHS.map((value) => ({ value, name: `${value} mm` })) },
     { field: 'wrist', label: 'Your wrist', kind: 'size', unit: 'cm', range: () => RANGES.wrist },
   ],
@@ -189,6 +194,87 @@ const DECISIONS = {
     { field: 'purpose', label: 'Made for', kind: 'text', options: opts('purpose') },
   ],
 };
+// ---------- everything buyers ask for (begin): the newer choices, each in the part where a client looks for it ----------
+const precious = (d) => Boolean(CASE_MATERIALS[d.caseMaterial]?.precious);
+const mech = (d) => !isElectric(CALIBERS[d.caliber]);
+const hide = (d) => LEATHERS.includes(d.strap);
+const glows = (d) => d.lume !== 'none';
+const dated = (d) => dateHour(d) !== null && !skeleton(d);
+const MORE_ROWS = {
+  case: [
+    { field: 'thicknessTarget', label: 'Thickness limit', kind: 'text', options: () => [0, 8, 9, 10, 11, 12, 13, 14].map((value) => ({ value, name: value ? `${value} mm or less` : 'No limit' })) },
+    { field: 'hallmark', label: 'Hallmark', kind: 'text', when: precious, options: opts('hallmark') },
+    { field: 'assembly', label: 'Put together in', kind: 'text', options: opts('assembly') },
+    { field: 'caseOrigin', label: 'Case made in', kind: 'text', options: opts('caseOrigin') },
+  ],
+  bezel: [
+    // an insert needs a coloured scale: choosing one on an engraved-metal scale gives it a black insert
+    { field: 'bezelInsert', label: 'Scale ring', kind: 'look', view: 'face', when: scaled, options: opts('bezelInsert'), on: (d, v) => d.bezelColor !== 'metal' && d.bezelInsert === v, patch: (v, d) => ({ bezelInsert: v, ...(d.bezelColor === 'metal' && { bezelColor: 'black' }) }) },
+    { field: 'bezelClicks', label: 'Clicks', kind: 'text', when: (d) => Boolean(BEZELS[d.bezel]?.rotating), options: opts('bezelClicks') },
+    { field: 'gemGrade', label: 'Stone quality', kind: 'text', when: (d) => d.gem !== 'none', options: opts('gemGrade') },
+    { field: 'gemCertificate', label: 'Stone certificate', kind: 'text', when: (d) => d.gem !== 'none', options: opts('gemCertificate') },
+  ],
+  dial: [
+    { field: 'patternMake', label: 'Pattern made', kind: 'text', when: (d) => d.dialFinish === 'guilloche' || d.dialArt === 'flinque', options: opts('patternMake') },
+    { field: 'datePosition', label: 'Date place', kind: 'look', view: 'face', when: dated, options: opts('datePosition') },
+    { field: 'dateDisc', label: 'Date colour', kind: 'look', view: 'face', when: dated, options: opts('dateDisc') },
+    { field: 'dialOrigin', label: 'Dial made in', kind: 'text', when: (d) => !skeleton(d), options: opts('dialOrigin') },
+  ],
+  markers: [
+    { field: 'markerMake', label: 'Raised or printed', kind: 'look', view: 'face', when: (d) => d.markers !== 'none' && d.dialLayout !== 'sandwich' && !skeleton(d), options: opts('markerMake') },
+    { field: 'lumeGrade', label: 'Glow strength', kind: 'text', when: glows, options: opts('lumeGrade') },
+    { field: 'lumeDial', label: 'Glowing dial', kind: 'look', view: 'face', when: (d) => glows(d) && !skeleton(d), options: opts('lumeDial') },
+  ],
+  hands: [
+    { field: 'handLume', label: 'Glow', kind: 'look', view: 'face', when: glows, options: opts('handLume') },
+    { field: 'handsOrigin', label: 'Hands made in', kind: 'text', options: opts('handsOrigin') },
+  ],
+  crown: [
+    { field: 'crownGuards', label: 'Guards', kind: 'look', view: 'part', when: (d) => d.crownPosition !== '12', options: opts('crownGuards') },
+  ],
+  strap: [
+    { field: 'clasp', label: 'Buckle or clasp', kind: 'text', options: opts('clasp') },
+    { field: 'braceletLinks', label: 'Links', kind: 'text', when: (d) => d.strap === 'bracelet', options: opts('braceletLinks') },
+    { field: 'braceletFix', label: 'Link fixing', kind: 'text', when: (d) => d.strap === 'bracelet', options: opts('braceletFix') },
+    { field: 'braceletTaper', label: 'Taper', kind: 'look', view: 'strap', when: (d) => d.strap === 'bracelet', options: opts('braceletTaper') },
+    { field: 'strapBars', label: 'Strap bars', kind: 'text', options: opts('strapBars') },
+    { field: 'leatherGrade', label: 'Leather', kind: 'text', when: hide, options: opts('leatherGrade') },
+    { field: 'strapLining', label: 'Lining', kind: 'text', when: hide, options: opts('strapLining') },
+    { field: 'strapMake', label: 'Made by', kind: 'text', when: (d) => hide(d) || d.strap === 'canvas', options: opts('strapMake') },
+    { field: 'strapOrigin', label: 'Strap made in', kind: 'text', options: opts('strapOrigin') },
+  ],
+  movement: [
+    { field: 'accuracy', label: 'Accuracy', kind: 'text', when: mech, options: opts('accuracy') },
+    { field: 'movementDecor', label: 'Decoration', kind: 'text', when: mech, options: opts('movementDecor') },
+  ],
+};
+for (const [part, rows] of Object.entries(MORE_ROWS)) DECISIONS[part].push(...rows);
+
+/**
+ * The questions of a part, in the order and the words of knowhow.js: `main` are the two or three asked first, the others wait under "More choices", by `group`.
+ * Each row keeps how it is drawn (pictures, colours, a stepper) and gains its question, why it matters, the expert note and a plain line for every choice.
+ */
+export function questionsFor(key, d) {
+  const have = decisionsFor(key, d), byField = new Map(have.map((r) => [r.field, r])), used = new Set(), out = [];
+  for (const dec of KNOWHOW[key]?.decisions ?? []) {
+    if (!dec.key || dec.missing || dec.owner || used.has(dec.key)) continue;
+    const row = byField.get(dec.key);
+    if (!row) continue;
+    if (dec.key === 'caliber' && dec.attr !== 'type') continue; // the movement's steps carry origin and extras themselves
+    used.add(dec.key);
+    out.push({ ...row, question: dec.question, why: dec.why, expert: dec.enthusiastNote ?? '', main: Boolean(dec.askFirst), group: dec.group ?? 'Look and feel',
+      words: dec.free || dec.attr ? null : new Map(dec.options.map((o) => [String(o.value), o])) });
+  }
+  for (const row of have) if (!used.has(row.field)) out.push({ ...row, question: row.label, why: '', expert: '', main: false, group: 'Other details', words: null });
+  // never more than three questions at first: a fourth waits with the others
+  out.filter((r) => r.main).slice(3).forEach((r) => { r.main = false; });
+  return out;
+}
+/** What a buyer should know about this part of this watch, each a plain sentence or two: [{ key, title, text }]. */
+const FACTS_OF = { case: ['weight', 'water', 'allergy'], strap: ['exotic'], movement: ['accuracy', 'magnetism', 'parts'] };
+export const partFacts = (key, d) => buyerNotes(d).filter((n) => (FACTS_OF[key] ?? []).includes(n.key));
+// ---------- everything buyers ask for (end) ----------
+
 /** The decisions of a part that apply to this watch. Fields the catalogue does not know (yet) are left out. */
 export const decisionsFor = (key, d) => (DECISIONS[key] ?? []).filter((row) => Object.hasOwn(d, row.field) && partFields(key).includes(row.field) && (!row.when || row.when(d)));
 
@@ -215,40 +301,22 @@ export function candidate(d, patch) {
 }
 
 // ---------- the movement, in plain words ----------
-const RUNS = {
-  quartz: { name: 'Battery', line: 'No winding. Most accurate. New battery every few years.' },
-  automatic: { name: 'Automatic', line: 'Winds itself as you wear it.' },
-  manual: { name: 'Hand-wound', line: 'You wind it every day or two. Slimmer.' },
-};
-const runOf = (type) => RUNS[type] ?? { name: cap(type), line: '' };
-const EXTRAS = {
-  none: { name: 'None', line: 'Just the time.' },
-  chrono: { name: 'Stopwatch', line: 'Start, stop and reset buttons.' },
-  gmt: { name: 'Second time zone', line: 'An extra hand for another city.' },
-  openheart: { name: 'Open heart', line: 'See it beat through the dial.' },
-};
-const extraOf = (c) => c.complications.find((k) => k !== 'none' && EXTRAS[k]) ?? 'none';
 const MADE = { China: 'Best value. Checked before fitting.', Japan: 'Reliable. Cheap to look after.', Switzerland: 'The prestige name. Costs more to service.' };
 const mid = (c) => (c.cost ? (c.cost[0] + c.cost[1]) / 2 : 0);
 /** How a calibre is looked after, in a few words; the catalogue's full sentence stays in the tooltip. */
 function careOf(c) {
+  if (c.type === 'solar') return 'Charges from light. The cell lasts ten years or more.';
   if (c.type === 'quartz') return `New battery every 2 to 3 years. ${/can be repaired/i.test(c.upkeep ?? '') ? 'Can be repaired.' : 'Replaced if it fails.'}`;
   return { Japan: 'Cheap to service, anywhere.', Switzerland: 'Service every 5 to 7 years, at a higher bill.', China: 'Checked before fitting. Replaced rather than repaired.' }[c.origin] ?? '';
 }
 /** One or two words for what sets a calibre apart. */
 function characterOf(c) {
-  if (c.type === 'quartz') return c.jewels ? 'Repairable' : 'Simple';
+  if (isElectric(c)) return c.type === 'solar' ? 'Light-powered' : c.jewels ? 'Repairable' : 'Simple';
   if (c.movementD >= 36) return 'Large, pocket-watch style';
   if (c.height <= 4) return 'Thin';
   if (c.reserve >= 60) return 'Long-running';
   return c.height >= 5 ? 'Robust' : 'Classic';
 }
-/** The movement of a watch as a person says it: { plain: "Automatic · made in Switzerland", model: "Sellita SW300-1" }. */
-export function movementWords(d) {
-  const c = CALIBERS[d.caliber], extra = extraOf(c);
-  return { plain: `${runOf(c.type).name}${extra !== 'none' ? `, ${EXTRAS[extra].name.toLowerCase()}` : ''}${c.origin ? ` · made in ${c.origin}` : ''}`, model: c.name };
-}
-
 // ---------- the current choice, in words ----------
 const unesc = (t) => t.replace(/&quot;/g, '"').replace(/&lt;/g, '<').replace(/&amp;/g, '&');
 let labelled = null;
@@ -332,6 +400,22 @@ function roving(group) {
  * @param {object} ctx { key, design, locks, busy, open:Set (rows and sections opened), shades, component, walk,
  *   onApply(patch, what, moved), onKeep(), onIdeas(name), onTell(text), onChoose(choice), onClose(), onOpen(id, open), onWalk:{go, keepAsIs, next} }
  */
+// ---------- Personalise entries (the client's own words and marks): begin ----------
+// One short row at the end of the Case and Dial panels that opens the Personalise panel on the right job.
+// Kept in its own function so the panels around it can be rearranged freely: call personaliseEntries(key, design, ctx).
+function personaliseEntries(key, d, ctx) {
+  if (!ctx.onPersonalise || ctx.walk || !['case', 'dial'].includes(key)) return null;
+  const marks = readMarks(d.marks), has = (test) => marks.some(test);
+  const jobs = key === 'dial'
+    ? [['dial', has((m) => m.place.startsWith('dial') || ['plaque', 'bridge', 'ring', 'auto'].includes(m.place)) ? 'Change your mark' : 'Add your mark', 'Initials, a symbol or your logo']]
+    : [['side', has((m) => m.place === 'flank') ? 'Change the side engraving' : 'Engrave the side', 'One short line on the side of the case'],
+      ['back', d.engraving ? 'Change the back engraving' : 'Engrave the back', 'A name, a date, a few words']];
+  return el('div', { class: 'pick own-entries', 'data-field': 'personalise' },
+    el('p', { class: 'pick-head' }, el('b', {}, 'Personalise')),
+    el('div', { class: 'pick-options' }, jobs.map(([job, label, hint]) => el('button', { type: 'button', class: 'pill pill--card', 'data-focus': `own:${job}`, onclick: () => ctx.onPersonalise(job) }, label, el('span', { class: 'pill-note' }, hint)))));
+}
+// ---------- Personalise entries: end ----------
+
 export function partPanel(ctx) {
   const { key, design: d, locks } = ctx;
   const name = partName(key), kept = isKept(key, locks), rows = decisionsFor(key, d);
@@ -341,14 +425,40 @@ export function partPanel(ctx) {
 
   /** One choice as a button: what it is, whether the watch can take it, and what else moves if it does. */
   function option(row, o, shape) {
-    const on = String(d[row.field]).toLowerCase() === String(o.value).toLowerCase();
+    const know = row.words?.get(String(o.value));
+    if (know) o = { ...o, name: know.label, hint: know.plain };
+    const on = row.on ? row.on(d, o.value) : String(d[row.field]).toLowerCase() === String(o.value).toLowerCase();
     const held = fieldKept(row.field, locks);
-    const c = on ? { refused: false, moved: [], design: d } : candidate(d, { [row.field]: o.value });
+    const patch = row.patch ? row.patch(o.value, d) : { [row.field]: o.value };
+    const c = on ? { refused: false, moved: [], design: d } : candidate(d, patch);
     const blocked = !on && (held || c.refused);
     const why = on ? '' : held ? KEPT : c.refused ? `${o.name} is not possible here. ${c.reason}` : c.moved.length ? `${o.name} also changes: ${c.moved.join(' ')}` : '';
     const face = shape === 'dot' ? el('span', { class: `opt-dot${o.color ? '' : ' opt-dot--none'}`, 'aria-hidden': 'true' })
-      : shape === 'look' ? el('span', { class: 'opt-look' }, look(c.refused ? normalize({ ...d, [row.field]: o.value }) : c.design, row.view, d, key)) : null;
+      : shape === 'look' ? el('span', { class: 'opt-look' }, look(c.refused ? normalize({ ...d, [row.field]: o.value }) : c.design, row.view, d, key))
+        : shape === 'ask' && (row.kind === 'metal' || row.kind === 'tone') ? el('span', { class: `opt-dot${o.color ? '' : ' opt-dot--none'}`, 'aria-hidden': 'true' })
+          : shape === 'ask' && row.kind === 'look' ? el('span', { class: 'opt-look' }, look(c.refused ? normalize({ ...d, ...patch }) : c.design, row.view, d, key)) : null;
     if (face && o.color && HEX.test(o.color)) face.style.setProperty('--c', o.color);
+    if (shape === 'ask') {
+      // one choice of a question: its name, what it is in plain words, what it does to the price, and the reason when the watch cannot take it
+      const price = on || blocked ? '' : deltaText(deltaOf(before(), estimate(c.design), ctx.currency ?? 'USD'));
+      const card = el('button', {
+        type: 'button', role: 'radio', class: `big ask${face ? ' ask--face' : ''}${blocked ? ' big--no' : ''}`, 'aria-checked': String(on), 'aria-disabled': blocked ? 'true' : false, title: why || o.name, tabindex: on ? 0 : -1, 'data-focus': `${row.field}:${o.value}`,
+        onclick: () => {
+          if (on) return;
+          if (blocked) return say(why, true);
+          ctx.onApply(patch, `${name} ${row.label.toLowerCase()}: ${String(o.name).toLowerCase()}`, c.moved);
+        },
+      }, face, el('span', { class: 'ask-text' }, el('b', {}, o.name),
+        o.hint && el('span', { class: 'big-line' }, o.hint),
+        price && el('span', { class: 'big-line big-price' }, cap(price)),
+        !on && !blocked && c.moved.length > 0 && el('span', { class: 'big-line big-moves' }, `Also changes: ${c.moved.join(' ')}`),
+        blocked && !held && el('span', { class: 'big-line big-why' }, `Does not fit: ${c.reason}`),
+        blocked && held && el('span', { class: 'big-line big-why' }, KEPT)));
+      const tellAsk = () => { if (why) say(why, blocked); };
+      card.addEventListener('pointerenter', tellAsk);
+      card.addEventListener('focus', tellAsk);
+      return card;
+    }
     const cls = shape === 'dot' ? 'opt' : shape === 'look' ? 'opt opt--look' : `pill${shape === 'row' ? ' pill--row' : shape === 'card' ? ' pill--card' : ''}`;
     const button = el('button', {
       type: 'button', role: 'radio', class: `${cls}${blocked ? ' opt--no' : ''}${!blocked && c.moved.length ? ' opt--moves' : ''}`, 'aria-checked': String(on), 'aria-disabled': blocked ? 'true' : false,
@@ -356,7 +466,7 @@ export function partPanel(ctx) {
       onclick: () => {
         if (on) return;
         if (blocked) return say(why, true);
-        ctx.onApply({ [row.field]: o.value }, `${name} ${row.label.toLowerCase()}: ${String(o.name).toLowerCase()}`, c.moved);
+        ctx.onApply(patch, `${name} ${row.label.toLowerCase()}: ${String(o.name).toLowerCase()}`, c.moved);
       },
     }, face, shape === 'look' ? el('span', {}, o.name) : shape === 'dot' ? el('span', {}, String(o.name).split(',')[0]) : [o.name, o.note && shape === 'row' && el('span', { class: 'pill-note' }, o.note), o.hint && shape === 'card' && el('span', { class: 'pill-note' }, o.hint)]);
     const tell = () => say(why || (shape === 'dot' || shape === 'look' ? [o.name, o.hint].filter(Boolean).join(': ') : ''), blocked);
@@ -364,7 +474,28 @@ export function partPanel(ctx) {
     button.addEventListener('focus', tell);
     return button;
   }
-  const heading = (row, now) => el('p', { class: 'pick-head', id: `pick-${row.field}` }, el('b', {}, row.label), now && el('span', { class: 'pick-now' }, now));
+  let priced = null;
+  const before = () => (priced ??= estimate(d));
+  const shows = (row) => (shownAs(row.field) === 'later' ? el('span', { class: 'not-drawn' }, NOT_SHOWN) : shownAs(row.field) === 'fact' ? el('span', { class: 'not-drawn fact-tag' }, 'A fact on your papers') : null);
+  const heading = (row, now) => [
+    el('p', { class: `pick-head${row.question ? ' pick-head--ask' : ''}`, id: `pick-${row.field}` }, el('b', {}, row.question ?? row.label), now && el('span', { class: 'pick-now' }, now), row.question && shows(row)),
+    (row.why || row.expert) && el('div', { class: 'ask-notes' },
+      row.why && el('details', { class: 'ask-why' }, el('summary', { 'data-focus': `why:${row.field}` }, 'Why it matters'), el('p', {}, row.why)),
+      row.expert && el('details', { class: 'ask-why ask-expert' }, el('summary', { 'aria-label': 'A note for enthusiasts', title: 'A note for enthusiasts', 'data-focus': `i:${row.field}` }, 'i'), el('p', {}, row.expert))),
+  ];
+  /** One question with its choices as cards: at most five at first, in the order of the know-how, the chosen one always among them. */
+  function askRow(row) {
+    const all = row.options(d), isOn = (o) => (row.on ? row.on(d, o.value) : String(o.value).toLowerCase() === String(d[row.field]).toLowerCase());
+    const rank = (o) => { const i = row.words ? [...row.words.keys()].indexOf(String(o.value)) : -1; return i < 0 ? 99 : i; };
+    const ordered = [...all].sort((a, b) => rank(a) - rank(b));
+    const open = ctx.open.has(row.field) || ordered.length <= SHOWN;
+    const shown = open ? ordered : ordered.slice(0, SHOWN);
+    const now = ordered.find(isOn);
+    if (now && !shown.includes(now)) shown[shown.length - 1] = now;
+    return el('div', { class: 'pick pick--ask', 'data-field': row.field }, heading(row, ''),
+      group(row, shown.map((o) => option(row, o, 'ask'))),
+      !open && el('button', { type: 'button', class: 'more', 'data-focus': `more:${row.field}`, onclick: () => ctx.onOpen(row.field, true) }, `More (${ordered.length - shown.length})`));
+  }
   const group = (row, children) => { const g = roving(el('div', { class: 'pick-options', role: 'radiogroup', 'aria-labelledby': `pick-${row.field}` }, children)); if (!g.querySelector('[tabindex="0"]')) g.querySelector('[role=radio]')?.setAttribute('tabindex', '0'); return g; };
 
   /** A finite list: the current choice first, a handful shown, the rest behind "More". */
@@ -421,7 +552,7 @@ export function partPanel(ctx) {
    * The movement as three plain steps: how it runs, where it is made, which one. A choice in the first two
    * puts in the best calibre that matches, so the watch stays buildable at every press.
    */
-  function engineRows(row) {
+  function engineRows(row, part = 'all') {
     const now = CALIBERS[d.caliber], held = fieldKept('caliber', locks), before = estimate(d);
     const pool = Object.entries(CALIBERS).filter(([, c]) => c.origin).map(([id]) => id);
     const tried = new Map();
@@ -481,6 +612,11 @@ export function partPanel(ctx) {
     const days = (c) => { const n = Math.round(c.reserve / 24); return `Runs about ${n} day${n === 1 ? '' : 's'} ${c.type === 'manual' ? 'per wind' : 'off the wrist'}.`; };
     const extras = Object.keys(EXTRAS).filter((k) => k === 'none' || pool.some((id) => extraOf(CALIBERS[id]) === k));
 
+    if (part === 'extras') return extras.length > 1 ? step('', 'extras', 'Anything beyond the time?', 'optional', 'bigs--row', extras.map((k) => {
+      const id = ranked(pool.filter((i) => extraOf(CALIBERS[i]) === k), { type: true, origin: true })[0], c = CALIBERS[id], on = extraOf(now) === k;
+      const comes = !on && (c.type !== now.type || c.origin !== now.origin) ? `Comes ${runOf(c.type).name.toLowerCase()}, from ${c.origin}.` : '';
+      return big(`extra:${k}`, on, id, EXTRAS[k].name, [EXTRAS[k].line, comes, !on && !tryOn(id).refused && el('span', { class: 'big-price' }, price(id))]);
+    })) : null;
     return el('div', { class: 'engine', 'data-field': row.field },
       step('1', 'runs', 'How it runs', '', 'bigs--col', types.map((t) => big(`run:${t}`, now.type === t, ranked(pool.filter((id) => CALIBERS[id].type === t), { origin: true, extra: true })[0], runOf(t).name, [runOf(t).line]))),
       step('2', 'made', 'Where it is made', '', 'bigs--row', origins.map((o) => {
@@ -490,19 +626,40 @@ export function partPanel(ctx) {
       step('3', 'which', 'Which one', '', 'bigs--col', shown.map((id, i) => {
         const c = CALIBERS[id], on = id === d.caliber, t = tryOn(id);
         return big(`which:${id}`, on, id, title(id, i), [
-          [`Watch ${derive(t.design).thickness} mm thick.`, c.reserve ? days(c) : ''].filter(Boolean).join(' '), careOf(c),
+          [`Watch ${derive(t.design).thickness} mm thick.`, c.reserve ? days(c) : ''].filter(Boolean).join(' '), careOf(c), isElectric(c) ? '' : calibreFacts(c).slice(0, 2).join(' '),
           !on && !t.refused && el('span', { class: 'big-price' }, price(id))], { best: id === best && shown.length > 1, model: c.name, tip: c.upkeep });
       })),
-      extras.length > 1 && step('', 'extras', 'Extras', 'optional', 'bigs--row', extras.map((k) => {
+      part === 'all' && extras.length > 1 && step('', 'extras', 'Extras', 'optional', 'bigs--row', extras.map((k) => {
         const id = ranked(pool.filter((i) => extraOf(CALIBERS[i]) === k), { type: true, origin: true })[0], c = CALIBERS[id], on = extraOf(now) === k;
         const comes = !on && (c.type !== now.type || c.origin !== now.origin) ? `Comes ${runOf(c.type).name.toLowerCase()}, from ${c.origin}.` : '';
         return big(`extra:${k}`, on, id, EXTRAS[k].name, [EXTRAS[k].line, comes]);
       })));
   }
+  const drawAsk = (row) => (row.kind === 'engine' ? engineRows(row, 'main') : row.kind === 'colour' ? colourRow(row) : row.kind === 'size' ? sizeRow(row) : askRow(row));
   const draw = (row) => (row.kind === 'engine' ? engineRows(row) : row.kind === 'colour' ? colourRow(row) : row.kind === 'size' ? sizeRow(row) : listRow(row, { metal: 'dot', tone: 'dot', look: 'look', list: 'row' }[row.kind] ?? 'pill'));
 
-  const main = rows.filter((r) => r.main), rest = rows.filter((r) => !r.main);
+  // the questions of this part in the words of the know-how: two or three at first, the others one at a time under "More choices"
+  const asks = questionsFor(key, d);
+  const main = asks.filter((r) => r.main), rest = asks.filter((r) => !r.main);
   const moreOpen = ctx.open.has(`more:${key}`);
+  const groups = [...new Set(rest.map((r) => r.group))];
+  const nowOf = (row) => {
+    if (row.kind === 'engine') return '';
+    if (row.kind === 'colour') return cap(colourName(String(d[row.field])));
+    if (row.kind === 'size') return `${d[row.field]} ${row.unit}`;
+    const o = row.options(d).find((x) => (row.on ? row.on(d, x.value) : String(x.value).toLowerCase() === String(d[row.field]).toLowerCase()));
+    return o ? row.words?.get(String(o.value))?.label ?? o.name : '';
+  };
+  /** A question under "More choices": closed it is one line with the present answer; opening it closes the one that was open. */
+  const fold = (row) => {
+    const id = `q:${row.field}`, open = ctx.open.has(id);
+    const toggle = () => { for (const other of [...ctx.open]) if (String(other).startsWith('q:')) ctx.open.delete(other); ctx.onOpen(id, !open); };
+    return el('div', { class: `ask-fold${open ? ' ask-fold--open' : ''}`, 'data-ask': row.field },
+      el('button', { type: 'button', class: 'ask-head', 'aria-expanded': String(open), 'data-focus': id, onclick: toggle }, el('span', { class: 'ask-q' }, row.question), el('span', { class: 'ask-now' }, nowOf(row))),
+      open && drawAsk(row));
+  };
+  const extrasOpen = ctx.open.has('q:extras');
+  const facts = partFacts(key, d), label = key === 'case' ? originLabel(d) : null;
   const tell = el('input', { type: 'text', maxlength: 300, 'aria-label': `Tell the designer what you want for ${partNoun(key)}`, placeholder: 'Or tell the designer what you want here…', autocomplete: 'off', 'data-focus': 'tell' });
   const walk = ctx.walk;
   const own = ctx.component?.key === key ? ctx.component : null;
@@ -522,9 +679,17 @@ export function partPanel(ctx) {
     note,
     el('div', { class: 'panel-body' },
       own && choiceButtons(own, { onChoose: ctx.onChoose }),
-      main.map(draw),
-      rest.length > 0 && el('details', { class: 'panel-more', open: moreOpen, ontoggle: (e) => { if (e.target.open !== moreOpen) ctx.onOpen(`more:${key}`, e.target.open); } },
-        el('summary', { 'data-focus': 'details' }, 'More details'), moreOpen && rest.map(draw))),
+      main.map(drawAsk),
+      (rest.length > 0 || key === 'movement') && el('details', { class: 'panel-more', open: moreOpen, ontoggle: (e) => { if (e.target.open !== moreOpen) ctx.onOpen(`more:${key}`, e.target.open); } },
+        el('summary', { 'data-focus': 'details' }, 'More choices'),
+        moreOpen && key === 'movement' && el('div', { class: `ask-fold${extrasOpen ? ' ask-fold--open' : ''}`, 'data-ask': 'extras' },
+          el('button', { type: 'button', class: 'ask-head', 'aria-expanded': String(extrasOpen), 'data-focus': 'q:extras', onclick: () => { for (const other of [...ctx.open]) if (String(other).startsWith('q:')) ctx.open.delete(other); ctx.onOpen('q:extras', !extrasOpen); } },
+            el('span', { class: 'ask-q' }, 'Anything beyond the time?'), el('span', { class: 'ask-now' }, EXTRAS[extraOf(CALIBERS[d.caliber])].name)),
+          extrasOpen && engineRows(rows.find((r) => r.kind === 'engine'), 'extras')),
+        moreOpen && groups.map((g) => el('div', { class: 'ask-group' }, el('h4', { class: 'ask-group-title' }, g), rest.filter((r) => r.group === g).map(fold))),
+        moreOpen && label && el('p', { class: 'panel-fact', 'data-fact': 'origin-label' }, el('b', {}, 'Origin label'), ' ', label.line)),
+      facts.length > 0 && el('ul', { class: 'panel-facts' }, facts.map((f) => el('li', { 'data-fact': f.key }, el('b', {}, f.title), ' ', f.text))),
+      personaliseEntries(key, d, ctx)),
     el('div', { class: 'panel-foot' },
       el('form', { class: 'panel-tell', onsubmit: (e) => { e.preventDefault(); const text = tell.value.trim(); if (text) ctx.onTell(text); else tell.focus(); } }, tell, el('button', { class: 'btn small' }, 'Ask')),
       el('div', { class: 'panel-foot-row' },

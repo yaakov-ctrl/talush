@@ -4,6 +4,8 @@ import {
   CALIBERS, CASE_MATERIALS, WR, BEZELS, GEMS, OPTIONS, LUG_WIDTHS, GEM_SIZES,
   RANGES, DEFAULT_DESIGN, SHAPES, DIAL_ART,
 } from './catalog.js';
+import { normalizePersonal, derivePersonal, validatePersonal, useEngine } from './personal.js';
+import { claspOf, dateHour, isElectric, METAL_BANDS, LEATHERS } from './catalog.js';
 
 const round1 = (n) => Math.round(n * 10) / 10;
 const oneOf = (value, map, fallback) => (Object.hasOwn(map, value) ? value : fallback);
@@ -44,12 +46,17 @@ export function normalize(input = {}) {
   if (!DIAL_ART[out.dialFinish]?.includes(out.dialArt)) out.dialArt = 'classic';
   if (out.dialFinish === 'skeleton') out.dialLayout = 'standard';
   out.dateWindow = Boolean(out.dateWindow);
+  // everything buyers ask for: a target of 0 is no target; choices that belong to another metal or dial are dropped quietly
+  out.thicknessTarget = Number(out.thicknessTarget) > 0 ? clampStep(out.thicknessTarget, RANGES.thicknessTarget, 0) : 0;
+  if (!CASE_MATERIALS[out.caseMaterial].precious) out.hallmark = def.hallmark;
+  if (out.dialFinish !== 'guilloche' && out.dialArt !== 'flinque') out.patternMake = def.patternMake;
   out.engraving = String(out.engraving);
   if (OTHER_HOUSES.test(out.engraving)) out.engraving = '';
   out.engraving = out.engraving.slice(0, 40);
   out.customWork = String(out.customWork);
   if (OTHER_HOUSES.test(out.customWork)) out.customWork = '';
   out.customWork = out.customWork.slice(0, 600);
+  normalizePersonal(out, OTHER_HOUSES, source); // the client's own words and marks
   return out;
 }
 
@@ -96,9 +103,9 @@ export function derive(design) {
   const ro = d.caseDiameter / 2;
   const ri = Math.max(ro - wall - 0.5, 1);
   const caseVol = (Math.PI * (ro ** 2 - ri ** 2) * thickness * 0.7 + Math.PI * ro ** 2 * 1.0) * 1.15 * shape.ratio / 1000;
-  const movementG = c.type === 'quartz' ? 3 : (Math.PI * (c.movementD / 2) ** 2 * c.height / 1000) * 7;
+  const movementG = isElectric(c) ? 3 : (Math.PI * (c.movementD / 2) ** 2 * c.height / 1000) * 7;
   const crystalG = Math.PI * (dialD / 2) ** 2 * crystalT * 3.98 / 1000;
-  const strapG = d.strap === 'bracelet' || d.strap === 'milanese' ? 9.5 * mat.density : d.strap === 'rubber' ? 25 : 14;
+  const strapG = d.strap === 'bracelet' || d.strap === 'milanese' ? 9.5 * mat.density : d.strap === 'rubber' ? 25 : d.strap === 'silicone' ? 20 : 14;
   const caseWeight = Math.round(caseVol * mat.density);
   const weight = Math.round(caseVol * mat.density + movementG + crystalG + strapG);
 
@@ -109,7 +116,9 @@ export function derive(design) {
   const dialStones = d.gem === 'none' ? 0 : d.gemSetting === 'indices' ? 12
     : d.gemSetting === 'pave' ? Math.floor((Math.PI * (dialD / 2) ** 2 * shape.ratio) / (d.gemSize + 0.1) ** 2) : 0;
 
-  return { caliber: c, material: mat, wall, bezelWidth: bw, dialD, minCaseD, crystalT, stack, thickness, shape, caseLength, lugToLug, wristWidth, weight, caseWeight, gemCount, dialStones };
+  const derived = { caliber: c, material: mat, wall, bezelWidth: bw, dialD, minCaseD, crystalT, stack, thickness, shape, caseLength, lugToLug, wristWidth, weight, caseWeight, gemCount, dialStones };
+  derived.personal = derivePersonal(d, derived); // where the client's words and marks really go, and what fits
+  return derived;
 }
 
 /** @returns {{level:'error'|'warn'|'info', id:string, message:string, fix?:object, fixLabel?:string}[]} */
@@ -149,7 +158,7 @@ export function validate(design) {
   if (d.bezel === 'tachymeter' && !has('chrono')) {
     warn('tachy', 'A tachymeter only measures speed with a chronograph. Here it is decoration.', { caliber: 'seagull-st1901' }, 'Chronograph movement');
   }
-  if (c.type === 'quartz' && d.caseback === 'display') {
+  if (isElectric(c) && d.caseback === 'display') {
     warn('quartz-back', 'A display back on quartz reveals a small module and a battery.', { caseback: 'solid' }, 'Solid back');
   }
 
@@ -157,7 +166,7 @@ export function validate(design) {
   // Before the water rules, so that a required display back and the 300 m limit cannot undo each other.
   if (d.dialFinish === 'skeleton') {
     // Only a quartz module has nothing to openwork. Any mechanical calibre can be cut by a skilled hand.
-    if (c.type === 'quartz') {
+    if (isElectric(c)) {
       error('skeleton-caliber', `${c.name} is a quartz module: a coil, a circuit and a battery, with no gear train or bridges to open up. A skeleton needs a mechanical movement.`, { caliber: 'sellita-sw200-1', dateWindow: false }, CALIBERS['sellita-sw200-1'].name);
     } else if (!c.skeletonisable) {
       warn('skeleton-specialist', `${c.name} is not usually openworked: its plate and bridges must be redrawn and cut for this one watch, so a specialist skeletoniser has to confirm it. The ${CALIBERS[c.type === 'manual' ? 'peseux-7001' : 'sellita-sw200-1'].name} is the well-trodden base.`, { caliber: c.type === 'manual' ? 'peseux-7001' : 'sellita-sw200-1', dateWindow: false }, CALIBERS[c.type === 'manual' ? 'peseux-7001' : 'sellita-sw200-1'].name);
@@ -279,7 +288,7 @@ export function validate(design) {
   if (c.lowTorque && d.caseDiameter > 40 && ['sword', 'mercedes', 'cathedral'].includes(d.handStyle)) {
     error('torque', 'This quartz movement lacks the torque to drive broad hands of this length.', { handStyle: 'baton' }, 'Baton hands');
   }
-  if (d.lume !== 'none' && ['leaf', 'dauphine', 'breguet', 'openworked'].includes(d.handStyle)) {
+  if (d.lume !== 'none' && d.handLume !== 'plain' && ['leaf', 'dauphine', 'breguet', 'openworked'].includes(d.handStyle)) {
     warn('lume-hands', `${OPTIONS.handStyle[d.handStyle]} hands are too slender to carry much lume.`, { handStyle: 'sword' }, 'Sword hands');
   }
 
@@ -305,9 +314,106 @@ export function validate(design) {
   if (d.caseDiameter > 46) info('size-large', `${d.caseDiameter} mm is larger than most wristwatches (few go beyond 46 mm): it can be made, and it will wear as a statement piece.`);
   if (d.caseDiameter < 30 && !x.shape.shapedDial) info('size-small', `${d.caseDiameter} mm is smaller than most wristwatches today: it can be made, in the manner of a cocktail or mid-century watch.`);
   if (x.thickness > 15) warn('thick', `At ${x.thickness} mm thick this will sit very tall on the wrist.`);
+  everythingRules(d, x, { error, warn, info });
+
+  validatePersonal(d, x, add);
 
   return issues;
 }
+
+// ---------- everything buyers ask for (begin): the rules of the choices added from knowhow.js ----------
+const OPAQUE_DIALS = ['enamel', 'stone', 'marquetry', 'meteorite', 'guilloche', 'skeleton'];
+/**
+ * The thinnest buildable version of this watch that keeps its kind of movement, its functions, its size and its
+ * water resistance: the calibre, the crystal profile, the back and the dial levels are what may change.
+ * Returns { patch, thickness } for the least change that meets `target`, or the thinnest there is when none does.
+ */
+export function slimmest(design, target = 0) {
+  const d = { ...normalize(design), thicknessTarget: 0 }, c0 = CALIBERS[d.caliber];
+  const keeps = (o) => o.type === c0.type && c0.complications.every((k) => k === 'date' || o.complications.includes(k)) && (!d.dateWindow || o.datePos) && o.subdials.length === c0.subdials.length;
+  const ids = [d.caliber, ...Object.keys(CALIBERS).filter((id) => id !== d.caliber && keeps(CALIBERS[id])).sort((a, b) => CALIBERS[a].height - CALIBERS[b].height)];
+  const steps = [{}, { crystalShape: 'flat' }, { crystalShape: 'flat', caseback: 'solid' }, { crystalShape: 'flat', caseback: 'solid', dialLayout: d.dialLayout === 'layered' ? 'standard' : d.dialLayout }];
+  let best = null;
+  for (const step of steps) for (const id of ids) {
+    const wish = normalize({ ...d, ...step, caliber: id });
+    if (validate(wish).some((i) => i.level === 'error')) continue;
+    const thickness = derive(wish).thickness;
+    const patch = Object.fromEntries(Object.keys(wish).filter((k) => wish[k] !== d[k]).map((k) => [k, wish[k]]));
+    if (target && thickness <= target) return { patch, thickness, met: true };
+    if (!best || thickness < best.thickness) best = { patch, thickness, met: false };
+  }
+  return best ?? { patch: {}, thickness: derive(d).thickness, met: false };
+}
+const changeWords = (patch) => Object.entries(patch).map(([k, v]) => (k === 'caliber' ? `the ${CALIBERS[v].name}` : k === 'crystalShape' ? 'a flat crystal' : k === 'caseback' ? 'a solid back' : k === 'dialLayout' ? 'a single-level dial' : null)).filter(Boolean).join(', ');
+
+function everythingRules(d, x, { error, warn, info }) {
+  const c = x.caliber, electric = isElectric(c), metalBand = METAL_BANDS.includes(d.strap);
+  // --- thickness the client asked for ---
+  if (d.thicknessTarget && x.thickness > d.thicknessTarget) {
+    const s = slimmest(d, d.thicknessTarget);
+    if (s.met) error('thickness-target', `You asked for ${d.thicknessTarget} mm or thinner and this watch is ${x.thickness} mm. With ${changeWords(s.patch) || 'a slimmer build'} it comes to ${s.thickness} mm.`, s.patch, `Slim to ${s.thickness} mm`);
+    else {
+      const least = Math.min(RANGES.thicknessTarget[1], Math.ceil(s.thickness * 2) / 2);
+      error('thickness-target', `This watch cannot be made ${d.thicknessTarget} mm thin: with its ${c.type === 'manual' ? 'hand-wound' : c.type} movement, ${d.waterResistance} m of water resistance and this bezel, the thinnest it can be is ${s.thickness} mm (back, movement, dial, hands and crystal stacked). A thinner watch needs less water resistance or another kind of movement.`, { ...s.patch, thicknessTarget: least }, `${s.thickness} mm`);
+    }
+  }
+  // --- movement: accuracy and decoration ---
+  if (d.accuracy !== 'delivered' && electric) error('accuracy-quartz', `${c.name} keeps time with a quartz crystal, which is not adjusted on the bench: it already runs within a few seconds a month.`, { accuracy: 'delivered' }, 'As delivered');
+  else if (d.accuracy === 'chronometer' && c.origin !== 'Switzerland') error('chronometer-origin', `A chronometer certificate comes from the Swiss testing office, which only accepts Swiss-made movements, and the ${c.name} is made in ${c.origin}. Your watchmaker can regulate it closely instead, or the watch takes a Swiss movement.`, { accuracy: 'regulated' }, 'Regulated');
+  else if (d.accuracy === 'chronometer') info('chronometer', 'The bare movement spends about three weeks at the testing office before casing; the certificate comes with the watch.');
+  if (d.movementDecor !== 'plain' && electric) error('decor-quartz', `${c.name} is a sealed module with no bridges or winding weight to decorate.`, { movementDecor: 'plain' }, 'Plain');
+  else if (d.movementDecor === 'custom-rotor' && c.type !== 'automatic') error('rotor-manual', `${c.name} is wound by hand, so it has no winding weight to make your own; its bridges can be decorated instead.`, { movementDecor: 'decorated' }, 'Decorated');
+  else if (d.movementDecor !== 'plain' && d.caseback !== 'display') warn('decor-hidden', 'A decorated movement is hidden behind a solid back.', { caseback: 'display' }, 'Display back');
+  if (c.type === 'solar') {
+    if (OPAQUE_DIALS.includes(d.dialFinish) && d.dialFinish !== 'skeleton') error('solar-dial', `A light-powered movement is charged through the dial, and a ${OPTIONS.dialFinish[d.dialFinish].toLowerCase()} dial lets no light through: it needs a thin printed dial.`, { dialFinish: 'matte', dialArt: 'classic' }, 'Matte dial');
+    else if (d.lumeDial === 'full') error('solar-lume', 'A full coat of glowing paint blocks the light a light-powered movement needs.', { lumeDial: 'markers' }, 'Glow on markers only');
+  }
+  // --- origin ---
+  if (d.assembly === 'switzerland' && c.origin !== 'Switzerland') warn('swiss-label', `Cased in Switzerland, but with a movement made in ${c.origin}: the watch may not be marked “Swiss made”, which needs a Swiss movement.`);
+  if (x.material.hardened) {
+    info('hardened', 'The surface is hardened after machining and finishing: it resists scratches about four times better, and cannot be re-polished or engraved afterwards.');
+    if (d.engravingMotif !== 'none' && d.engravingOn !== 'movement') warn('hardened-engraving', 'The engraving must be cut before the steel is hardened; the engraver and the hardening house plan it together.');
+  }
+  if (d.hallmark === 'assay' && x.material.precious) info('assay', 'The case goes to an official assay office to be tested and stamped: a few days and a small fee.');
+  // --- stones ---
+  if (d.gem === 'emerald') info('emerald', 'Emerald is softer than diamond or sapphire and is usually oiled: it is set with a gentler hand and kept away from knocks and ultrasonic cleaning.');
+  if (d.gem !== 'none' && d.gemCertificate === 'lab' && d.gemSize < 2) info('gem-parcel', 'Stones this small are certified together as a parcel, not one by one.');
+  // --- dial ---
+  if (d.dialLayout === 'sandwich') {
+    if (['enamel', 'stone', 'marquetry', 'mop'].includes(d.dialFinish)) error('sandwich-material', `A sandwich dial has its markers sawn through the top plate, and ${OPTIONS.dialFinish[d.dialFinish].toLowerCase()} cracks when cut that finely: it needs a metal top plate.`, { dialLayout: 'standard' }, 'Single level');
+    else if (d.lume === 'none') warn('sandwich-lume', 'The lower plate of a sandwich dial is there to glow through the cut-outs; without lume it is only a second colour.', { lume: 'bgw9' }, 'Add lume');
+    if (d.markers === 'none') warn('sandwich-none', 'With no markers there is nothing to cut through to the lower plate.', { markers: 'batons' }, 'Bar markers');
+  }
+  const hour = dateHour(d);
+  if (hour === 6 && (c.subdials.includes(6) || c.moon === 6)) error('date-6', `The ${c.name} already has a display at 6, so the date cannot sit there.`, { datePosition: 'at-3' }, 'Date at 3');
+  if (hour && (d.datePosition !== 'at-3' || d.dateDisc === 'matched')) info('date-disc', 'The date disc is printed specially for this position and colour: a custom part your watchmaker orders with the dial.');
+  // --- glow ---
+  if (d.lumeDial === 'full') {
+    if (d.lume === 'none') error('full-lume-none', 'A dial that glows all over needs a glow colour.', { lume: 'bgw9' }, 'Blue glow');
+    else if (OPAQUE_DIALS.includes(d.dialFinish) || d.dialFinish === 'mop') error('full-lume-dial', `Glowing paint over the whole dial would cover the ${OPTIONS.dialFinish[d.dialFinish].toLowerCase()}: the glow stays on the markers and hands.`, { lumeDial: 'markers' }, 'Glow on markers only');
+    else info('full-lume', 'Glowing paint is pale by day, so the whole dial takes the pale tone of the glow colour, whatever dial colour is chosen.');
+  }
+  if (d.lumeGrade === 'strong' && d.lume === 'cream') error('lume-grade-tone', 'The extra-strong grade is made in the green and blue-white tones only; the vintage cream tone is the standard grade.', { lumeGrade: 'standard' }, 'Standard grade');
+  if (d.purpose === 'dive' && d.lume !== 'none' && d.handLume === 'plain') error('dive-hands', 'A diving watch must be legible in the dark, hands included.', { handLume: 'lumed' }, 'Glowing hands');
+  // --- crown ---
+  if (d.crownPosition === '9') info('crown-9', `A crown on the left means the movement is turned half a circle in the case${c.datePos ? ', so its date disc is printed the other way up' : ''}${c.complications.includes('chrono') ? ' and the pushers move to the left with it' : ''}.`);
+  if (d.crownGuards === 'guards') {
+    if (d.crownPosition === '12') error('guards-12', 'A crown at 12 sits between the lugs, which already shield it: there is no case flank there to raise guards from.', { crownGuards: 'none' }, 'No guards');
+    else if (['onion', 'cabochon', 'conical'].includes(d.crownStyle)) warn('guards-style', 'Crown guards are shaped around a straight crown; a large onion, cone or cabochon crown stands out past them and is hard to grip between them.', { crownStyle: 'knurled' }, 'Knurled crown');
+    if (!x.material.metal) info('guards-material', `Guards in ${x.material.name} are part of the case blank and cannot be reshaped later.`);
+  }
+  // --- strap, clasp and bars ---
+  const clasp = claspOf(d);
+  if (clasp === 'pin' && metalBand) error('clasp-pin', 'A pin buckle needs holes in the strap, and a metal band has none: it closes with a folding clasp.', { clasp: 'folding' }, 'Folding clasp');
+  else if (d.strap === 'nato' && clasp !== 'pin') error('clasp-nato', 'A pull-through fabric strap is one piece with its own sewn-in buckle and keepers; a folding clasp has nothing to attach to.', { clasp: 'pin' }, 'Pin buckle');
+  else if (clasp === 'dive' && !['bracelet', 'rubber', 'silicone'].includes(d.strap)) error('clasp-dive', 'A wetsuit extension folds out of a bracelet or rubber-strap clasp; this strap cannot carry one.', { clasp: metalBand ? 'folding' : 'pin' }, metalBand ? 'Folding clasp' : 'Pin buckle');
+  else if (clasp === 'micro' && LEATHERS.includes(d.strap)) info('clasp-micro', 'A micro-adjusting clasp for a leather strap is a specialist part: your watchmaker confirms the model.');
+  if (clasp === 'butterfly') info('clasp-butterfly', 'A butterfly clasp has no fine adjustment: the length is set once, by a link or by cutting the strap.');
+  if (d.strapBars !== 'standard' && d.lugStyle === 'wire') error('bars-wire', 'Wire lugs are fixed loops with no spring bar to release or drill for: the strap is sewn or threaded on.', { strapBars: 'standard' }, 'Standard');
+  else if (d.strapBars !== 'standard' && d.lugStyle === 'integrated') warn('bars-integrated', 'An integrated strap is fixed by its own screws or a maker’s own release, not by standard bars.', { strapBars: 'standard' }, 'Standard');
+  else if (d.strapBars === 'quick' && d.strap === 'nato') info('bars-nato', 'A pull-through strap already comes off without tools: it threads under the fixed bars.');
+}
+// ---------- everything buyers ask for (end) ----------
 
 /** Apply error fixes until the design is buildable (or no progress is made). */
 export function autofix(design) {
@@ -345,3 +451,4 @@ export function closest(metric, { base, hold = {}, movement = () => true } = {})
   }
   return best;
 }
+useEngine(derive);

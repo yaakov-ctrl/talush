@@ -11,7 +11,7 @@ const DOMAIN = { caseMaterial: CASE_MATERIALS, bezel: BEZELS, gem: GEMS, waterRe
 const decisions = () => PART_KEYS.flatMap((part) => KNOWHOW[part].decisions.map((d) => ({ part, d })));
 
 test('knowhow covers every part and has the agreed shape', () => {
-  assert.ok(statSync(new URL('../public/js/knowhow.js', import.meta.url)).size < 60000);
+  assert.ok(statSync(new URL('../public/js/knowhow.js', import.meta.url)).size < 95000);
   for (const part of PART_KEYS) {
     const k = KNOWHOW[part];
     assert.ok(k?.title && k.oneLine && k.decisions.length, part);

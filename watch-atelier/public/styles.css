@@ -830,3 +830,86 @@ p.state--empty { margin-top: var(--s4); }
 .big-why { color: var(--error); }
 .big .choice-best { vertical-align: 1px; }
 .big-moves { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
+
+/* ---------- Personalise: the client's own words and marks (ui/personalise.js) — begin ---------- */
+.chip--own { border-color: var(--main); color: var(--main); font-weight: 600; }
+.chip--own[aria-expanded=true] { background: var(--main); color: var(--on-main); }
+.mark-ring { fill: none; stroke: var(--pop); stroke-width: 2.5px; vector-effect: non-scaling-stroke; pointer-events: none; transform-box: fill-box; transform-origin: center; animation: mark-ring 1.4s ease-out 3; }
+@keyframes mark-ring { 0% { transform: scale(2.6); opacity: 0; } 35% { opacity: 1; } 100% { transform: scale(1); opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .mark-ring { animation: none; } }
+.own-field { position: relative; display: block; margin: 0 0 var(--s2); }
+.own-input { width: 100%; min-height: 44px; padding: 0 64px 0 var(--s3); border-radius: var(--r2); font-size: 16px; }
+.own-count { position: absolute; right: var(--s3); top: 50%; transform: translateY(-50%); font: 500 12.5px var(--sans); color: var(--soft); pointer-events: none; font-variant-numeric: tabular-nums; }
+.own-warn { margin: 0 0 var(--s2); padding: var(--s2) var(--s3); border-radius: var(--r2); background: var(--wash-second); color: var(--error); font-size: 13.5px; line-height: 1.4; }
+.own .pick-sub { margin: var(--s3) 0 var(--s1); }
+.own-mark { border: 1px solid var(--hair); border-radius: var(--r2); margin: 0 0 var(--s2); }
+.own-mark--open { border-color: var(--main); }
+.own-mark-head { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; width: 100%; min-height: 44px; margin: 0; padding: var(--s2) var(--s3); border: 0; background: none; cursor: pointer; text-align: left; font: 400 13px/1.35 var(--sans); color: var(--soft); }
+.own-mark-head b { font-size: 14.5px; font-weight: 650; color: var(--ink); }
+.own-mark-head--new { flex-direction: row; align-items: center; justify-content: space-between; cursor: default; }
+.own-editor { padding: 0 var(--s3) var(--s3); }
+.own-editor > .pick-sub:first-child { margin-top: 0; }
+.own-symbols .own-sym { display: grid; place-items: center; width: 48px; min-height: 48px; padding: 0; border-radius: var(--r2); }
+.own-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s1) var(--s2); margin-top: var(--s3); }
+.own-remove { color: var(--error); }
+.own-check { font-size: 13.5px; }
+.own-upload { position: relative; display: inline-flex; align-items: center; min-height: 44px; cursor: pointer; overflow: hidden; }
+.own-upload--off { opacity: .5; cursor: not-allowed; }
+.own-file { position: absolute; inset: 0; opacity: 0; cursor: inherit; }
+.own-file:disabled { pointer-events: none; }
+.own-upload:focus-within { outline: 2px solid var(--main); outline-offset: 2px; }
+.own-add { margin-top: var(--s2); }
+.own-entries .pill--card { flex: 1 1 130px; }
+.not-drawn { display: inline-block; margin-left: var(--s2); padding: 1px var(--s2); border: 1px solid var(--edge); border-radius: var(--r-pill); font: 500 11.5px/1.5 var(--sans); color: var(--soft); white-space: nowrap; vertical-align: 1px; }
+@media (max-width: 560px) { .view-switch .chip { padding: 0 var(--s2); font-size: 13.5px; } .part-bar .chip--own { order: -1; } }
+/* ---------- Personalise — end ---------- */
+.facts-note { flex-basis: 100%; grid-column: 1 / -1; }
+.facts-note dd { font-size: 14px; font-weight: 400; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
+/* Personalise, on the watchmaker's sheet */
+.own-views { display: flex; gap: var(--s3); }
+.own-views .sheet-drawing { flex: 1 1 0; min-width: 180px; max-width: 320px; height: auto; background: #f4f1ea; border-radius: var(--r1); }
+
+/* ---------- Everything buyers ask for — begin: the questions of a part panel, "More choices", facts ---------- */
+.pick--ask .pick-options { display: grid; gap: var(--s2); }
+.pick-head--ask { flex-wrap: wrap; margin-bottom: var(--s1); }
+.pick-head--ask b { font-size: 15.5px; line-height: 1.3; }
+.ask-notes { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 0 var(--s3); margin: 0 0 var(--s2); }
+.ask-why { font-size: 13px; color: var(--soft); }
+.ask-why > summary { display: inline-flex; align-items: center; min-height: 32px; cursor: pointer; list-style: none; color: var(--main); font: 500 13px var(--sans); }
+.ask-why > summary::-webkit-details-marker { display: none; }
+.ask-why > summary:hover { text-decoration: underline; }
+.ask-why > p { margin: 0 0 var(--s2); max-width: 34em; }
+.ask-why[open] { flex-basis: 100%; }
+.ask-expert > summary { justify-content: center; width: 24px; min-height: 24px; height: 24px; margin-top: 4px; border: 1px solid var(--edge); border-radius: var(--r-full); color: var(--soft); font: italic 600 13px/1 Georgia, serif; }
+.ask-expert > summary:hover { text-decoration: none; border-color: var(--ink); color: var(--ink); }
+.big.ask { width: 100%; cursor: pointer; font: 400 13.5px/1.35 var(--sans); }
+.big.ask[aria-checked=true] { cursor: default; }
+.big.ask.big--no { cursor: not-allowed; opacity: 1; }
+.big.ask.big--no b, .big.ask.big--no .opt-dot, .big.ask.big--no .opt-look { opacity: .5; }
+.big.ask .big-why { color: var(--error); }
+.ask--face { flex-direction: row; align-items: center; gap: var(--s3); }
+.ask--face .opt-dot, .ask--face .opt-look { flex: none; }
+.ask-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; padding-right: var(--s4); }
+.ask-group-title { margin: var(--s3) 0 var(--s1); font: 600 12px/1.4 var(--sans); letter-spacing: .06em; text-transform: uppercase; color: var(--soft); }
+.ask-fold { border-top: 1px solid var(--hair); }
+.ask-fold--open { padding-bottom: var(--s3); }
+.ask-head { display: flex; align-items: baseline; justify-content: space-between; gap: var(--s3); width: 100%; min-height: 44px; padding: var(--s2) 0; border: 0; background: none; cursor: pointer; text-align: left; font: 500 14.5px/1.3 var(--sans); color: var(--ink); }
+.ask-head:hover .ask-q { text-decoration: underline; }
+.ask-head[aria-expanded=true] .ask-q { font-weight: 650; }
+.ask-head[aria-expanded=true] .ask-now { display: none; }
+.ask-now { flex: none; max-width: 48%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; color: var(--soft); }
+.ask-fold--open > .pick, .ask-fold--open > .pick--step { margin-top: 0; }
+.ask-fold--open .pick-head--ask b { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); } /* the question is already the line above */
+.panel-facts { margin: var(--s3) 0 0; padding: var(--s3) 0 0; border-top: 1px solid var(--hair); list-style: none; display: grid; gap: var(--s2); font-size: 13px; line-height: 1.45; color: var(--soft); }
+.panel-facts b, .panel-fact b { color: var(--ink); font-weight: 650; }
+.panel-fact { margin: var(--s3) 0; font-size: 13px; line-height: 1.45; color: var(--soft); }
+.pick-head .not-drawn { margin-left: 0; }
+dd .not-drawn { display: inline-block; max-width: 100%; margin-left: 0; white-space: normal; border-radius: var(--r1); } /* in a narrow spec column the tag wraps under the value instead of being cut */
+/* ---------- Everything buyers ask for — end ---------- */
+
+/* ---------- 3D: move mode and full screen ---------- */
+.zoom-button--move[aria-pressed=true] { background: var(--ink); color: var(--surface); }
+.viewer.viewer--full { position: fixed; inset: 0; z-index: 60; width: 100vw; height: 100vh; height: 100dvh; max-width: none; max-height: none; margin: 0; border-radius: 0; }
+.viewer.viewer--full .zoom-bar { right: 50%; transform: translateX(50%); bottom: var(--s4); }
+.has-full3d { overflow: hidden; }
+/* ---------- 3D: move mode and full screen — end ---------- */

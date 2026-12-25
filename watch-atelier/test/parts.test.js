@@ -79,7 +79,7 @@ test('every catalogue field belongs to exactly one part', () => {
   assert.deepEqual(partFields('nonsense'), []);
   // a caller may not reach the table through the copy it is handed
   partFields('hands').push('caliber');
-  assert.deepEqual(partFields('hands'), ['handStyle', 'handColor']);
+  assert.deepEqual(partFields('hands'), ['handStyle', 'handColor', 'handLume', 'handsOrigin']);
 });
 
 test('without the option the drawing is what it was, and the layer is the last group', () => {

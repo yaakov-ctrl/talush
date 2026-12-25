@@ -72,7 +72,7 @@ test('the offline sketch reader honours explicit wishes and always proposes buil
   }
   // "Rose gold" with no budget is the look: gold-tone on steel first, solid 18K rose gold as the top level.
   assert.equal(options[0].design.caseMaterial, 'steel-316l');
-  assert.equal(options[0].design.coating, 'pvd-gold');
+  assert.equal(options[0].design.coating, 'pvd-rose'); // the dress watch is rose gold, so its gold look is the rose-tone coating
   assert.equal(options.find((o) => o.tier.level === 3).design.caseMaterial, 'gold-rose');
 });
 

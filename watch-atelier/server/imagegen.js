@@ -3,7 +3,7 @@
 // reaches it. The browser's PNG of our own technical drawing goes along as the structural reference.
 // The key is sent in a header and never logged.
 import { createHash } from 'node:crypto';
-import { CALIBERS, CASE_MATERIALS, GEMS, OPTIONS } from '../public/js/catalog.js';
+import { CALIBERS, CASE_MATERIALS, GEMS, OPTIONS, markerMakeOf } from '../public/js/catalog.js';
 import { derive, normalize } from '../public/js/engine.js';
 import * as market from '../public/js/market.js';
 
@@ -39,14 +39,14 @@ const colour = (hex) => `${colourName(hex)} (${hex.toLowerCase()})`;
 
 const SHAPE = { round: 'round', cushion: 'cushion-shaped (a square with softly rounded, bulging sides)', tonneau: 'tonneau (barrel) shaped', rectangular: 'rectangular', square: 'square with rounded corners' };
 const FINISH = { brushed: 'brushed (satin grain)', polished: 'mirror polished', mixed: 'brushed with polished bevels', beadblast: 'matte bead-blasted, without mirror reflections' };
-const HAND_COLOUR = { silver: 'silver-toned', gold: 'gilt (gold-toned)', black: 'black', blued: 'heat-blued steel (deep blue)', white: 'white' };
+const HAND_COLOUR = { silver: 'silver-toned', gold: 'gilt (gold-toned)', black: 'black', blued: 'heat-blued steel (deep blue)', white: 'white', 'blue-painted': 'flat blue lacquered' };
 const HAND_STYLE = {
   baton: 'straight baton', dauphine: 'faceted dauphine', sword: 'sword', leaf: 'slender leaf',
   mercedes: 'Mercedes-style (a three-spoke circle near the tip of the hour hand)',
   breguet: 'slender Breguet (an open off-centre circle near each tip)', cathedral: 'cathedral (arched, divided openings like a church window)',
   syringe: 'syringe (a broad shaft ending in a needle point)', openworked: 'openworked (outline only, hollow centres)',
 };
-const LUME = { c3: 'pale green', bgw9: 'pale blue-white' };
+const LUME = { c3: 'pale green', bgw9: 'pale blue-white', cream: 'warm vintage cream' };
 const BRIDGES = { rhodium: 'silver-toned rhodium', gilt: 'gilt', rose: 'rose-gilt', black: 'black', blue: 'blue' };
 const BRIDGE_FINISH = { grained: 'straight-grained with polished bevels', frosted: 'frosted', polished: 'with hand-polished bevels' };
 const BRIDGE_STYLE = { openworked: 'geometric openwork', scroll: 'hand-engraved scrollwork' };
@@ -70,13 +70,15 @@ const named = (map, key, value) => map[value] ?? String(OPTIONS[key]?.[value] ??
 function caseMetal(d) {
   if (d.coating === 'dlc-black') return 'black DLC-coated metal';
   if (d.coating === 'pvd-gold') return 'gold-tone PVD-coated metal';
+  if (d.coating === 'pvd-rose') return 'rose-gold-tone PVD-coated metal';
   if (d.caseMaterial === 'forged-carbon') return 'forged carbon (dark, irregular marbled fibre pattern)';
   if (d.caseMaterial === 'ceramic') return 'near-black ceramic';
   return CASE_MATERIALS[d.caseMaterial].name;
 }
 
 function bezel(d, x) {
-  const insert = d.bezelColor === 'metal' ? 'in the case metal' : `with a glossy ${d.bezelColor} insert and light markings`;
+  const sheen = { ceramic: 'glossy ceramic', aluminium: 'matte anodised aluminium', sapphire: 'glass-like domed sapphire', steel: 'brushed steel' }[d.bezelInsert] ?? 'glossy';
+  const insert = d.bezelColor === 'metal' ? 'in the case metal' : `with a ${d.bezelInsert === 'ceramic' ? 'glossy' : sheen} ${d.bezelColor} insert and light markings`;
   if (d.bezel === 'dive') return `a rotating dive bezel with a knurled edge, ${insert}: a triangle at 12, numerals 10, 20, 30, 40, 50 and minute ticks for the first quarter`;
   if (d.bezel === 'gmt') return `a rotating 24-hour bezel with a knurled edge, ${insert}: numerals for the even hours up to 24`;
   if (d.bezel === 'tachymeter') return `a fixed tachymeter bezel ${insert}, with the scale 500 down to 60`;
@@ -94,7 +96,7 @@ function bezel(d, x) {
 }
 
 function crown(d) {
-  const at = `at ${d.crownPosition} o'clock${d.crownPosition === '12' ? ', between the upper lugs' : ''}`;
+  const at = `at ${d.crownPosition} o'clock${d.crownPosition === '12' ? ', between the upper lugs' : d.crownPosition === '9' ? ', on the left side of the case' : ''}${d.crownGuards === 'guards' && d.crownPosition !== '12' ? ', protected by two crown-guard shoulders rising from the case' : ''}`;
   const size = d.crown === 'screw-down' ? 'a larger screw-down' : 'a push-pull';
   const style = {
     knurled: 'knurled', onion: 'ribbed, bulbous onion-shaped', cabochon: 'knurled, set with a domed cabochon stone on its end,', conical: 'large conical pilot-style',
@@ -111,10 +113,12 @@ function lugs(d) {
 
 function strap(d, metal) {
   const width = `${d.lugWidth} mm wide at the lugs`;
-  if (d.strap === 'bracelet') return `a three-link bracelet in ${metal} to match the case (satin outer links, polished centre links), ${width}`;
+  if (d.strap === 'bracelet') return `a three-link bracelet in ${metal} to match the case (satin outer links, polished centre links), ${width}${d.braceletTaper === 'taper' ? ', tapering clearly narrower toward the clasp' : ''}`;
   if (d.strap === 'milanese') return `a fine woven Milanese mesh band in ${metal} to match the case, ${width}`;
   const c = colour(d.strapColor);
   if (d.strap === 'rubber') return `a ${c} moulded rubber strap with a raised centre panel and short cross grooves near the case, ${width}`;
+  if (d.strap === 'silicone') return `a ${c} smooth, matte moulded silicone strap with no stitching, ${width}`;
+  if (d.strap === 'canvas') return `a ${c} woven canvas strap with a visible weave and stitched edges, ${width}`;
   if (d.strap === 'nato') return `a ${c} woven NATO textile strap with a subtle centre stripe, ${width}`;
   const sewn = { tonal: 'with tonal saddle stitching', contrast: 'with contrast saddle stitching in a pale thread', none: 'with no stitching' }[d.stitching];
   return `a ${c} ${LEATHER[d.strap] ?? `${named({}, 'strap', d.strap)} strap`} ${sewn}, ${width}`;
@@ -139,17 +143,20 @@ function dial(d) {
     meteorite: `a meteorite dial tinted ${c}, showing the crossed crystalline lines of etched iron meteorite`,
     mop: `a mother-of-pearl dial over ${c}, with soft iridescence`,
     lacquer: `a ${c} deep glossy lacquer dial`,
+    gradient: `a ${c} gradient (fumé) dial, bright at the centre and darkening to near black at the edge`,
     stone: art ? `a hardstone dial of ${art}` : `a polished hardstone dial, ${c}`,
     marquetry: art ? `a dial of ${art}, ${c}` : `a ${c} marquetry dial`,
   }[d.dialFinish] ?? `a ${c} ${named({}, 'dialFinish', d.dialFinish)} dial`;
-  const layout = { standard: '', sector: ', in a sector layout divided by concentric rings and crosshair lines', layered: ', built on several stepped levels with visible depth' };
+  const layout = { standard: '', sector: ', in a sector layout divided by concentric rings and crosshair lines', layered: ', built on several stepped levels with visible depth', sandwich: ', built as a sandwich: the hour markers are cut through the top plate and show a recessed lower plate' };
   return `${base}${layout[d.dialLayout] ?? `, ${named({}, 'dialLayout', d.dialLayout)} layout`}`;
 }
 
 function markers(d, x) {
   if (x.dialStones && d.gemSetting === 'indices') return `stones (${GEMS[d.gem].name.toLowerCase()}) set in metal as the hour markers`;
   const tone = d.markerColor === 'auto' ? HAND_COLOUR[d.handColor] : TONE[d.markerColor];
-  const kind = {
+  const made = markerMakeOf(d), flat = d.markerMake === 'printed';
+  const kind = flat ? { batons: `flat printed ${tone} baton hour markers, doubled at 12`, arabic: `flat printed ${tone} hour numerals in Western digits (1 to 12)` } : made === 'cutout' ? { batons: 'baton hour markers cut out of the dial, doubled at 12', arabic: 'hour numerals in Western digits (1 to 12) cut out of the dial', dots: 'round dot hour markers cut out of the dial, a triangle at 12 and bars at 3, 6 and 9' } : d.markers === 'arabic' && d.markerMake === 'applied' ? { arabic: `raised, applied ${tone} numerals in Western digits (1 to 12)` } : {};
+  const usual = {
     batons: `applied ${tone} faceted baton hour markers, doubled at 12`,
     arabic: `${tone} hour numerals in Western digits (1 to 12)`,
     hebrew: `${tone} Hebrew letter hour numerals, clockwise from 1 o'clock: א ב ג ד ה ו ז ח ט י יא, with יב at 12; י at 10 is a single small letter; no digits`,
@@ -159,7 +166,7 @@ function markers(d, x) {
     dots: 'round luminous dot hour markers, a triangle at 12 and bars at 3, 6 and 9',
     none: 'no hour markers, only twelve tiny ticks at the edge',
   };
-  return `${named(kind, 'markers', d.markers)}${d.markers === 'none' ? '' : ', left out where a sub-dial, window or aperture takes their place'}`;
+  return `${kind[d.markers] ?? named(usual, 'markers', d.markers)}${d.markers === 'none' ? '' : ', left out where a sub-dial, window or aperture takes their place'}`;
 }
 
 /** Decorative engraving as seen from the front. The client's engraved words are on the back and are never sent. */
@@ -180,7 +187,7 @@ export function buildImagePrompt(design, { reference = false } = {}) {
   const date = !skeleton && Boolean(c.datePos) && d.dateWindow;
 
   const words = [];
-  const movementWord = { automatic: 'AUTOMATIC', manual: 'HAND WOUND', quartz: 'QUARTZ' }[c.type];
+  const movementWord = { automatic: 'AUTOMATIC', manual: 'HAND WOUND', quartz: 'QUARTZ', solar: 'SOLAR' }[c.type];
   if (!skeleton && !c.subdials.includes(6) && d.quality !== 'standard') {
     words.push(`"${movementWord}"`);
     if (d.waterResistance >= 100) words.push(`"${d.waterResistance} m"`);
@@ -188,7 +195,7 @@ export function buildImagePrompt(design, { reference = false } = {}) {
 
   const features = [
     `Case: ${SHAPE[d.caseShape]}, ${d.caseDiameter} mm wide, ${x.lugToLug} mm lug to lug, ${x.thickness} mm thick, in ${metal}, ${FINISH[d.caseFinish]}. ${lugs(d)}.`,
-    `Crown: ${crown(d)}.${has('chrono') ? ' Two chronograph pushers, at 2 and 4 o\'clock.' : ' No pushers.'}`,
+    `Crown: ${crown(d)}.${has('chrono') ? ' Two chronograph pushers, ' + (d.crownPosition === '9' ? 'at 8 and 10' : 'at 2 and 4') + ' o\'clock.' : ' No pushers.'}`,
     `Bezel: ${bezel(d, x)}.`,
     `Dial: ${dial(d)}. The dial opening is about ${x.dialD} mm across.`,
     x.dialStones && d.gemSetting === 'pave' && `The whole dial surface is pavé-set with small stones (${GEMS[d.gem].name.toLowerCase()}).`,
@@ -198,8 +205,10 @@ export function buildImagePrompt(design, { reference = false } = {}) {
       has('gmt') ? ' An additional orange arrow-tipped 24-hour GMT hand.' : ''}`,
     ...(skeleton ? [] : c.subdials).map((pos) => `Sub-dial at ${pos} o'clock: a small recessed register with fine concentric grooves and its own hand (${has('chrono') && pos === 3 ? '30-minute counter' : 'running seconds'}).`),
     !skeleton && has('openheart') && "Open-heart aperture at 9 o'clock showing the balance wheel.",
-    date ? "One small date window at 3 o'clock." : 'No date window.',
-    lume ? `Luminous material, ${lume} in daylight, on the markers or hands as in a real watch.` : 'No luminous material.',
+    !skeleton && c.moon && `Moon-phase window at ${c.moon} o'clock: a small aperture with two rounded shoulders showing a gold moon and stars on a deep blue disc.`,
+    !skeleton && c.gauge && `Power-reserve gauge at ${c.gauge} o'clock: a small printed arc scale with its own short hand.`,
+    date ? `One small date window ${{ 'at-3': "at 3 o'clock", 'at-430': "between 4 and 5 o'clock, set at an angle", 'at-6': "at 6 o'clock" }[d.datePosition]}${d.dateDisc === 'black' ? ', with white figures on a black disc' : d.dateDisc === 'matched' ? ', its disc in the dial colour' : ''}.` : 'No date window.',
+    lume ? `Luminous material, ${lume} in daylight, ${d.lumeDial === 'full' ? 'covering the whole dial surface, which is therefore pale' : d.handLume === 'plain' ? 'on the markers only; the hands are plain metal' : 'on the markers or hands as in a real watch'}.` : 'No luminous material.',
     engraving(d),
     `Crystal: ${{ flat: 'flat', domed: 'domed', box: 'tall box-shaped' }[d.crystalShape]} ${{ sapphire: 'sapphire', mineral: 'mineral glass', acrylic: 'acrylic, faintly warm' }[d.crystal]}, ${
       { none: 'with visible reflections', inside: 'with soft reflections', both: 'nearly reflection-free with a faint blue sheen' }[d.arCoating]}.`,

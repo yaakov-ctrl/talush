@@ -1,6 +1,7 @@
 // Server-side designer on the Claude API. The prompt and the validation are shared with the browser.
 import Anthropic from '@anthropic-ai/sdk';
 import { OPTIONS, CALIBERS, CASE_MATERIALS, BEZELS, GEMS, GEM_SIZES, LUG_WIDTHS, WR } from '../public/js/catalog.js';
+import { MARK_OPTIONS } from '../public/js/catalog.js';
 import { normalize } from '../public/js/engine.js';
 import { instructions, requestText, readReply, applyLocks, undoReply, guidedReply, feasibility, withFeasibility, SUGGESTIONS } from '../public/js/designer.js';
 
@@ -19,7 +20,11 @@ export function replySchema() {
     bezel: text(Object.keys(BEZELS)), gem: text(Object.keys(GEMS)),
     gemSize: number(GEM_SIZES, 'number'), lugWidth: number(LUG_WIDTHS), waterResistance: number(Object.keys(WR).map(Number)),
     dialColor: string, strapColor: string, engraving: string, customWork: string,
+    // the client's own words and marks (personal.js): the uploaded logo picture itself is never sent or returned
+    engraving2: string, engraving3: string, marksAction: { type: 'string', enum: [KEEP, 'replace'] },
+    marks: { type: 'array', items: object({ ...Object.fromEntries(Object.entries(MARK_OPTIONS).map(([k, map]) => [k, { type: 'string', enum: Object.keys(map) }])), text: string }) },
     caseDiameter: { type: 'number' }, dateWindow: text(['yes', 'no']),
+    thicknessTarget: { type: 'number' }, // 0 for no limit, else the thickest the client accepts, in mm
   });
   return object({
     message: string,
@@ -31,11 +36,13 @@ export function replySchema() {
 }
 
 const REPLY_FORMAT = `Reply format. "message" is at most three short plain sentences, as described above: no opener, no lists, no repeating of what the option cards already show. "applied" says in plain words what you changed in options[0] of the client's own watch, and is "" when you changed nothing on it (a question, a blank page, or ideas only). "options" is [] or one to three entries (on a change, options[0] is their watch with exactly that change; on a first brief, three different directions), each with an evocative 2-3 word name, a one-sentence story, a "concept" (the idea and the motif that carries it), "why" (three or four concrete reasons for its choices), a "level" (0, or 1 Essential, 2 Signature, 3 Heirloom when the options are levels of the same look) and a design. "suggestions" is three short next things the client might say, ideally answers to your question.
-In each design give a value only for what differs from the current design (or, on a blank page, from a plain steel three-hand watch). Everywhere else use "keep" for names and dateWindow, 0 for numbers, "" for colours, and "keep" for engraving and customWork ("" removes one).`;
+In each design give a value only for what differs from the current design (or, on a blank page, from a plain steel three-hand watch). Everywhere else use "keep" for names and dateWindow, 0 for numbers, "" for colours, and "keep" for engraving, engraving2, engraving3 and customWork ("" removes one). For the client's marks use marksAction "keep" with marks [] to leave them alone, or marksAction "replace" with the complete new list in marks ([] removes them all).`;
 
 /** Drop the "leave as it is" values so that only real changes remain. */
 function changes(design = {}) {
-  const out = Object.fromEntries(Object.entries(design).filter(([k, v]) => v !== KEEP && v !== 0 && !(v === '' && k !== 'engraving' && k !== 'customWork')));
+  const out = Object.fromEntries(Object.entries(design).filter(([k, v]) => v !== KEEP && v !== 0 && !(v === '' && !['engraving', 'engraving2', 'engraving3', 'customWork'].includes(k))));
+  if (out.marksAction !== 'replace' || !Array.isArray(out.marks)) delete out.marks;
+  delete out.marksAction;
   if (typeof out.dateWindow === 'string') out.dateWindow = out.dateWindow === 'yes';
   return out;
 }

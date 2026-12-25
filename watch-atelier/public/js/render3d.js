@@ -9,7 +9,10 @@
 //   renderStill(design, { width, height, view, background }) -> Promise<dataURL>
 import * as THREE from '../vendor/three.module.js';
 import { derive, normalize } from './engine.js';
+import { markerMakeOf, dateHour, isElectric } from './catalog.js';
 import { renderTop } from './render.js';
+import { addPersonal, whenLogo } from './personal3d.js';
+import { inlineUserText } from './personalart.js';
 
 const { Vector2, Vector3, Color } = THREE;
 const TAU = Math.PI * 2;
@@ -947,12 +950,16 @@ function studio(renderer) {
 
 /* ───────────────────────── materials ───────────────────────── */
 
-const GOLD = /gold-yellow|gold-rose|gold-red|bronze/;
+const GOLD = /gold-yellow|gold-rose|gold-red|gold-14k|bronze/;
+// everything buyers ask for: the glow tones, by day and as they light
+const GLOW = { c3: ['#e2eec2', '#161d06'], bgw9: ['#d8f1f4', '#081e22'], cream: ['#ecd9a8', '#1e1707'] };
+const glowOf = (lume) => GLOW[lume] ?? GLOW.bgw9;
 const caseColor = (d) => {
   if (d.coating === 'dlc-black') return '#34363b';
   if (d.coating === 'pvd-gold') return '#e8be62';
+  if (d.coating === 'pvd-rose') return '#eeb497';
   // measured normal-incidence reflectance of each metal, as sRGB
-  return { 'steel-316l': '#c8c9cb', 'steel-904l': '#d3d5d8', 'titanium-2': '#a39f98', 'titanium-5': '#b0aca5', bronze: '#c9905a', 'gold-yellow': '#ffd27d', 'gold-rose': '#f6bd9c', 'gold-red': '#ea9f7c', 'gold-white': '#e9e6dc', platinum: '#dcd8d0', ceramic: '#1d1e22', 'forged-carbon': '#3b3d44' }[d.caseMaterial] ?? '#c8c9cb';
+  return { 'steel-316l': '#c8c9cb', 'steel-904l': '#d3d5d8', 'titanium-2': '#a39f98', 'titanium-5': '#b0aca5', bronze: '#c9905a', 'gold-yellow': '#ffd27d', 'gold-rose': '#f6bd9c', 'gold-red': '#ea9f7c', 'gold-14k': '#f4d491', 'steel-hardened': '#bcbec2', 'gold-white': '#e9e6dc', platinum: '#dcd8d0', ceramic: '#1d1e22', 'forged-carbon': '#3b3d44' }[d.caseMaterial] ?? '#c8c9cb';
 };
 
 function materialKit(d, bag) {
@@ -1325,6 +1332,7 @@ function skeletonMovement(kit, bag, { R, d, vph, engraved, closed, seed = 11 }) 
 /* ───────────────────────── dial ───────────────────────── */
 
 const dialBaseColor = (d) => (d.dialFinish === 'mop' ? mixHex(d.dialColor, '#f6f3f0', 0.42)
+  : d.lume !== 'none' && d.lumeDial === 'full' && d.dialFinish !== 'skeleton' ? glowOf(d.lume)[0]
   : d.dialFinish === 'meteorite' ? mixHex(d.dialColor, '#a7a9ad', 0.55)
     : d.dialFinish === 'stone' ? { onyx: '#08080a', lapis: '#14307e', malachite: '#0f6b48' }[d.dialArt] ?? d.dialColor
       : d.dialFinish === 'marquetry' ? { straw: mixHex(d.dialColor, '#e6c173', 0.55), wood: '#6b3d1f' }[d.dialArt] ?? mixHex(d.dialColor, '#7a4a24', 0.6)
@@ -1393,6 +1401,12 @@ function dialTextures(info, bag, size) {
   });
   const ringLine = (rr, w) => relief((ctx, kind) => { ctx.strokeStyle = kind === 'height' ? '#ffffff' : 'rgba(255,255,255,.5)'; ctx.lineWidth = w; ctx.beginPath(); if (shaped) ctx.rect(-field - 0.2, -b * 0.62 - 0.2, field * 2 + 0.4, b * 1.24 + 0.4); else ctx.arc(0, 0, rr, 0, TAU); ctx.stroke(); });
 
+  if (d.dialFinish === 'gradient') {
+    // fumé: bright at the centre, falling to near black at the rim
+    const fume = x.createRadialGradient(0, 0, 0, 0, 0, R * 1.04);
+    fume.addColorStop(0, mixHex(base, '#ffffff', 0.22)); fume.addColorStop(0.38, base); fume.addColorStop(0.72, mixHex(base, '#000000', 0.5)); fume.addColorStop(1, mixHex(base, '#000000', 0.9));
+    all(fume);
+  }
   if (d.dialFinish === 'sunburst') {
     const gain = 0.35 + 0.65 * lumaOf(base);
     for (let i = 0; i < 5200; i++) {
@@ -1521,8 +1535,9 @@ function dialTextures(info, bag, size) {
       if ('letterSpacing' in ctx) ctx.letterSpacing = `${spacing}px`;
       ctx.fillText(text, spacing / 2, y);
     };
-    const word = { automatic: 'AUTOMATIC', manual: 'HAND WOUND', quartz: 'QUARTZ' }[c.type] ?? '';
-    if (!occupiedPrint && word && d.quality !== 'standard' && !/cloisonne|champleve/.test(d.dialFinish === 'enamel' ? d.dialArt : '')) {
+    const word = { automatic: 'AUTOMATIC', manual: 'HAND WOUND', quartz: 'QUARTZ', solar: 'SOLAR' }[c.type] ?? '';
+    const ownAt6 = derive(d).personal.marks.some((p) => p.ok && p.view === 'front' && p.y > 0 && p.place !== 'bezel'); // the client's mark takes the place of the house print
+    if (!occupiedPrint && !ownAt6 && word && d.quality !== 'standard' && !/cloisonne|champleve/.test(d.dialFinish === 'enamel' ? d.dialArt : '')) {
       const y = (shaped ? b : a) * 0.39;
       print(y, word, Math.max(0.95, a * 0.068));
       if (d.waterResistance >= 100) print(y + a * 0.11, `${d.waterResistance} m`, Math.max(0.95, a * 0.072), 0.08, 400);
@@ -1637,21 +1652,26 @@ function buildIndices(o) {
   const gemIndices = d.gemSetting === 'indices' && d.gem !== 'none';
   if (d.markers === 'none' && !gemIndices) return;
   const occupied = new Set(subs.map((s) => s.pos));
-  if (date) occupied.add(c.datePos);
-  if (oh) occupied.add(9);
-  const lumeMat = d.lume !== 'none' ? kit.physical({ color: d.lume === 'c3' ? '#e2eec2' : '#d8f1f4', roughness: 0.6, emissive: d.lume === 'c3' ? '#161d06' : '#081e22' }) : null;
+  if (date) occupied.add(dateHour(d) ?? c.datePos);
+  if (oh) occupied.add(d.crownPosition === '9' ? 3 : 9);
+  for (const spot of o.spots ?? []) occupied.add(spot);
+  const lumeMat = d.lume !== 'none' ? kit.physical({ color: glowOf(d.lume)[0], roughness: 0.6, emissive: glowOf(d.lume)[1] }) : null;
   const paint = lumeMat ?? kit.physical({ color: '#f2efe6', roughness: 0.4, clearcoat: 1 });
   const lightGround = ring ? ring.light : !dark;
   const tone = d.markerColor === 'auto' ? null : d.markerColor;
   const painted = (hex) => kit.physical({ color: hex, roughness: 0.22, clearcoat: 1, clearcoatRoughness: 0.05 });
-  const metalMat = tone === 'silver' ? kit.metal('#e4e7ee', 'polished')
+  const solidMat = tone === 'silver' ? kit.metal('#e4e7ee', 'polished')
     : tone === 'gilt' ? kit.metal('#f0c668', 'polished')
       : tone ? painted(INK_TONES[tone])
         : lightGround ? (d.handColor === 'gold' ? kit.metal('#e0ad4c', 'polished') : d.handColor === 'blued' && !ring ? mats.base : painted('#141418'))
           : d.handColor === 'gold' || GOLD.test(d.caseMaterial) ? kit.metal('#f0c668', 'polished') : kit.metal('#e4e7ee', 'polished');
+  // printed markers lie flat in ink; on a sandwich dial they are slots showing the plate below
+  const cut = markerMakeOf(d) === 'cutout', flat = (d.markerMake === 'printed' || cut) && !ring && !gemIndices;
+  const flatMat = !flat ? null : cut ? (lumeMat ?? painted(dark ? '#e9e4d2' : '#17181b')) : tone === 'silver' ? painted('#d9dce2') : tone === 'gilt' ? painted('#d9b565') : tone ? painted(INK_TONES[tone]) : painted(lightGround ? '#141418' : '#f1efe8');
   const reach = Math.min(a, b);
   const z = ring ? o.z : 0.02;
-  const group = (px, py, turn) => { const g = new THREE.Group(); g.position.set(px, py, z); g.rotation.z = -rad(turn); root.add(g); return g; };
+  const metalMat = flatMat ?? solidMat;
+  const group = (px, py, turn) => { const g = new THREE.Group(); g.position.set(px, py, flat ? z - (cut ? 0.02 : 0) : z); g.rotation.z = -rad(turn); if (flat) g.scale.z = 0.06; root.add(g); return g; };
   /** Faceted applied baton, long axis y, centred. */
   const baton = (g, w, len, x0 = 0) => {
     const h = Math.min(0.55, w * 1.1), hl = len / 2, t = Math.min(w * 0.75, len * 0.2);
@@ -1667,6 +1687,7 @@ function buildIndices(o) {
   const hourStones = [];
   for (let h = 0; h < 12; h++) {
     if (occupied.has(h || 12)) continue;
+    if (h === 0 && o.skip12) continue; // the client's mark stands at 12
     const deg = h * 30;
     if (ring?.arc && h >= 4 && h <= 8) continue;
     const corner = shaped ? Math.min((a - 0.2) / Math.abs(Math.sin(rad(deg)) || 1e-9), (b - 0.9) / Math.abs(Math.cos(rad(deg)) || 1e-9), a * 1.45) : edge(deg);
@@ -1698,7 +1719,7 @@ function buildIndices(o) {
         // letters and figures stand upright, never turned with the hour
         const font = hebrew ? HEBREW_SERIF : d.markers === 'breguet' ? 'breguet' : SERIF;
         const m = numeral(group(px, py, 0), hebrew ? HEBREW[h] : String(h || 12), size, metalMat, font);
-        if (d.markers === 'arabic-raised') m.scale.z = 2.2;
+        if (d.markers === 'arabic-raised' || (d.markers === 'arabic' && d.markerMake === 'applied' && !flat)) m.scale.z = 2.2;
         if (lumeMat && !shaped && !ring) { const [u, v] = clock(edge(deg) - 1.7, deg); mesh(root, new THREE.SphereGeometry(0.27, 16, 8, 0, TAU, 0, Math.PI / 2).rotateX(Math.PI / 2), lumeMat, { position: [u, v, z] }); }
       }
     } else if (d.markers === 'dots') {
@@ -1717,7 +1738,7 @@ function buildIndices(o) {
       const g = group(px, py, deg);
       for (const off of h === 0 ? [-w * 1.35, w * 1.35] : [0]) {
         baton(g, w, len, off);
-        if (lumeMat) mesh(g, new THREE.BoxGeometry(w * 0.6, len * 0.42, 0.14), lumeMat, { position: [off, -len * 0.08, Math.min(0.55, w * 1.1) + 0.02] });
+        if (lumeMat && !cut) mesh(g, new THREE.BoxGeometry(w * 0.6, len * 0.42, 0.14), lumeMat, { position: [off, -len * 0.08, Math.min(0.55, w * 1.1) + 0.02] });
       }
       if (lumeMat) { const [u, v] = clock(edge(deg) - 0.75, deg); mesh(root, new THREE.SphereGeometry(0.2, 12, 8), lumeMat, { position: [u, v, z] }); }
     }
@@ -1728,8 +1749,9 @@ function buildIndices(o) {
 /* ───────────────────────── hands ───────────────────────── */
 
 function handMaterial(d, kit) {
-  const tone = { silver: '#e4e7ee', gold: '#f0c672', black: '#1b1c22', blued: '#1f49c8', white: '#f4f2ea' }[d.handColor];
-  const base = d.handColor === 'white' ? kit.physical({ color: tone, metalness: 0.1, roughness: 0.3, clearcoat: 1 })
+  const tone = { silver: '#e4e7ee', gold: '#f0c672', black: '#1b1c22', blued: '#1f49c8', white: '#f4f2ea', 'blue-painted': '#2f62c8' }[d.handColor];
+  const base = d.handColor === 'blue-painted' ? kit.physical({ color: tone, metalness: 0, roughness: 0.38, clearcoat: 0.6 }) // lacquer: one flat blue, no play of light
+    : d.handColor === 'white' ? kit.physical({ color: tone, metalness: 0.1, roughness: 0.3, clearcoat: 1 })
     : d.handColor === 'black' ? kit.physical({ color: tone, metalness: 0.85, roughness: 0.18, clearcoat: 1 })
       : d.handColor === 'blued' ? kit.physical({ color: tone, metalness: 1, roughness: 0.16, clearcoat: 1, clearcoatRoughness: 0.05 })
         : kit.metal(tone, 'polished', { roughness: 0.1 });
@@ -1742,7 +1764,7 @@ function handMaterial(d, kit) {
 /** A hand pointing at 12, pivot at the origin: two polished facets meeting on a ridge. */
 function makeHand({ kit, mats, style, length: L, width: w, hour, lume, tail }) {
   const g = new THREE.Group(); g.userData.moving = true;
-  const lumeMat = lume && lume !== 'none' ? kit.physical({ color: lume === 'c3' ? '#e3efc4' : '#d9f2f4', roughness: 0.55, emissive: lume === 'c3' ? '#1b2208' : '#0a2225' }) : null;
+  const lumeMat = lume && lume !== 'none' ? kit.physical({ color: glowOf(lume)[0], roughness: 0.55, emissive: glowOf(lume)[1] }) : null;
   const ring = (cy, rr, tube) => mesh(g, new THREE.TorusGeometry(rr, tube, 14, 64), mats.base, { position: [0, cy, 0.2] });
   const flat = (pts, holes = [], h = 0.32) => { const s = shapeFrom(pts); for (const q of holes) s.holes.push(new THREE.Path(q.map((p) => new Vector2(...p)))); mesh(g, slab(s, h, 0.12, 32, 2), mats.base); };
   if (style === 'breguet') {
@@ -1828,7 +1850,7 @@ function gemMaterial(d, kit, geometry = brilliant()) {
   const diamond = d.gem.includes('diamond');
   const planes = geometry.userData.planes;
   // absorption per unit of path, the colour the stone keeps back
-  const soak = d.gem === 'sapphire' ? new Vector3(2.6, 1.5, 0.12) : d.gem === 'ruby' ? new Vector3(0.1, 3.4, 2.6) : new Vector3(0.012, 0.008, 0.004);
+  const soak = d.gem === 'sapphire' ? new Vector3(2.6, 1.5, 0.12) : d.gem === 'emerald' ? new Vector3(3.2, 0.22, 2.1) : d.gem === 'ruby' ? new Vector3(0.1, 3.4, 2.6) : new Vector3(0.012, 0.008, 0.004);
   const m = kit.physical({ color: '#ffffff', metalness: 1, roughness: 0, flatShading: true, side: THREE.FrontSide, envMapIntensity: diamond ? 3.8 : 3.4 });
   m.defines = { ...m.defines, GEM_N: planes.length };
   m.onBeforeCompile = (shader) => {
@@ -1969,7 +1991,9 @@ function buildBezel({ d, x, root, kit, bag, shape, shaped, a, b, bA, bB, zCase, 
     lp([[rotating ? 0.32 : 0.05, zBezel - 0.33], [0.48, zBezel]], kit.bevel);
     lp([[0.48, zBezel], [0.68, zBezel - 0.02]], kit.top);
     const r1 = bA - 0.68, r0 = seatR;
-    const paint = d.bezelColor === 'metal' ? null : { black: '#0b0c0f', blue: '#0d2766', green: '#0c3f2b' }[d.bezelColor];
+    const ins = d.bezelInsert, tint = d.bezelColor === 'metal' ? null : { black: '#0b0c0f', blue: '#0d2766', green: '#0c3f2b' }[d.bezelColor];
+    // aluminium is a little faded and matte, steel a touch greyer; ceramic and sapphire keep the full colour
+    const paint = !tint ? null : ins === 'aluminium' ? mixHex(tint, '#8f96a0', 0.26) : ins === 'steel' ? mixHex(tint, '#8e9299', 0.14) : tint;
     const S = texSize, cv = canvas(S), g = cv.getContext('2d'), k = S / (2 * bA);
     g.setTransform(k, 0, 0, k, S / 2, S / 2);
     g.fillStyle = paint ?? '#ffffff'; g.fillRect(-bA, -bA, 2 * bA, 2 * bA);
@@ -1996,7 +2020,7 @@ function buildBezel({ d, x, root, kit, bag, shape, shaped, a, b, bA, bB, zCase, 
     }
     const map = texture(bag, cv, { srgb: true, wrap: false });
     const mat = paint
-      ? kit.physical({ map, metalness: 0.15, roughness: 0.3, clearcoat: 1, clearcoatRoughness: 0.03, envMapIntensity: 0.9 })
+      ? kit.physical(ins === 'aluminium' ? { map, metalness: 0.55, roughness: 0.62, envMapIntensity: 0.6 } : ins === 'steel' ? { map, metalness: 0.9, roughness: 0.42, envMapIntensity: 0.8 } : ins === 'sapphire' ? { map, metalness: 0.05, roughness: 0.04, clearcoat: 1, clearcoatRoughness: 0, envMapIntensity: 1.5 } : { map, metalness: 0.15, roughness: 0.3, clearcoat: 1, clearcoatRoughness: 0.03, envMapIntensity: 0.9 })
       : kit.metal(kit.color, 'brushed-round', { map });
     const insert = loft('round', r1, r1, [[0, zBezel - 0.02], [iw * 0.5, zBezel + 0.07], [iw, zBezel - 0.06]]);
     planarUV(insert, bA);
@@ -2004,7 +2028,7 @@ function buildBezel({ d, x, root, kit, bag, shape, shaped, a, b, bA, bB, zCase, 
     lp([[bA - r0, zBezel - 0.06], [bA - r0 + 0.12, zBezel + 0.02], [inner + 0.14, zBezel - 0.3]], kit.polished);
     if (d.bezel === 'dive' && d.lume !== 'none') {
       mesh(root, new THREE.TorusGeometry(0.55, 0.14, 12, 32), kit.metal('#e4e7ee', 'polished'), { position: [0, im + iw * 0.12, zBezel + 0.08] });
-      mesh(root, new THREE.SphereGeometry(0.52, 24, 10, 0, TAU, 0, Math.PI / 2).rotateX(Math.PI / 2).scale(1, 1, 0.6), kit.physical({ color: d.lume === 'c3' ? '#e2eec2' : '#d8f1f4', roughness: 0.15, clearcoat: 1 }), { position: [0, im + iw * 0.12, zBezel + 0.05] });
+      mesh(root, new THREE.SphereGeometry(0.52, 24, 10, 0, TAU, 0, Math.PI / 2).rotateX(Math.PI / 2).scale(1, 1, 0.6), kit.physical({ color: glowOf(d.lume)[0], roughness: 0.15, clearcoat: 1 }), { position: [0, im + iw * 0.12, zBezel + 0.05] });
     }
     return;
   }
@@ -2090,7 +2114,7 @@ function buildCrown({ d, g, kit, bag, r, engraved }) {
   mesh(g, lathe([[r, gap + len - 0.75], [r * 0.93, gap + len - 0.35], [r * 0.72, gap + len - 0.12]], 128), kit.bevel);
   if (d.crownStyle === 'cabochon') {
     mesh(g, lathe([[r * 0.72, gap + len - 0.12], [r * 0.66, gap + len + 0.2], [r * 0.56, gap + len + 0.16]], 64), kit.polished);
-    mesh(g, new THREE.SphereGeometry(r * 0.56, 48, 24, 0, TAU, 0, Math.PI / 2).rotateX(Math.PI / 2).scale(1, 1, 0.95), kit.physical({ color: d.gem === 'ruby' ? '#a80c32' : '#0a1c7a', roughness: 0.02, metalness: 0.25, clearcoat: 1 }), { position: [0, 0, gap + len + 0.1] });
+    mesh(g, new THREE.SphereGeometry(r * 0.56, 48, 24, 0, TAU, 0, Math.PI / 2).rotateX(Math.PI / 2).scale(1, 1, 0.95), kit.physical({ color: d.gem === 'ruby' ? '#a80c32' : d.gem === 'emerald' ? '#0b6b3f' : '#0a1c7a', roughness: 0.02, metalness: 0.25, clearcoat: 1 }), { position: [0, 0, gap + len + 0.1] });
     return gap + len + r * 0.6;
   }
   mesh(g, lathe([[r * 0.72, gap + len - 0.12], [r * 0.62, gap + len - 0.24], [r * 0.55, gap + len], [r * 0.3, gap + len + 0.18], [0.01, gap + len + 0.24]], 64), carve(kit.top));
@@ -2108,7 +2132,7 @@ function buildWatch(design, { texSize = 2048, motion = true } = {}) {
   if (typeof raw.chapterColor === 'string' && (RING_TONES[raw.chapterColor] || /^#[0-9a-f]{6}$/i.test(raw.chapterColor))) d.chapterColor = raw.chapterColor;
   const bag = [], root = new THREE.Group(), tickers = [], uniforms = { sun: { value: 0.9 } };
   const kit = materialKit(d, bag);
-  kit.caseKey = d.coating === 'pvd-gold' ? 'gold-yellow' : d.caseMaterial;
+  kit.caseKey = d.coating === 'pvd-gold' ? 'gold-yellow' : d.coating === 'pvd-rose' ? 'gold-rose' : d.caseMaterial;
   const shape = d.caseShape, shaped = Boolean(x.shape.shapedDial);
   const A = d.caseDiameter / 2, B = x.caseLength / 2;
   const a = x.dialD / 2, b = shaped ? a + (B - A) : a;
@@ -2280,7 +2304,7 @@ function buildWatch(design, { texSize = 2048, motion = true } = {}) {
   };
   const crownDeg = crownAt === 12 ? 0 : crownAt === 4 ? 120 : 90;
   buildCrown({ d, g: along(crownDeg, flankR(crownDeg) - 0.3), kit, bag, r: crownR, engraved: carveOn.case ? engraved : null });
-  if (d.bezel === 'dive' && shape === 'round' && crownAt !== 12) {
+  if (((d.bezel === 'dive' && shape === 'round') || d.crownGuards === 'guards') && crownAt !== 12) {
     const guards = new THREE.Group(); guards.rotation.z = -rad(crownDeg - 90); root.add(guards);
     for (const s of [1, -1]) {
       const sh = new THREE.Shape(), y0 = crownR + 0.55;
@@ -2289,7 +2313,7 @@ function buildWatch(design, { texSize = 2048, motion = true } = {}) {
       mesh(guards, slab(sh, h, 0.6), [kit.top, kit.bevel], { position: [0, 0, zCrown - h / 2] });
     }
   }
-  if (c.complications.includes('chrono')) for (const deg of [60, 120]) {
+  if (c.complications.includes('chrono')) for (const deg of crownAt === 9 ? [240, 300] : [60, 120]) {
     const g = along(deg, flankR(deg) - 0.4);
     mesh(g, lathe([[1.25, 0], [1.25, 1.3], [1.05, 1.45], [0.7, 1.5]], 48), kit.side);
     mesh(g, lathe([[0.72, 1.3], [0.72, 2.4]], 32), kit.polished);
@@ -2300,7 +2324,7 @@ function buildWatch(design, { texSize = 2048, motion = true } = {}) {
   const br = Math.min(A, B) - 1.7, zb = zLow - 1.0;
   const window_ = d.caseback === 'display' ? Math.min(br - 2.4, c.movementD / 2 - 0.6) : 0;
   const mR = c.movementD / 2;
-  const mech = c.type !== 'quartz';
+  const mech = !isElectric(c);
   band([[2.05, zb], [2.7, zBack + 0.35], [3.1, zBack]], kit.side, { planar: false });
   if (window_) {
     const flat = shapeFrom(outline(shape, A - 3.1, B - 3.1));
@@ -2328,9 +2352,8 @@ function buildWatch(design, { texSize = 2048, motion = true } = {}) {
     for (const q of [rr, rr * 0.7]) { g2.beginPath(); g2.arc(0, 0, q, 0, TAU); g2.stroke(); }
     g2.font = `500 ${Math.min(1.25, rr * 0.11)}px ${SANS}`; g2.textAlign = 'center'; g2.textBaseline = 'middle';
     [...`${x.material.name.toUpperCase()}  •  WATER RESISTANT ${d.waterResistance} M  •  ${c.name.toUpperCase()}  •  `].forEach((ch, i, all) => { g2.save(); g2.rotate((TAU * (i + 0.5)) / all.length); g2.fillText(ch, 0, -rr * 0.85); g2.restore(); });
-    if (d.engraving) {
-      g2.font = `italic 600 ${rr * 0.22}px ${SERIF}`;
-      g2.fillText(d.engraving, 0, 0, rr * 1.25);
+    if (x.personal.back.on || x.personal.marks.some((p) => p.ok && p.place === 'back')) {
+      // the client's own words and marks are laid on by personal3d.js, exactly as the Back view draws them
     } else { g2.lineWidth = 0.09; for (let i = 0; i < 48; i++) { g2.beginPath(); g2.moveTo(0, 0); g2.lineTo(...clock(rr * 0.66, i * 7.5)); g2.stroke(); } }
     const backMat = kit.metal(d.caseMaterial === 'bronze' ? '#c4c6c8' : kit.color, 'satin', { normalMap: texture(bag, normalsFrom(cv, 3.2), { wrap: false }), map: texture(bag, cv, { wrap: false, srgb: true }) });
     const geo = planarUV(new THREE.ShapeGeometry(shapeFrom(outline(shape, A - 3.1, B - 3.1)), 64), R);
@@ -2349,12 +2372,18 @@ function buildWatch(design, { texSize = 2048, motion = true } = {}) {
   const dark = ink === '#efece2';
   const edge = (deg) => (shaped ? Math.min(a / Math.abs(Math.sin(rad(deg)) || 1e-9), b / Math.abs(Math.cos(rad(deg)) || 1e-9)) : a);
   const inner = Math.min(mR, a) * 0.56;
-  const subs = skeleton ? [] : c.subdials.map((pos) => {
+  // a crown on the left: the movement is turned half a circle, and what it drives changes side
+  const turned = (pos) => (crownAt === 9 ? ((pos + 5) % 12) + 1 : pos);
+  const subs = skeleton ? [] : c.subdials.map((at0) => {
+    const pos = turned(at0);
     const [px, py] = clock(shaped && pos === 6 ? b * 0.5 : inner, pos * 30);
     return { pos, x: px, y: py, r: Math.min(a * 0.27, inner * 0.62) };
   });
-  const oh = openHeart ? { x: -Math.min(inner, a * 0.45), y: 0, r: a * 0.29 } : null;
-  const date = c.datePos && d.dateWindow && !skeleton ? { x: Math.min(mR - 3.2, a - 3.2), y: 0, w: 3.3, h: 2.6 } : null;
+  const oh = openHeart ? { x: (crownAt === 9 ? 1 : -1) * Math.min(inner, a * 0.45), y: 0, r: a * 0.29 } : null;
+  // the date where the client put it: 3, between 4 and 5, or 6
+  const dateXY = clock(Math.min(mR - 3.2, a - 3.2), (dateHour(d) ?? 3) * 30);
+  const date = c.datePos && d.dateWindow && !skeleton ? { x: d.datePosition === 'at-3' ? Math.min(mR - 3.2, a - 3.2) : dateXY[0], y: d.datePosition === 'at-3' ? 0 : dateXY[1], w: 3.3, h: 2.6 } : null;
+  const spots = skeleton ? [] : [c.moon, c.gauge].filter(Boolean).map(turned);
   const ownRing = !skeleton && d.dialLayout === 'layered';
   const R = Math.max(a, b);
   let ring = null;
@@ -2364,7 +2393,7 @@ function buildWatch(design, { texSize = 2048, motion = true } = {}) {
     const dialOutline = shapeFrom(outline(dialShape, a + 0.1, b + 0.1, a * 0.13));
     for (const s of subs) dialOutline.holes.push(circlePath(s.x, s.y, s.r));
     if (oh) dialOutline.holes.push(circlePath(oh.x, oh.y, oh.r));
-    if (date) { const h = new THREE.Path(); h.moveTo(date.x - date.w / 2, -date.h / 2); h.lineTo(date.x - date.w / 2, date.h / 2); h.lineTo(date.x + date.w / 2, date.h / 2); h.lineTo(date.x + date.w / 2, -date.h / 2); h.closePath(); dialOutline.holes.push(h); }
+    if (date) { const h = new THREE.Path(); h.moveTo(date.x - date.w / 2, date.y - date.h / 2); h.lineTo(date.x - date.w / 2, date.y + date.h / 2); h.lineTo(date.x + date.w / 2, date.y + date.h / 2); h.lineTo(date.x + date.w / 2, date.y - date.h / 2); h.closePath(); dialOutline.holes.push(h); }
     const tx = dialTextures(info, bag, texSize);
     const finish = {
       matte: { metalness: 0.05, roughness: 0.68, envMapIntensity: 0.8 },
@@ -2433,13 +2462,38 @@ function buildWatch(design, { texSize = 2048, motion = true } = {}) {
     mesh(root, lathe([[0.55, 0], [0.5, 0.28], [0.01, 0.34]], 32), handMat.applied, { position: [s.x, s.y, 0.1] });
   }
 
+  /* moon phase and power-reserve gauge: small displays the calibre drives */
+  for (const [hour, kindOf] of skeleton ? [] : [[c.moon, 'moon'], [c.gauge, 'gauge']]) if (hour) {
+    const pos = turned(hour), [px, py] = clock(shaped && pos === 6 ? b * 0.5 : inner, pos * 30), r = Math.min(a * 0.27, inner * 0.62) * (kindOf === 'moon' ? 0.92 : 0.86);
+    const size = 512, cv = canvas(size), g2 = cv.getContext('2d'), k = size / (2 * r);
+    g2.setTransform(k, 0, 0, k, size / 2, size / 2);
+    if (kindOf === 'moon') {
+      g2.fillStyle = dialBaseColor(d); g2.fillRect(-r, -r, 2 * r, 2 * r);
+      // the window: a half disc with two shoulders, night blue behind, a gold moon and stars
+      g2.save(); g2.beginPath(); g2.arc(0, r * 0.3, r * 0.92, Math.PI, 0); g2.arc(r * 0.46, r * 0.3, r * 0.46, 0, Math.PI, true); g2.arc(-r * 0.46, r * 0.3, r * 0.46, 0, Math.PI, true); g2.closePath(); g2.clip();
+      g2.fillStyle = '#0f1b4d'; g2.fillRect(-r, -r, 2 * r, 2 * r);
+      g2.fillStyle = '#f0d38a'; g2.beginPath(); g2.arc(-r * 0.2, -r * 0.2, r * 0.34, 0, TAU); g2.fill();
+      g2.fillStyle = '#f6e7b8'; for (const [sx, sy, sr] of [[0.45, -0.3, 0.05], [0.66, 0, 0.04], [0.2, -0.52, 0.035], [-0.7, 0.02, 0.04]]) { g2.beginPath(); g2.arc(r * sx, r * sy, r * sr, 0, TAU); g2.fill(); }
+      g2.restore();
+      g2.strokeStyle = '#d9b565'; g2.lineWidth = 0.14; g2.beginPath(); g2.arc(0, r * 0.3, r * 0.92, Math.PI, 0); g2.arc(r * 0.46, r * 0.3, r * 0.46, 0, Math.PI, true); g2.arc(-r * 0.46, r * 0.3, r * 0.46, 0, Math.PI, true); g2.closePath(); g2.stroke();
+    } else {
+      g2.fillStyle = mixHex(dialBaseColor(d), dark ? '#ffffff' : '#000000', 0.05); g2.fillRect(-r, -r, 2 * r, 2 * r);
+      g2.strokeStyle = ink; g2.fillStyle = ink; g2.lineWidth = 0.12; g2.beginPath(); g2.arc(0, r * 0.25, r * 0.8, rad(-152), rad(-28)); g2.stroke();
+      g2.strokeStyle = '#c8402a'; g2.lineWidth = 0.34; g2.beginPath(); g2.arc(0, r * 0.25, r * 0.8, rad(-152), rad(-128)); g2.stroke();
+      g2.font = `500 ${r * 0.22}px ${SANS}`; g2.textAlign = 'center'; g2.textBaseline = 'middle'; g2.fillText('0', -r * 0.5, r * 0.3); g2.fillText('40', r * 0.5, r * 0.3);
+    }
+    mesh(root, planarUV(new THREE.CircleGeometry(r, 96), r), kit.physical({ map: texture(bag, cv, { srgb: true, wrap: false }), metalness: 0.1, roughness: 0.45 }), { position: [px, py, 0.012] });
+    if (kindOf === 'gauge') { const h = makeHand({ kit, mats: handMat, style: 'needle', length: r * 0.7, width: 0.22, tail: r * 0.15 }); h.position.set(px, py - r * 0.25, 0.14); h.rotation.z = -rad(34); root.add(h); }
+  }
+
   /* date window */
   if (date) {
     const cv = canvas(256, 200), g2 = cv.getContext('2d');
-    g2.fillStyle = '#f6f3ea'; g2.fillRect(0, 0, 256, 200);
-    g2.fillStyle = '#121317'; g2.font = `600 150px ${SANS}`; g2.textAlign = 'center'; g2.textBaseline = 'middle'; g2.fillText('24', 128, 108);
-    mesh(root, new THREE.PlaneGeometry(date.w, date.h), kit.physical({ map: texture(bag, cv, { srgb: true, wrap: false }), roughness: 0.55 }), { position: [date.x, 0, -0.34] });
-    const rect = (w, h) => [[date.x - w, -h], [date.x + w, -h], [date.x + w, h], [date.x - w, h]];
+    const discTone = d.dateDisc === 'black' ? '#15161a' : d.dateDisc === 'matched' ? dialBaseColor(d) : '#f6f3ea';
+    g2.fillStyle = discTone; g2.fillRect(0, 0, 256, 200);
+    g2.fillStyle = lumaOf(discTone) > 0.55 ? '#121317' : '#f1efe8'; g2.font = `600 150px ${SANS}`; g2.textAlign = 'center'; g2.textBaseline = 'middle'; g2.fillText('24', 128, 108);
+    mesh(root, new THREE.PlaneGeometry(date.w, date.h), kit.physical({ map: texture(bag, cv, { srgb: true, wrap: false }), roughness: 0.55 }), { position: [date.x, date.y, -0.34] });
+    const rect = (w, h) => [[date.x - w, date.y - h], [date.x + w, date.y - h], [date.x + w, date.y + h], [date.x - w, date.y + h]];
     const frame = shapeFrom(rect(date.w / 2 + 0.34, date.h / 2 + 0.34));
     frame.holes.push(new THREE.Path(rect(date.w / 2 - 0.05, date.h / 2 - 0.05).reverse().map((p) => new Vector2(...p))));
     mesh(root, slab(frame, 0.34, 0.14), handMat.applied);
@@ -2475,7 +2529,7 @@ function buildWatch(design, { texSize = 2048, motion = true } = {}) {
   }
 
   /* indices */
-  buildIndices({ d, c, a, b, shaped, edge, root, kit, mats: handMat, subs, date, oh, ring, dark, z: ring ? ring.z : 0.02 });
+  buildIndices({ d, c, a, b, shaped, edge, root, kit, mats: handMat, subs, date, oh, ring, dark, spots, z: ring ? ring.z : 0.02, skip12: x.personal.marks.some((p) => p.ok && p.replaces12) });
   if (d.gemSetting === 'pave' && d.gem !== 'none' && !skeleton) {
     const step = d.gemSize + 0.08, spots = [];
     for (let row = -Math.ceil(b / step / 0.87) - 1; row <= b / step / 0.87 + 1; row++) for (let col = -Math.ceil(a / step) - 1; col <= a / step + 1; col++) {
@@ -2497,9 +2551,9 @@ function buildWatch(design, { texSize = 2048, motion = true } = {}) {
   const place = (h, deg, z) => { h.position.z = z; h.rotation.z = -rad(deg); root.add(h); return h; };
   const top = mm.hands - 0.3;
   const zHour = skeleton ? Math.max(0.75, top * 0.42) : top * 0.34, zMin = Math.max(zHour + 0.42, top * 0.62), zSec = zMin + 0.42;
-  place(makeHand({ kit, mats: handMat, style: d.handStyle, length: reach * (ring && !ring.arc ? 0.56 : 0.57), width: Math.max(0.95, reach * 0.078), hour: true, lume: d.lume }), -55, zHour);
+  place(makeHand({ kit, mats: handMat, style: d.handStyle, length: reach * (ring && !ring.arc ? 0.56 : 0.57), width: Math.max(0.95, reach * 0.078), hour: true, lume: d.handLume === 'plain' ? 'none' : d.lume }), -55, zHour);
   hub(zHour + 0.25, 1.45, handMat.base);
-  place(makeHand({ kit, mats: handMat, style: d.handStyle, length: reach * 0.86, width: Math.max(0.72, reach * 0.058), hour: false, lume: d.lume }), 60, zMin);
+  place(makeHand({ kit, mats: handMat, style: d.handStyle, length: reach * 0.86, width: Math.max(0.72, reach * 0.058), hour: false, lume: d.handLume === 'plain' ? 'none' : d.lume }), 60, zMin);
   hub(zMin + 0.25, 1.15, handMat.base);
   if (c.complications.includes('gmt')) {
     const orange = kit.physical({ color: '#e2571f', metalness: 0.4, roughness: 0.25, clearcoat: 1 });
@@ -2521,7 +2575,7 @@ function buildWatch(design, { texSize = 2048, motion = true } = {}) {
   mesh(root, new THREE.SphereGeometry(0.36, 24, 12), kit.metal('#e8eaee', 'polished'), { position: [0, 0, zSec + 0.28] });
 
   /* running seconds */
-  const beats = c.type === 'quartz' ? 1 : (c.vph || 21600) / 3600;
+  const beats = isElectric(c) ? 1 : (c.vph || 21600) / 3600;
   if (motion) {
     tickers.push((t) => {
       const stepped = Math.floor(t * beats) / beats;
@@ -2578,6 +2632,8 @@ function buildWatch(design, { texSize = 2048, motion = true } = {}) {
   if (crownAt !== 12) head.push(new Vector3(...clock(flankR(crownDeg) + 5.5, crownDeg), zCrown));
 
   mergeStill(root);
+  // the client's own words and marks, on the surfaces just built
+  addPersonal({ d, x, root, bag, texture, texSize, zBack, zCrown, zFlank: (zLow + 0.9 + flankTop) / 2, crownDeg, ctx: { ink, printInk: ring ? (ring.light ? '#17171c' : '#efece2') : ink, applied: gilt ? '#e0ad4c' : '#d5d8de', dialBase: dialBaseColor(d), metal: kit.color } });
 
   return {
     root, uniforms, tickers,
@@ -2678,7 +2734,7 @@ function buildStrap({ d, root, kit, bag, lw, B, lug, zStrap, bars, extra: reach 
   // sample points the framing should keep in the picture: most of each half
   const sample = (shares) => sides.flatMap((side) => shares.flatMap((share) => [-lw, lw].map((x) => { const f = side.path.at(side.length * share); return new Vector3(x, f.p.y, f.p.z); })));
   const extent = { near: sample([0.2, 0.3]), loop: sample([0.36, 0.55, 0.75, 1]) };
-  const width = (s, len) => (d.strap === 'nato' ? lw * 2 - 0.15 : lerp(lw * 2 - 0.15, lw * 2 * (d.strap === 'rubber' ? 0.88 : 0.82), smooth(clamp(s / (len * 0.8), 0, 1))));
+  const width = (s, len) => (d.strap === 'nato' ? lw * 2 - 0.15 : lerp(lw * 2 - 0.15, lw * 2 * (d.strap === 'rubber' || d.strap === 'silicone' ? 0.88 : d.strap === 'bracelet' && d.braceletTaper === 'taper' ? 0.68 : 0.82), smooth(clamp(s / (len * 0.8), 0, 1))));
 
   if (d.strap === 'bracelet') {
     const polishedLink = d.caseFinish === 'beadblast' ? kit.top : d.caseFinish === 'brushed' ? kit.bevel : kit.polished;
@@ -2729,7 +2785,7 @@ function buildStrap({ d, root, kit, bag, lw, B, lug, zStrap, bars, extra: reach 
   }
 
   const color = new Color(d.strapColor);
-  const kind = d.strap;
+  const kind = { silicone: 'rubber', canvas: 'nato' }[d.strap] ?? d.strap; // drawn on the nearest strap, then told apart below
   const leather = ['calf', 'alligator', 'cordovan', 'lizard', 'ostrich', 'suede'].includes(kind);
   let mat, section, extra = {}, edgeMat = null;
   if (kind === 'milanese') {
@@ -2741,13 +2797,15 @@ function buildStrap({ d, root, kit, bag, lw, B, lug, zStrap, bars, extra: reach 
   } else if (kind === 'rubber') {
     mat = kit.physical({ color, roughness: 0.62, metalness: 0, normalMap: texture(bag, speckNormal(), { repeat: [2, 0.12] }), normalScale: new Vector2(0.35, 0.35), sheen: 0.4, sheenRoughness: 0.6, sheenColor: color.clone().offsetHSL(0, 0, 0.18) });
     section = (s) => ({ w: width(s, sides[0].length), t: lerp(4.0, 2.6, clamp(s / 45, 0, 1)), pad: lerp(0.7, 0.15, clamp(s / 40, 0, 1)) });
-    extra = { ridges: 0.45 };
+    extra = d.strap === 'silicone' ? {} : { ridges: 0.45 }; // silicone is moulded smooth
   } else if (kind === 'nato') {
     const n = texture(bag, cached('weave-n', () => normalsFrom(weaveHeight(), 2.5)), { repeat: [lw * 2 / 6, 1 / 6] });
     const stripes = canvas(256, 64), g = stripes.getContext('2d');
     g.fillStyle = d.strapColor; g.fillRect(0, 0, 256, 64);
-    g.fillStyle = mixHex(d.strapColor, lumaOf(d.strapColor) > 0.45 ? '#000000' : '#ffffff', 0.22); g.fillRect(84, 0, 88, 64);
-    g.fillStyle = mixHex(d.strapColor, '#000000', 0.45); for (const px of [76, 172]) g.fillRect(px, 0, 8, 64);
+    if (d.strap !== 'canvas') { // canvas is one plain colour; the stripe belongs to the NATO
+      g.fillStyle = mixHex(d.strapColor, lumaOf(d.strapColor) > 0.45 ? '#000000' : '#ffffff', 0.22); g.fillRect(84, 0, 88, 64);
+      g.fillStyle = mixHex(d.strapColor, '#000000', 0.45); for (const px of [76, 172]) g.fillRect(px, 0, 8, 64);
+    }
     g.globalAlpha = 0.45; g.drawImage(weaveHeight(), 0, 0, 256, 64);
     mat = kit.physical({ map: texture(bag, stripes, { srgb: true, repeat: [1, 0.2] }), color: '#e8e8e8', roughness: 0.75, normalMap: n, normalScale: new Vector2(0.9, 0.9), sheen: 0.5, sheenColor: color.clone().offsetHSL(0, 0, 0.2), sheenRoughness: 0.5 });
     section = () => ({ w: lw * 2 - 0.2, t: 1.35, pad: 0 });
@@ -2841,8 +2899,8 @@ function buildStrap({ d, root, kit, bag, lw, B, lug, zStrap, bars, extra: reach 
       basis(mesh(root, new THREE.CircleGeometry(0.85, 24).scale(1, 1.35, 1), kit.dark, { cast: false }), f, p);
       basis(mesh(root, new THREE.TorusGeometry(0.9, 0.16, 8, 24).scale(1, 1.35, 1), edgeMat ?? mat), f, p);
     }
-    for (const s of kind === 'nato' ? [16, 30] : [twelve.length - 12, twelve.length - 22]) {
-      mesh(root, sweepStrap(twelve.path, s, s + 4.2, section, { grow: 0.9, steps: 12 }), kind === 'nato' ? kit.metal(kit.color, 'satin') : mat);
+    for (const s of d.strap === 'nato' ? [16, 30] : [twelve.length - 12, twelve.length - 22]) { // a canvas strap is two pieces with its own keepers, not a pass-through with steel ones
+      mesh(root, sweepStrap(twelve.path, s, s + 4.2, section, { grow: 0.9, steps: 12 }), d.strap === 'nato' ? kit.metal(kit.color, 'satin') : mat);
     }
   }
   const s = twelve.length + 0.5, w = section(twelve.length).w / 2 + 1.7;
@@ -3123,7 +3181,7 @@ const fontsReady = () => {
 };
 const fontsPrinted = () => document.fonts.check('700 40px Newsreader') && document.fonts.check('500 40px "Hanken Grotesk"') && document.fonts.check('700 40px "Frank Ruhl Libre"', '\u05d0');
 const clearGlyphs = () => { for (const k of cache.keys()) if (String(k).startsWith('glyph-')) cache.delete(k); };
-const fallbackMarkup = (design) => renderTop(design);
+const fallbackMarkup = (design) => inlineUserText(renderTop(design));
 const fallbackUrl = (design) => `data:image/svg+xml;charset=utf-8,${encodeURIComponent(fallbackMarkup(design))}`;
 
 export function mountWatch(container, design, { interactive = true, autoRotate = false, view = 'angle', shadow = true } = {}) {
@@ -3141,14 +3199,14 @@ export function mountWatch(container, design, { interactive = true, autoRotate =
     ready: Promise.resolve(),
     update(next) { current = next; flat(); },
     setView() {},
-    zoomBy() {}, resetView() {}, getZoom: () => 1,
+    zoomBy() {}, resetView() {}, getZoom: () => 1, setDrag() {},
     snapshot: () => fallbackUrl(current),
     dispose() { host.remove(); },
   });
   if (!support()) { flat(); return flatApi(); }
 
   const el = document.createElement('canvas');
-  el.style.cssText = `display:block;position:absolute;inset:0;width:100%;height:100%;outline-offset:-2px;${interactive ? 'cursor:grab;touch-action:pan-y' : ''}`;
+  el.style.cssText = `display:block;position:absolute;inset:0;width:100%;height:100%;outline-offset:-2px;${interactive ? 'cursor:grab;touch-action:none' : ''}`;
   el.setAttribute('role', 'img');
   el.setAttribute('aria-label', interactive ? 'Three-dimensional view of the watch design. Drag or use the arrow keys to turn it.' : 'Three-dimensional view of the watch design');
   host.append(el);
@@ -3164,7 +3222,7 @@ export function mountWatch(container, design, { interactive = true, autoRotate =
   const now_ = () => (still() ? null : (performance.now() - started) / 1000);
 
   const texSize = () => (Math.max(host.clientWidth, host.clientHeight) * (window.devicePixelRatio || 1) > 700 ? 2048 : 1024);
-  const build = () => { stage.set(current, { texSize: fine ? 4096 : texSize(), motion: !still() }); dirty = true; };
+  const build = () => { stage.set(current, { texSize: fine ? 4096 : texSize(), motion: !still() }); dirty = true; whenLogo(normalize(current).markImage, () => { if (!disposed) build(); }); };
   // close in, and the surfaces are drawn again at macro resolution; back out, and the lighter set returns
   const detail = () => {
     const want = stage.view.zoom > 2.6 ? true : stage.view.zoom < 1.6 ? false : fine;
@@ -3198,7 +3256,7 @@ export function mountWatch(container, design, { interactive = true, autoRotate =
       if (Math.abs(Math.log(reach / v.zoom)) < 0.004 || v.zoom >= stage.lens.maxZoom && reach >= v.zoom) reach = null;
       moving_ = true;
     }
-    if (interactive) { detail(); el.style.touchAction = v.zoom > 1.05 ? 'none' : 'pan-y'; }
+    if (interactive) { detail(); }
     if (Math.abs(velocity) > 0.001) { v.yaw += velocity * dt; velocity *= Math.exp(-dt * 4); moving_ = true; }
     if (autoRotate && !still() && !goal && now > spinPaused) { v.yaw += dt * 0.28; moving_ = true; }
     // at rest only the hands and balance move: half rate is enough
@@ -3219,12 +3277,13 @@ export function mountWatch(container, design, { interactive = true, autoRotate =
   };
 
   const listeners = [];
+  let dragMove = false; // true: dragging slides the watch instead of turning it
   const on = (target, type, fn, opts) => { target.addEventListener(type, fn, opts); listeners.push(() => target.removeEventListener(type, fn, opts)); };
   if (interactive) {
     el.tabIndex = 0;
     const touches = new Map();
     let pinch = 0, middle = null;
-    on(el, 'pointerdown', (e) => { touches.set(e.pointerId, [e.clientX, e.clientY, e.timeStamp, e.button === 2 || e.button === 1 || e.shiftKey]); el.setPointerCapture?.(e.pointerId); el.style.cursor = 'grabbing'; goal = null; reach = null; velocity = 0; });
+    on(el, 'pointerdown', (e) => { touches.set(e.pointerId, [e.clientX, e.clientY, e.timeStamp, e.button === 2 || e.button === 1 || e.shiftKey || dragMove]); el.setPointerCapture?.(e.pointerId); el.style.cursor = 'grabbing'; goal = null; reach = null; velocity = 0; });
     on(el, 'pointermove', (e) => {
       const p = touches.get(e.pointerId);
       if (!p) return;
@@ -3243,7 +3302,7 @@ export function mountWatch(container, design, { interactive = true, autoRotate =
         // the closer the lens, the finer the turn
         const k = 4 / Math.max(240, w) / Math.max(1, v.zoom) ** 0.6;
         v.yaw += dx * k;
-        v.pitch = clamp(v.pitch + dy * k, -1.4, 1.4);
+        v.pitch = clamp(v.pitch + dy * k, -1.55, 1.55);
         velocity = still() ? 0 : clamp((dx * k) / dt, -5, 5) * 0.6;
       }
       spinPaused = performance.now() + 4000; dirty = true;
@@ -3318,6 +3377,8 @@ export function mountWatch(container, design, { interactive = true, autoRotate =
     resetView() { setView(view); },
     /** 1 is the whole watch; the upper limit depends on the watch and the angle. */
     getZoom() { return disposed ? 1 : stage.view.zoom; },
+    /** 'move': a drag slides the watch; 'turn' (the default): a drag turns it. */
+    setDrag(mode) { dragMove = mode === 'move'; if (interactive) el.style.cursor = dragMove ? 'move' : 'grab'; },
     snapshot() {
       if (disposed) return '';
       if (lost) return fallbackUrl(current);

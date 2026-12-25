@@ -87,8 +87,8 @@ test('transcript “I want a gold dress watch”: gold is read as the look, said
   const on = sketch({ brief: 'make it rose gold', current: normalize(), state: {} });
   short(on);
   assert.equal(on.inPlace, true);
-  assert.equal(on.options[0].design.coating, 'pvd-gold');
-  assert.match(on.options[0].design.customWork, /PVD tone: rose gold/);
+  assert.equal(on.options[0].design.coating, 'pvd-rose'); // a real rose-tone coating, drawn in rose, with no note needed
+  assert.doesNotMatch(on.options[0].design.customWork, /PVD tone/);
   assert.equal(on.options[1].design.caseMaterial, 'gold-rose');
   assert.equal(on.options[1].tier.level, 3);
   assert.match(on.message, /I read “gold” as the colour, so the case is gold-coated steel; solid 18K gold is in Ideas/);
@@ -155,7 +155,7 @@ test('level: the budget also persists through the conversation history alone, an
   const history = [{ role: 'user', text: 'a diver under 1500 dollars' }, { role: 'assistant', text: 'Three directions.' }];
   const viaHistory = sketch({ brief: 'make it rose gold', current: normalize(PRESETS.dive.patch), history });
   assert.equal(viaHistory.budget.max, 1500);
-  assert.equal(viaHistory.options[0].design.coating, 'pvd-gold', 'a modest budget keeps gold as a coating');
+  assert.equal(viaHistory.options[0].design.coating, 'pvd-rose', 'a modest budget keeps gold as a coating');
   // A page that passes neither state nor history: the reader remembers on its own.
   const first = sketch({ brief: 'a field watch, no limit on budget' });
   assert.equal(first.budget.unlimited, true);

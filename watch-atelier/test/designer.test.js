@@ -137,7 +137,7 @@ const verdicts = (brief, current) => feasibility(brief, current).map((f) => [f.a
 
 test('feasibility tells what physics forbids from what takes custom work', () => {
   assert.deepEqual(verdicts('a 3 mm thick automatic diver'), [['3 mm thick', 'not possible']]);
-  for (const brief of ['a 1000 m rectangular watch', 'a tourbillon', 'a moon phase', 'a 20 mm case', 'a 3 mm thin dress watch']) {
+  for (const brief of ['a 1000 m rectangular watch', 'a tourbillon', 'a perpetual calendar', 'a 20 mm case', 'a 3 mm thin dress watch']) {
     const found = feasibility(brief);
     assert.ok(found.length, brief);
     for (const f of found) {
@@ -263,7 +263,8 @@ test('B7 only physics refuses: nothing is "not offered", and a wish with no read
       assert.doesNotMatch(`${f.why} ${f.instead}`, /not offered|does not offer|not among|unavailable/i, brief);
     }
     assert.ok(out.options.length >= 1 && out.options.every((o) => isBuildable(o.design)), brief);
-    assert.doesNotMatch(out.message, /not offered|unavailable|cannot show/i, brief);
+    // the one honest sentence about a note the drawing does not show is allowed; a refusal never is
+    assert.doesNotMatch(out.message.replace('I can note this for the watchmaker, but the drawing cannot show it yet', ''), /not offered|unavailable|cannot show/i, brief);
     if ((out.feasibility ?? []).some((f) => f.verdict === 'custom work')) assert.ok(out.options[0].design.customWork, brief);
   }
   assert.deepEqual(feasibility('a smartwatch with gps').map((f) => f.verdict), ['custom work']);

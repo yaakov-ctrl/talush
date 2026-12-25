@@ -2,6 +2,7 @@
 // Every patch passes engine.js untouched and uses only catalogue values (see test/inspiration.test.js).
 import { CALIBERS, CASE_MATERIALS, DEFAULT_DESIGN, GEMS, OPTIONS, BEZELS } from './catalog.js';
 import { normalize } from './engine.js';
+import { movementWords } from './guide.js';
 
 export const MOODS = {
   dress: 'Dress',
@@ -201,6 +202,15 @@ export const INSPIRATION = Object.freeze([
   item('red-room', 'avant-garde', 'The Red Room', 'A rectangle of black DLC steel around a lacquer-red dial: severe outside, theatrical within.', 'rectangle black red dramatic modern', {
     purpose: 'everyday', caseShape: 'rectangular', caliber: 'peseux-7001', caseMaterial: 'steel-316l', coating: 'dlc-black', caseDiameter: 32, lugLength: 'short', caseFinish: 'brushed', waterResistance: 50, crown: 'push-pull',
     dialColor: DIAL.burgundy, dialFinish: 'matte', markers: 'none', lume: 'none', dateWindow: false, handStyle: 'sword', handColor: 'white', strap: 'rubber', strapColor: BAND.wine, lugWidth: 19 }),
+  // ---------------------------------------------------------------- everything buyers ask for: the newer choices, shown at work
+  item('harvest-moon', 'dress', 'Harvest Moon', 'Fourteen-carat gold around a smoky green dial, with tonight’s moon rising at six.', 'moon-phase moon gold green gradient fume evening', {
+    purpose: 'dress', caliber: 'sellita-sw280-1', caseMaterial: 'gold-14k', caseDiameter: 38, caseFinish: 'polished', waterResistance: 30, crown: 'push-pull', crownStyle: 'onion', crystalShape: 'domed', caseback: 'display',
+    dialColor: DIAL.forest, dialFinish: 'gradient', markers: 'batons', markerColor: 'gilt', lume: 'none', dateWindow: false, handStyle: 'dauphine', handColor: 'gold', strap: 'suede', strapColor: BAND.green, lugWidth: 20,
+    accuracy: 'regulated', movementDecor: 'decorated' }),
+  item('tide-table', 'diver', 'Tide Table', 'Scratch-proof hardened steel, a faded aluminium ring and a dial that glows through its own cut-out numerals.', 'hardened steel sandwich aluminium silicone crown-guards tool', {
+    purpose: 'dive', caliber: 'miyota-9039', caseMaterial: 'steel-hardened', caseDiameter: 40, caseFinish: 'beadblast', waterResistance: 200, crown: 'screw-down', crownGuards: 'guards', crystal: 'sapphire', arCoating: 'inside',
+    bezel: 'dive', bezelColor: 'blue', bezelInsert: 'aluminium', dialColor: DIAL.navy, dialFinish: 'matte', dialLayout: 'sandwich', markers: 'arabic', lume: 'cream', dateWindow: false, handStyle: 'syringe', handColor: 'white',
+    strap: 'silicone', strapColor: BAND.stone, lugWidth: 20, strapBars: 'quick' }),
 ]);
 
 /** The complete design for an entry, keeping the client's own wrist and engraving from `base`. */
@@ -215,7 +225,7 @@ const INDEX = new Map(INSPIRATION.map((e) => {
   const d = e.patch;
   return [e, words([
     e.name, e.story, MOODS[e.mood], e.mood, ...e.tags,
-    OPTIONS.caseShape[d.caseShape], CASE_MATERIALS[d.caseMaterial].name, CALIBERS[d.caliber].type,
+    OPTIONS.caseShape[d.caseShape], CASE_MATERIALS[d.caseMaterial].name, CALIBERS[d.caliber].type, movementWords(d).plain,
     OPTIONS.dialFinish[d.dialFinish], nameOf(DIAL, d.dialColor), OPTIONS.strap[d.strap],
     d.bezel === 'smooth' ? '' : BEZELS[d.bezel].name, d.gem === 'none' ? '' : GEMS[d.gem].name,
   ].join(' '))];
