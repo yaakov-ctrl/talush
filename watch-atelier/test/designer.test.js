@@ -178,11 +178,13 @@ test('skeleton is a real openworked watch on a suitable movement, without a date
 
 test('each kind of request gets three distinct, buildable concepts', () => {
   for (const kind of ['dress', 'diver', 'art deco', 'field', 'pilot', 'chronograph', 'jewellery', 'minimal', 'vintage', 'avant-garde', 'skeleton']) {
-    const { options, message } = sketch({ brief: `a ${kind} watch` });
+    const { options, message, detail } = sketch({ brief: `a ${kind} watch` });
     assert.equal(options.length, 3, kind);
     assert.equal(new Set(options.map((o) => o.concept)).size, 3, kind);
     assert.ok(options.every((o) => isBuildable(o.design) && !o.adjusted.length), kind);
-    assert.match(message, /trade-off[\s\S]*\?$/, kind);
+    // the reply itself is three short sentences; the watchmaker's fuller reading is kept in `detail`
+    assert.ok(message.length < 330 && !/\n/.test(message), kind);
+    assert.match(detail, /trade-off/, kind);
   }
 });
 
@@ -242,11 +244,12 @@ test('B7 what had to move for a physical reason is said in the message, with the
   const out = sketch({ brief: 'make it a skeleton', current: dated });
   const date = out.options[0].changes.find((c) => c.field === 'dateWindow');
   assert.equal(date.asked, false);
-  assert.match(out.message, /What had to move with it, and why\. Date window: shown → none\./);
+  assert.match(out.detail, /What had to move with it, and why\. Date window: shown → none\./);
+  assert.match(out.message, /To make it work: Date window: shown → none\./);
   assert.ok(out.message.includes(date.why));
   // a quartz module is the one movement that cannot be openworked: said, with the reason
   const quartz = sketch({ brief: 'make it a skeleton', current: normalize({ caliber: 'miyota-2035', dateWindow: false }) });
-  assert.match(quartz.message, /quartz module[\s\S]*no gear train/);
+  assert.match(quartz.detail ?? quartz.message, /quartz module[\s\S]*no gear train/);
   assert.equal(quartz.options[0].design.dialFinish, 'skeleton');
 });
 
@@ -329,7 +332,7 @@ test('B the standing brief tells the model each rule', () => {
 test('B10/B11 a first brief in every style: three different ideas, in a watchmaker’s voice', () => {
   const openings = new Set();
   for (const kind of ['diver', 'dress', 'art deco', 'field', 'pilot', 'chronograph', 'jewellery', 'minimal', 'vintage', 'avant-garde', 'skeleton']) {
-    const { options, message, inPlace } = sketch({ brief: `a ${kind} watch` });
+    const { options, detail: message, inPlace } = sketch({ brief: `a ${kind} watch` });
     assert.equal(inPlace, undefined, kind);
     assert.equal(options.length, 3, kind);
     // three ideas differ in at least three of: shape, size, movement, dial construction, metal, strap

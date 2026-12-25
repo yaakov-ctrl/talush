@@ -401,7 +401,9 @@ export async function createApp({
     designing += 1;
     try {
       await save();
-      return await designer(prompt, current, turns(body.history), locks, images);
+      // The chat guide's memory (budget, wrist, build position): a small plain object or nothing.
+      const state = body.state && typeof body.state === 'object' && !Array.isArray(body.state) && JSON.stringify(body.state).length <= 4000 ? body.state : undefined;
+      return await designer(prompt, current, turns(body.history), locks, images, ...(state ? [state] : []));
     } catch (err) {
       console.error('AI design failed:', err.status ?? '', err.message);
       throw new MarketError(502, 'The designer could not complete this request');

@@ -1,0 +1,846 @@
+// The atelier's guide: what a watch roughly costs, which level and size suit the client, and the
+// component-by-component build. Everything here is computed from the catalogue and the engine, so the
+// offline reader and the Claude prompt say the same things. No model is involved.
+import { CALIBERS, CASE_MATERIALS, OPTIONS, LUG_WIDTHS, RANGES, GEMS, BEZELS } from './catalog.js';
+import { normalize, derive, autofix } from './engine.js';
+
+// ---------- notes for the watchmaker ----------
+// Decisions with no catalogue value (a strap lining, a movement grade, a PVD tone) live in customWork
+// as "Key: value" entries, so that they reach the watchmaker and the estimate can read them.
+const NOTE_LIMIT = 600;
+const entries = (custom) => String(custom ?? '').split('; ').map((s) => s.trim()).filter(Boolean);
+export const getNote = (design, key) => entries(design?.customWork).find((e) => e.startsWith(`${key}: `))?.slice(key.length + 2) ?? null;
+/** customWork with one "Key: value" entry set, replaced or (value null) removed. */
+export function setNote(custom, key, value) {
+  const rest = entries(custom).filter((e) => !e.startsWith(`${key}: `));
+  return [...rest, ...(value ? [`${key}: ${value}`] : [])].join('; ').slice(0, NOTE_LIMIT);
+}
+const NOTE_KEYS = /^(Movement grade|Markers|Hands|Buckle|Strap lining|Strap length|Strap|PVD tone|Case length|Dial|[A-Z][a-z ]+ colour): /;
+
+// ---------- a rough, transparent estimate ----------
+// US dollars for ONE watch made to order by an independent workshop. Every figure is a wide range on
+// purpose: this is an orientation for choosing a level, and watchmakers' real offers replace it.
+const METAL_PER_GRAM = { 'gold-yellow': [75, 140], 'gold-rose': [75, 140], 'gold-white': [80, 150], platinum: [45, 95] }; // worked metal, not the spot price
+const CASE_MAKING = {
+  'steel-316l': [200, 700], 'steel-904l': [300, 900], 'titanium-2': [300, 900], 'titanium-5': [350, 1100], bronze: [300, 900],
+  'gold-yellow': [1500, 4500], 'gold-rose': [1500, 4500], 'gold-white': [1500, 4500], platinum: [2500, 7000], ceramic: [1500, 5000], 'forged-carbon': [1200, 4000],
+};
+const DIAL = { matte: [80, 350], sunburst: [100, 400], lacquer: [150, 600], guilloche: [400, 3000], enamel: [800, 4500], meteorite: [300, 1500], mop: [150, 700], stone: [400, 2000], marquetry: [1200, 5000], skeleton: [1500, 9000] };
+const STRAP = { calf: [40, 220], alligator: [180, 650], cordovan: [120, 380], lizard: [120, 380], ostrich: [140, 420], suede: [40, 200], rubber: [40, 220], nato: [15, 70] };
+const STONE = { 'lab-diamond': [10, 35], diamond: [25, 90], sapphire: [12, 45], ruby: [12, 45] }; // one 1.3 mm stone, set
+const ENGRAVING = { bezel: [600, 3000], case: [1200, 5000], 'case-bezel': [1800, 7000], movement: [1500, 7000] };
+const FINISHING = { standard: [250, 700], fine: [600, 2000], haute: [2500, 10000] };
+// Handwork follows the finish level: cut by machine at standard, by hand at haute.
+const HANDWORK = { standard: [0.4, 0.5], fine: [1, 1], haute: [1.3, 1.6] };
+const GRADE = { decorated: [150, 500], chronometer: [400, 1200] };
+
+const sig2 = (n, up) => {
+  if (n <= 0) return 0;
+  const unit = 10 ** Math.max(0, Math.floor(Math.log10(n)) - 1);
+  return (up ? Math.ceil(n / unit) : Math.floor(n / unit)) * unit;
+};
+
+/**
+ * A rough price range for one watch: { low, high, currency: 'USD', drivers: [{ part, low, high, note }], excluded }.
+ * `drivers` is every cost line, dearest first. `excluded` names custom work no figure can cover.
+ */
+export function estimate(design) {
+  const d = normalize(design), x = derive(d), c = x.caliber, q = HANDWORK[d.quality];
+  const lines = [];
+  const add = (part, [low, high], note) => lines.push({ part, low: Math.round(low), high: Math.round(high), note });
+  const times = ([low, high], [a, b]) => [low * a, high * b];
+  const plus = (...ranges) => ranges.reduce(([a, b], [lo, hi]) => [a + lo, b + hi], [0, 0]);
+
+  // Case: the making, the metal itself when it is precious, the shape, the depth, the coating.
+  const perGram = METAL_PER_GRAM[d.caseMaterial];
+  let making = CASE_MAKING[d.caseMaterial];
+  if (d.caseShape !== 'round') making = times(making, [1.3, 1.7]);
+  if (d.waterResistance >= 200) making = plus(making, [100, 400]);
+  if (d.coating !== 'none') making = plus(making, [80, 350]);
+  add('Case', perGram ? plus(making, [x.caseWeight * perGram[0], x.caseWeight * perGram[1]]) : making,
+    perGram ? `about ${x.caseWeight} g of ${x.material.name}, plus the making` : `${x.material.name}${d.coating !== 'none' ? `, ${OPTIONS.coating[d.coating].toLowerCase()}` : ''}`);
+
+  const grade = getNote(d, 'Movement grade') ?? '';
+  const gradeCost = /chronometer/i.test(grade) ? GRADE.chronometer : /decorat/i.test(grade) ? GRADE.decorated : [0, 0];
+  add('Movement', plus(c.cost, gradeCost), `${c.name}, ${c.origin}${grade ? `, ${grade.split(',')[0].split('(')[0].trim()}` : ''}`);
+
+  const crafted = ['guilloche', 'skeleton'].includes(d.dialFinish);
+  const dialNote = getNote(d, 'Dial') ?? '';
+  let dial = crafted ? times(DIAL[d.dialFinish], /stamped|cnc/i.test(dialNote) ? HANDWORK.standard : /hand-turned/i.test(dialNote) ? HANDWORK.haute : q) : DIAL[d.dialFinish];
+  if (d.dialArt !== 'classic' && d.dialFinish === 'enamel') dial = plus(dial, [800, 4000]);
+  if (d.dialLayout === 'layered') dial = plus(dial, [150, 700]);
+  if (d.dialLayout === 'sector') dial = plus(dial, [50, 250]);
+  const printed = /print/i.test(getNote(d, 'Markers') ?? '');
+  if (d.markers !== 'none' && d.dialFinish !== 'skeleton') dial = plus(dial, printed ? [10, 60] : ['batons', 'dots'].includes(d.markers) ? [30, 200] : [60, 400]);
+  add('Dial', dial, `${OPTIONS.dialFinish[d.dialFinish]}${d.dialArt !== 'classic' ? `, ${OPTIONS.dialArt[d.dialArt]}` : ''}`);
+
+  const handNote = getNote(d, 'Hands') ?? '';
+  add('Hands', plus(/stamped|lacquer/i.test(handNote) ? [20, 90] : /hand-polished|flame/i.test(handNote) ? [150, 600] : [40, 250], d.handColor === 'blued' && !/lacquer/i.test(handNote) ? [40, 300] : [0, 0]), `${OPTIONS.handStyle[d.handStyle]}, ${OPTIONS.handColor[d.handColor]}`);
+
+  let glass = d.crystal === 'sapphire' ? plus([40, 220], { flat: [0, 0], domed: [30, 150], box: [80, 300] }[d.crystalShape]) : [10, 50];
+  if (d.arCoating === 'both') glass = plus(glass, [20, 100]);
+  if (d.caseback === 'display') glass = plus(glass, [30, 150]);
+  add('Crystal and back', glass, `${OPTIONS.crystal[d.crystal]}, ${OPTIONS.crystalShape[d.crystalShape].toLowerCase()}`);
+
+  const metalStrap = d.strap === 'bracelet' || d.strap === 'milanese';
+  let strap = metalStrap ? (d.strap === 'bracelet' ? [150, 700] : [80, 400]) : STRAP[d.strap];
+  if (metalStrap && perGram) { const g = Math.round(9.5 * x.material.density); strap = plus([800, 3000], [g * perGram[0], g * perGram[1]]); }
+  if (/deployant|folding/i.test(getNote(d, 'Buckle') ?? '')) strap = plus(strap, perGram ? [600, 2500] : [60, 300]);
+  if (getNote(d, 'Strap lining')) strap = plus(strap, [20, 120]);
+  if (getNote(d, 'Strap length')) strap = plus(strap, [20, 100]);
+  add('Strap', strap, `${OPTIONS.strap[d.strap]}${metalStrap && perGram ? ` in ${x.material.name}` : ''}`);
+
+  const stones = x.gemCount + x.dialStones;
+  if (d.gem !== 'none' && stones) {
+    const scale = (d.gemSize / 1.3) ** 2 * (d.gemSetting === 'baguette' ? 4 : 1);
+    add('Stones', [stones * STONE[d.gem][0] * scale, stones * STONE[d.gem][1] * scale], `${stones} × ${GEMS[d.gem].name.toLowerCase()}, set by hand`);
+  }
+  if (d.crownStyle === 'cabochon') add('Crown', [50, 300], 'cabochon-set');
+  if (d.engravingMotif !== 'none') add('Engraving', times(ENGRAVING[d.engravingOn], q), `${OPTIONS.engravingMotif[d.engravingMotif]} on the ${OPTIONS.engravingOn[d.engravingOn].toLowerCase()}, ${d.quality === 'standard' ? 'cut by machine' : d.quality === 'haute' ? 'cut by hand' : 'machine-cut and finished by hand'}`);
+  if (d.engraving) add('Engraved text', [30, 150], 'on the back');
+  add('Finishing and assembly', FINISHING[d.quality], `${OPTIONS.quality[d.quality].toLowerCase()} level: assembly, regulation, testing and the hand-finishing hours`);
+
+  const excluded = entries(d.customWork).filter((e) => !NOTE_KEYS.test(e));
+  const drivers = lines.sort((a, b) => b.high - a.high);
+  return { low: sig2(lines.reduce((s, l) => s + l.low, 0), false), high: sig2(lines.reduce((s, l) => s + l.high, 0), true), currency: 'USD', drivers, excluded };
+}
+
+// Rough conversion, only so that a budget in another currency can be compared; the ranges are far wider than any rate moves.
+const USD_PER = { USD: 1, EUR: 1.1, GBP: 1.3, CHF: 1.15, ILS: 0.28 };
+const SYMBOL = { USD: '$', EUR: '€', GBP: '£', CHF: 'CHF ', ILS: '₪' };
+export const money = (n, currency = 'USD') => `${n < 0 ? '−' : ''}${SYMBOL[currency] ?? '$'}${Math.abs(Math.round(n)).toLocaleString('en-US')}`;
+/** The estimate as { low, high, currency } in the client's currency. */
+export function priced(est, currency = 'USD') {
+  const rate = USD_PER[currency] ?? 1;
+  return { low: sig2(est.low / rate, false), high: sig2(est.high / rate, true), currency: USD_PER[currency] ? currency : 'USD' };
+}
+export const rangeText = (est, currency) => { const p = priced(est, currency); return `${money(p.low, p.currency)} to ${money(p.high, p.currency)}`; };
+/** { low, high, currency }: what a choice adds to (or takes off) the estimate. */
+export function deltaOf(before, after, currency = 'USD') {
+  const rate = USD_PER[currency] ?? 1;
+  const [a, b] = [(after.low - before.low) / rate, (after.high - before.high) / rate].sort((m, n) => m - n);
+  const r = (n) => Math.sign(n) * sig2(Math.abs(n), false);
+  return { low: r(a), high: r(b), currency: USD_PER[currency] ? currency : 'USD' };
+}
+/** "about +$300 to +$600": the price impact of a choice, in words. */
+export function deltaText({ low, high, currency }) {
+  if (Math.abs(low) < 20 && Math.abs(high) < 20) return 'no real change in price';
+  const s = (n) => `${n > 0 ? '+' : ''}${money(n, currency)}`;
+  return low === high ? `about ${s(low)}` : `about ${s(low)} to ${s(high)}`;
+}
+const driversText = (est, n = 3) => est.drivers.slice(0, n).map((l) => `${l.part.toLowerCase()} (${l.note})`).join(', ');
+/** One honest sentence: the range, that it is an estimate, and what drives it. */
+export const estimateLine = (design, currency) => {
+  const est = estimate(design);
+  return `Rough estimate: ${rangeText(est, currency)} for one piece. This is an orientation only: the offers watchmakers send you replace it. What drives it most: ${driversText(est)}.${est.excluded.length ? ' The custom work in your notes is priced by the watchmaker and is not in this figure.' : ''}`;
+};
+
+// ---------- budget: what the client says about money ----------
+const CURRENCY = [['USD', /\$|usd|dollars?|bucks/], ['EUR', /€|eur(os?)?\b/], ['GBP', /£|gbp|pounds?|quid/], ['CHF', /chf|francs?/], ['ILS', /₪|\bnis\b|\bils\b|shekels?|sheqels?/]];
+const currencyOf = (t) => CURRENCY.find(([, re]) => re.test(t ?? ''))?.[0] ?? null;
+const AMOUNT = /([$€£₪]\s*)?(\d{1,3}(?:,\d{3})+|\d+(?:\.\d+)?)\s*(k\b|thousand\b|grand\b|million\b)?\s*(usd\b|dollars?\b|bucks\b|eur(?:os?)?\b|gbp\b|pounds?\b|quid\b|chf\b|francs?\b|nis\b|ils\b|shekels?\b|sheqels?\b|[$€£₪])?/g;
+const NOT_MONEY = /^\s*(mm\b|millim|cm\b|m\b|met(er|re)s?\b|atm\b|bar\b|ft\b|feet\b|g\b|grams?\b|h\b|hours?\b|jewels?\b|%|["”″]|in\b|inch|o.?clock|years?\b|s\b|x\b|×|by \d|(solid |yellow |rose |white |red |pink )?(gold|karat|carat|kt\b|ct\b))/;
+const MAX_CUE = /(under|below|less than|no more than|not more than|up to|at most|max(imum)?( of)?|within|not over|cap(ped)? at|not (go|going) (over|above)|spend more than|keep it (under|below|to))\s*$/;
+const MIN_CUE = /(over|above|more than|at least|upwards of|minimum( of)?|starting (at|from))\s*$/;
+const ABOUT_CUE = /(around|about|roughly|approx(imately)?|circa|~|budget( is| of|:| at)?|spend|to spend|have|afford|price( is| of)?|for|cost(ing)?)\s*$/;
+
+const LEVEL_WORDS = [
+  [3, /\b(high[ -]end|top[ -](tier|level|end|quality|grade)|top of the line|premium|no (budget )?limit|unlimited( budget)?|money (is )?no object|price (is )?no object|spare no expense|no expense spared|the (very )?(best|finest)|heirloom|haute|investment piece|luxury (level|version|tier))\b/],
+  [1, /\b(affordable|cheap(?!er)|inexpensive|entry[ -]?level|on a budget|budget[ -]friendly|(tight|low|small|modest|limited) budget|low[ -]cost|economical|essential (level|version|tier)|as cheap as|cheapest|lowest (level|price|cost))\b/],
+  [2, /\b(mid\b|mid[ -]?(range|level|tier|priced|market)|middle (level|tier|range|ground|one)|moderate(ly)?|reasonabl[ey]|signature (level|version|tier)|not (so|too|that|very|as|overly|crazy) (expensive|pricey|costly|dear)|(don[’']?t|do not) want (it |something |anything |to pay |to spend )?(so |too |that |very )?(expensive|pricey|much)|nothing (too|so) expensive)\b/],
+];
+const UNLIMITED = /\b(no (budget )?limit|unlimited( budget)?|money (is )?no object|price (is )?no object|spare no expense|no expense spared)\b/;
+export const DIRECTION = {
+  up: /\b(more (premium|luxurious|expensive|upmarket|high[ -]end|special|refined)|upgrade( it)?|step (it )?up|level up|(a|one|the next) (level|tier|step) (up|higher|above)|higher (level|tier|grade|end)|go up( a level)?|make it (finer|fancier|nicer)|better (finish|finishing|quality|materials))\b/,
+  down: /\b(cheaper|less (expensive|costly|pricey|money)|more affordable|lower (the )?(price|cost|level|tier|budget)|bring (the )?(price|cost) down|reduce (the )?(price|cost)|save (some )?money|cut (the )?costs?|(a|one|the next) (level|tier|step) (down|lower|below)|too (expensive|pricey|costly|much money|much for me)|can(no|[’'])?t afford|downgrade|budget version|for less|go down( a level)?)\b/,
+};
+export const ASKS_LEVELS = /\b((three|3|two|different|various|all( the)?|several|each|every|the|other|my) (levels|tiers|price points|price levels|budgets|grades)|(levels|tiers|price points)\b[^.]{0,40}\b(same|this|that|my) (watch|look|design|one)|at (each|every|different|three|3) (level|price|budget)s?|good,? better,? best|show me (the )?(levels|tiers)|what (are|would be) (the|my) (levels|tiers)|in (three|different) (levels|tiers|budgets))\b/;
+export const SOLID_GOLD = /\b(18 ?k(t|arat)?\b|18 ?ct\b|14 ?k(t)?\b|22 ?k\b|karat|carat gold|solid (\w+ )?gold|real gold|massive gold|full gold|gold all the way)/;
+export const ASKS_COST = /\b(price|priced|cost|costs|how much|estimate|expensive|afford|budget)\b/;
+
+export function mergeBudget(old, now) {
+  if (!now) return old ?? null;
+  const out = { ...(old ?? {}), ...Object.fromEntries(Object.entries(now).filter(([, v]) => v != null)) };
+  // A new ceiling replaces an old range; "no limit" lifts the ceiling.
+  if (now.max != null && now.min == null) delete out.min;
+  if (now.max != null && now.about == null) delete out.about;
+  if (now.max != null) { out.unlimited = false; if (now.level == null) delete out.level; }
+  if (now.unlimited) { delete out.max; delete out.min; delete out.about; }
+  if (now.level != null && now.max == null && !now.unlimited) { delete out.max; delete out.min; delete out.about; out.unlimited = false; }
+  return out;
+}
+/** Words for a budget, for the client to recognise: "under $1,500", "the Essential level". */
+export function budgetText(b) {
+  if (!b) return '';
+  const c = b.currency ?? 'USD';
+  if (b.unlimited) return 'no fixed limit';
+  if (b.about != null) return `around ${money(b.about, c)}`;
+  if (b.min != null && b.max != null) return `${money(b.min, c)} to ${money(b.max, c)}`;
+  if (b.max != null) return `under ${money(b.max, c)}`;
+  if (b.min != null) return `from ${money(b.min, c)}`;
+  return b.level ? `the ${LEVELS[b.level].label} level` : '';
+}
+
+/**
+ * What these words say about money, or null: { min, max, about, currency, level, unlimited }.
+ * Amounts in any common currency ("under 2,000", "around $5k", "5-10k", "₪8,000"), and words for a level.
+ */
+export function readBudget(text) {
+  const words = String(text ?? '').toLowerCase();
+  const all = [];
+  const moneyTalk = /budget|spend|price|cost|afford|pay/.test(words);
+  for (const m of words.matchAll(AMOUNT)) {
+    const [whole, sym, digits, mult, unit] = m;
+    const after = words.slice(m.index + whole.length), before = words.slice(0, m.index).replace(/\s*\b(of|is|at|a|an|the|us)?\s*$/, '').replace(/[:=]\s*$/, '');
+    let n = Number(digits.replace(/,/g, ''));
+    if (!Number.isFinite(n)) continue;
+    // "18k gold" is a carat, not a sum.
+    if (mult === 'k' && !sym && !unit && /^\s*(solid |yellow |rose |white |red |pink )?(gold|karat|carat|kt\b|ct\b)/.test(after)) continue;
+    if (mult) n *= mult === 'million' ? 1e6 : 1e3;
+    const marked = Boolean(sym || unit || mult);
+    const unitless = marked || !NOT_MONEY.test(after);
+    const cue = MAX_CUE.test(before) ? 'max' : MIN_CUE.test(before) ? 'min' : ABOUT_CUE.test(before) ? 'about' : null;
+    all.push({ n, cue, currency: currencyOf(`${sym ?? ''} ${unit ?? ''}`), mult, index: m.index, end: m.index + whole.trimEnd().length, marked,
+      sure: marked || (unitless && cue === 'max' && n >= 200) || (unitless && Boolean(cue) && moneyTalk && n >= 200) });
+  }
+  const at = all.findLastIndex((c) => c.sure), last = all[at];
+  // "5-10k", "between 3,000 and 5,000": the figure just before, joined by a dash or a word, opens a range.
+  const prev = last && all[at - 1] && /^\s*(-|–|—|to|and|or)\s*$/.test(words.slice(all[at - 1].end, last.index)) ? all[at - 1] : null;
+  let out = null;
+  if (last) {
+    const currency = last.currency ?? prev?.currency ?? currencyOf(words);
+    if (prev) {
+      const lowN = !prev.mult && last.mult && prev.n * 1000 < last.n ? prev.n * 1000 : prev.n;
+      out = { min: Math.min(lowN, last.n), max: Math.max(lowN, last.n), currency };
+    } else if (last.cue === 'max') out = { max: last.n, currency };
+    else if (last.cue === 'min') out = { min: last.n, currency };
+    else out = { about: last.n, min: Math.round(last.n * 0.75), max: Math.round(last.n * 1.15), currency };
+  }
+  const level = !DIRECTION.up.test(words) && !DIRECTION.down.test(words) ? LEVEL_WORDS.find(([, re]) => re.test(words))?.[0] : null;
+  if (UNLIMITED.test(words)) out = { unlimited: true, level: 3 };
+  else if (level && !out) out = { level };
+  if (out && !out.currency) delete out.currency;
+  return out;
+}
+
+// ---------- levels: the same look, made three ways ----------
+export const LEVELS = [null, { level: 1, label: 'Essential', line: 'the look, made soundly and simply' }, { level: 2, label: 'Signature', line: 'the look, on a better movement with fine hand finishing' }, { level: 3, label: 'Heirloom', line: 'the look in its noblest materials, finished by hand' }];
+const EXOTIC = ['alligator', 'lizard', 'ostrich', 'cordovan'];
+const plain = (c) => c.complications.every((k) => k === 'date');
+const LADDER = { 1: ['tmi-nh35a', 'miyota-8215', 'seagull-st2130'], 2: ['sellita-sw200-1', 'miyota-9015'], 3: ['sellita-sw300-1', 'ljp-g100'] };
+const an = (word) => (/^[aeio]/.test(word) ? 'an' : 'a');
+
+/** The colour the case shows, whatever it is made of. */
+export function hueOf(design) {
+  const d = normalize(design);
+  if (d.coating === 'dlc-black') return 'black';
+  if (d.coating === 'pvd-gold') return /rose/i.test(getNote(d, 'PVD tone') ?? '') ? 'rose' : 'yellow';
+  return { 'gold-yellow': 'yellow', 'gold-rose': 'rose', 'gold-white': 'white', platinum: 'white', bronze: 'bronze', ceramic: 'black', 'forged-carbon': 'carbon' }[d.caseMaterial] ?? (/titanium/.test(d.caseMaterial) ? 'titanium' : 'steel');
+}
+/** A gold-coloured case that is not solid gold: gold-tone PVD on steel, the tone noted for the watchmaker. */
+export const goldLook = (hue, custom = '') => ({ caseMaterial: 'steel-316l', coating: 'pvd-gold', customWork: setNote(custom, 'PVD tone', hue === 'rose' ? 'rose gold (the drawing shows the yellow gold tone)' : null) });
+
+function caseAt(d, level) {
+  const hue = hueOf(d);
+  if (hue === 'yellow' || hue === 'rose') return level === 3 ? { caseMaterial: `gold-${hue}`, coating: 'none', customWork: setNote(d.customWork, 'PVD tone', null) } : goldLook(hue, d.customWork);
+  if (hue === 'white') return { caseMaterial: level === 3 ? d.caseMaterial : level === 2 ? 'steel-904l' : 'steel-316l', coating: 'none' };
+  if (hue === 'steel') return { caseMaterial: level === 1 ? 'steel-316l' : level === 3 && d.purpose === 'dress' ? 'gold-white' : level === 3 ? 'steel-904l' : d.caseMaterial };
+  if (hue === 'titanium') return { caseMaterial: level === 1 ? 'titanium-2' : 'titanium-5' };
+  if (hue === 'black' && !(d.caseMaterial === 'ceramic' && level === 3)) return { caseMaterial: level === 1 ? 'steel-316l' : 'titanium-5', coating: 'dlc-black' };
+  return {}; // bronze and forged carbon are their own look
+}
+
+function movementAt(d, level) {
+  const c = CALIBERS[d.caliber];
+  if (c.type !== 'automatic' || !plain(c)) return d.caliber; // a complication, a hand-wound or a quartz calibre is part of the watch: it stays
+  const skeleton = d.dialFinish === 'skeleton';
+  const list = skeleton ? (level === 3 ? ['ljp-g100', 'sellita-sw300-1'] : ['sellita-sw200-1']) : level === 3 && d.waterResistance > 50 ? [...LADDER[3]].reverse() : LADDER[level];
+  return list.find((id) => (!d.dateWindow || CALIBERS[id].datePos) && derive({ ...d, caliber: id }).minCaseD <= d.caseDiameter) ?? d.caliber;
+}
+
+/**
+ * The same watch to the eye at level 1 (Essential), 2 (Signature) or 3 (Heirloom): case colour, dial, hands,
+ * markers and strap look are kept; what drives the cost changes. Returns a buildable design.
+ */
+export function atLevel(design, level) {
+  const d = normalize(design);
+  const next = { ...d, ...caseAt(d, level), quality: ['standard', 'fine', 'haute'][level - 1] };
+  next.caliber = movementAt({ ...d, ...next }, level);
+  next.crystal = level === 1 && d.waterResistance <= 100 && d.crystal !== 'acrylic' ? 'mineral' : d.crystal === 'mineral' ? 'sapphire' : d.crystal;
+  next.arCoating = ['none', 'inside', 'both'][level - 1];
+  // An exotic leather becomes calf embossed with its grain at the first level, and comes back above it.
+  const embossed = getNote(next, 'Strap')?.match(/embossed with an? (\w+) grain/)?.[1];
+  if (level === 1 && EXOTIC.includes(d.strap) && d.strap !== 'cordovan') Object.assign(next, { strap: 'calf', customWork: setNote(next.customWork, 'Strap', `calf embossed with ${an(d.strap)} ${d.strap} grain`) });
+  else if (level > 1 && d.strap === 'calf' && embossed && OPTIONS.strap[embossed]) Object.assign(next, { strap: embossed, customWork: setNote(next.customWork, 'Strap', null) });
+  if (d.gem === 'diamond' && level < 3) next.gem = 'lab-diamond';
+  if (d.gem === 'lab-diamond' && level === 3) next.gem = 'diamond';
+  if (d.dialFinish === 'enamel' && d.dialArt === 'classic' && level === 1) next.dialFinish = 'lacquer';
+  if (d.dialFinish === 'lacquer' && level === 3 && !d.dateWindow) next.dialFinish = 'enamel';
+  const fixed = autofix(next);
+  // The look is the client's: a level never changes the size or shape to make itself fit.
+  return fixed.design.caseDiameter === d.caseDiameter && fixed.design.caseShape === d.caseShape ? fixed.design : autofix({ ...next, caliber: d.caliber }).design;
+}
+
+/** Which level a design sits at now. */
+export function levelOf(design) {
+  const d = normalize(design);
+  if (CASE_MATERIALS[d.caseMaterial].precious || d.quality === 'haute') return 3;
+  return d.quality === 'standard' ? 1 : 2;
+}
+const middle = (est) => Math.sqrt(est.low * est.high);
+/** The highest level of this look whose likely price sits inside the budget; 1 when none does. */
+export function levelFor(design, budget) {
+  if (!budget) return 2;
+  if (budget.unlimited) return 3;
+  if (budget.max == null) return budget.level ?? (budget.min != null ? 3 : 2);
+  const max = budget.max * (USD_PER[budget.currency] ?? 1);
+  return [3, 2, 1].find((l) => middle(estimate(atLevel(design, l))) <= max) ?? 1;
+}
+/** 'inside' | 'tight' | 'over' | 'far over': where an estimate sits against the most the client wants to spend; null with no ceiling. */
+export function against(est, budget) {
+  if (!budget || budget.max == null) return null;
+  const max = budget.max * (USD_PER[budget.currency] ?? 1);
+  return est.low > max * 1.5 ? 'far over' : est.low > max ? 'over' : middle(est) > max ? 'tight' : 'inside';
+}
+
+export const sameDesign = (a, b) => JSON.stringify(normalize(a)) === JSON.stringify(normalize(b));
+const low = (t) => `${t.charAt(0).toLowerCase()}${t.slice(1)}`;
+const cap = (t) => `${t.charAt(0).toUpperCase()}${t.slice(1)}`;
+export const caseName = (d) => (d.coating === 'pvd-gold' ? `${hueOf(d) === 'rose' ? 'rose-gold' : 'gold'}-tone PVD on ${CASE_MATERIALS[d.caseMaterial].name}` : d.coating === 'dlc-black' ? `black DLC on ${CASE_MATERIALS[d.caseMaterial].name}` : CASE_MATERIALS[d.caseMaterial].name);
+
+/** What differs between two versions of the same look, and what each difference buys. */
+export function differences(from, to) {
+  const a = normalize(from), b = normalize(to), xa = derive(a), xb = derive(b), out = [];
+  if (a.caseMaterial !== b.caseMaterial || a.coating !== b.coating) {
+    const solid = CASE_MATERIALS[b.caseMaterial].precious, was = CASE_MATERIALS[a.caseMaterial].precious;
+    out.push(`Case: ${caseName(b)} instead of ${caseName(a)}. ${solid && !was ? `The colour goes right through the metal, so it can be polished and refinished for generations and never wears through; hallmarked, with real metal value, and about ${xb.weight} g on the wrist instead of ${xa.weight} g.`
+      : was && !solid ? `The same colour to the eye at a fraction of the metal cost; ${b.coating !== 'none' ? 'the coating is a hard thin layer that can wear at sharp edges after years and cannot be re-polished like solid gold' : 'there is no precious metal in it'}; about ${xb.weight} g instead of ${xa.weight} g.`
+        : b.coating !== a.coating && b.coating !== 'none' ? 'The colour is a hard coating over the metal: durable, though it cannot be re-polished.'
+          : /904/.test(b.caseMaterial) ? 'A steel with more nickel and chromium: it resists corrosion better and takes a brighter polish; harder on the tools.'
+            : /titanium-5/.test(b.caseMaterial) ? 'The harder titanium alloy: it scratches less and can be polished, where Grade 2 stays matte.'
+              : `About ${xb.weight} g on the wrist instead of ${xa.weight} g.`}`);
+  }
+  if (a.caliber !== b.caliber) {
+    const ca = xa.caliber, cb = xb.caliber;
+    const facts = [cb.origin !== ca.origin && `made in ${cb.origin} rather than ${ca.origin}`, cb.vph && ca.vph && cb.vph !== ca.vph && `${cb.vph.toLocaleString('en-US')} beats an hour against ${ca.vph.toLocaleString('en-US')}, so the seconds hand ${cb.vph > ca.vph ? 'sweeps more smoothly' : 'steps a little more visibly'}`,
+      cb.reserve && ca.reserve && Math.abs(cb.reserve - ca.reserve) >= 5 && `${cb.reserve} hours of reserve against ${ca.reserve}`, xb.thickness !== xa.thickness && `the watch is ${xb.thickness} mm thick instead of ${xa.thickness} mm`].filter(Boolean);
+    out.push(`Movement: ${cb.name} instead of ${ca.name}${facts.length ? `: ${facts.join('; ')}` : ''}. ${cb.upkeep}`);
+  }
+  if (a.quality !== b.quality) out.push(`Finishing: ${low(OPTIONS.quality[b.quality])} instead of ${low(OPTIONS.quality[a.quality])}. ${{ standard: 'Clean machine finishing, checked and assembled by hand: nothing is wrong with it, it is simply fewer bench hours.', fine: 'Bevels, brushing and polish are finished by hand wherever they show: days of bench time rather than hours.', haute: 'Every surface, seen or unseen, is finished by hand (bevels, black polish, engraving cut with a graver rather than a machine): weeks of bench time, and the part of a watch that cannot be added later.' }[b.quality]}`);
+  if (a.crystal !== b.crystal) out.push(`Crystal: ${low(OPTIONS.crystal[b.crystal])} instead of ${low(OPTIONS.crystal[a.crystal])}. ${b.crystal === 'sapphire' ? 'Sapphire is very hard to scratch; it will look new in twenty years.' : 'It scratches sooner than sapphire and is cheap to replace when it does.'}`);
+  if (a.strap !== b.strap) out.push(`Strap: ${low(OPTIONS.strap[b.strap])}${getNote(b, 'Strap') ? ` (${getNote(b, 'Strap')})` : ''} instead of ${low(OPTIONS.strap[a.strap])}${getNote(a, 'Strap') ? ` (${getNote(a, 'Strap')})` : ''}. ${EXOTIC.includes(b.strap) ? 'The real skin: deeper scales, a longer life, and CITES papers where the law asks for them.' : 'The same look from a pace away, at a fraction of the price, and easy to replace.'}`);
+  if (a.gem !== b.gem) out.push(`Stones: ${low(GEMS[b.gem].name)} instead of ${low(GEMS[a.gem].name)}. ${b.gem === 'diamond' ? 'Identical to the eye and under a loupe; what you pay for is rarity and resale.' : 'The same stone in every optical and physical respect, grown rather than mined, at a fraction of the price.'}`);
+  if (a.dialFinish !== b.dialFinish) out.push(`Dial: ${low(OPTIONS.dialFinish[b.dialFinish])} instead of ${low(OPTIONS.dialFinish[a.dialFinish])}. ${b.dialFinish === 'enamel' ? 'Glass fired in a kiln: the colour has a depth lacquer cannot reach and never fades; failed firings are part of the price.' : 'The same colour and gloss; it lacks only the depth and permanence of fired enamel.'}`);
+  return out;
+}
+
+/** The levels of one look, lowest first: [{ level, label, design, estimate, why, story }]. `why` says what differs from the level below, and what it buys. */
+export function levels(design, currency) {
+  const made = [1, 2, 3].map((l) => atLevel(design, l));
+  return made.map((d, i) => {
+    const est = estimate(d), below = made[i - 1], { label, line } = LEVELS[i + 1];
+    const x = derive(d);
+    const why = below ? differences(below, d) : [
+      `Case: ${caseName(d)}, the same shape, size and colour as the levels above.`, `Movement: ${x.caliber.name}, made in ${x.caliber.origin}. ${x.caliber.upkeep}`,
+      `Finishing: ${low(OPTIONS.quality[d.quality])}. Clean machine finishing, checked and assembled by hand.`, `${OPTIONS.crystal[d.crystal]} crystal and ${low(OPTIONS.strap[d.strap])} strap${getNote(d, 'Strap') ? ` (${getNote(d, 'Strap')})` : ''}.`,
+    ];
+    return { level: i + 1, label, design: d, estimate: priced(est, currency), why: why.slice(0, 5), story: `${cap(line)}. Roughly ${rangeText(est, currency)}.` };
+  }).filter((t, i, all) => i === 0 || !sameDesign(t.design, all[i - 1].design));
+}
+
+// ---------- size and fit ----------
+const half = (n) => Math.round(n * 2) / 2;
+export const lugFor = (diameter) => LUG_WIDTHS.reduce((a, b) => (Math.abs(b - diameter / 2) < Math.abs(a - diameter / 2) ? b : a));
+/** A design at another width, with the strap width moved along when it would fall out of proportion. */
+export function resized(design, diameter) {
+  const d = normalize({ ...design, caseDiameter: diameter });
+  const ratio = d.lugWidth / d.caseDiameter;
+  return ratio > 0.62 || ratio < 0.43 ? { ...d, lugWidth: lugFor(d.caseDiameter) } : d;
+}
+const STYLE_SIZE = { dress: 37, dive: 41, field: 38, travel: 40, chrono: 40, everyday: 39 };
+const STYLE_SHIFT = { dress: -2, dive: 1, chrono: 1, travel: 1, field: 0, everyday: 0 };
+export const usualSize = (purpose) => STYLE_SIZE[purpose] ?? 39;
+
+/** { diameter, lugToLug, thickness, wristMin, wristMax }: the wrists (cm round) this watch suits, by rule of thumb. */
+export function fitOf(design) {
+  const d = normalize(design), x = derive(d);
+  const wristMin = Math.ceil((x.lugToLug / 3.1) * 2) / 2;
+  const wristMax = Math.max(wristMin, Math.floor((x.caseLength / (x.shape.ratio > 1 ? 2.6 : 2.05)) * 2) / 2);
+  return { diameter: d.caseDiameter, lugToLug: x.lugToLug, thickness: x.thickness, wristMin, wristMax };
+}
+/** The width that suits a wrist for this design: { diameter, largest, wristWidth }. Never below what the movement needs. */
+export function sizeFor(wristCm, design) {
+  const d = normalize({ ...design, wrist: wristCm }), x = derive(d);
+  const lugs = x.lugToLug - x.caseLength;
+  const largest = Math.floor(((x.wristWidth - lugs) / x.shape.ratio) * 2) / 2;
+  const ideal = (wristCm * 2.3 + (STYLE_SHIFT[d.purpose] ?? 0)) / x.shape.ratio - (d.caseShape === 'square' ? 3 : 0);
+  const diameter = Math.min(RANGES.caseDiameter[1], Math.max(x.minCaseD, RANGES.caseDiameter[0], half(Math.min(ideal, largest))));
+  return { diameter, largest, wristWidth: x.wristWidth };
+}
+/** One line on how a watch wears: on the wrist, under a cuff, and whether it looks larger or smaller than its figure. */
+export function wearLine(design, wristKnown = true) {
+  const d = normalize(design), x = derive(d);
+  const over = Math.round((x.lugToLug - x.wristWidth) * 10) / 10;
+  const wrist = !wristKnown ? '' : over > 0 ? `overhangs a ${d.wrist} cm wrist by ${over} mm, so the lugs stand off its edges`
+    : over > -6 ? `fills a ${d.wrist} cm wrist to its edges, a present, modern fit` : `sits well inside a ${d.wrist} cm wrist, a classic fit`;
+  const cuff = x.thickness <= 9.5 ? 'slides under a shirt cuff' : x.thickness <= 12.5 ? 'passes under most cuffs' : 'stands proud of a tight cuff';
+  const open = x.dialD / d.caseDiameter;
+  const eye = open > 0.86 ? '; the wide dial opening makes it look larger than its figure' : open < 0.76 ? '; the broad bezel makes it look smaller than its figure' : '';
+  return `${[wrist, cuff].filter(Boolean).join('; ')}${eye}`;
+}
+/** In plain words why lug to lug matters, for a known wrist. */
+export const lugRule = (wristCm) => `A ${wristCm} cm wrist is about ${Math.round(wristCm * 3.1 * 10) / 10} mm across the top, and a watch looks right when its length from lug tip to lug tip stays inside that: the lugs then rest on the wrist instead of hanging over its edges.`;
+export const MEASURE = 'wrap a strip of paper round your wrist where the watch will sit, mark where it meets, and measure the strip';
+
+/** The wrist the client names, in cm: "my wrist is 16.5 cm", "6.5 inch wrist", "a small wrist". Null when none. */
+export function readWrist(text) {
+  const words = String(text ?? '').toLowerCase();
+  if (!/wrist/.test(words)) return null;
+  const n = '(\\d{1,3}(?:[.,]\\d+)?)\\s*(cm\\b|centimet(?:re|er)s?|mm\\b|millimet(?:re|er)s?|in\\b|inch(?:es)?|["”″])';
+  const m = words.match(new RegExp(`wrist[^\\d]{0,30}${n}`)) ?? words.match(new RegExp(`${n}[^\\d.]{0,12}wrist`));
+  if (m) {
+    const v = Number(m[1].replace(',', '.')), u = m[2];
+    const cm = /^(in|["”″])/.test(u) ? v * 2.54 : /^m/.test(u) ? v / 10 : v;
+    return cm >= 10 && cm <= 27 ? { cm: half(cm), exact: true, said: m[0] } : null;
+  }
+  const bare = words.match(/wrist (is |of |measures |: ?)?(about |around )?(\d{2}(?:[.,]\d)?)\b(?!\s*(mm|k\b|\$))/);
+  if (bare) { const v = Number(bare[3].replace(',', '.')); if (v >= 11 && v <= 26) return { cm: half(v), exact: true, said: bare[0] }; }
+  const small = words.match(/\b(small|slim|slender|thin|narrow|tiny|skinny)\b[^.]{0,12}wrists?/), big = words.match(/\b(big|large|thick|wide|broad)\b[^.]{0,12}wrists?/);
+  if (small) return { cm: 15.5, exact: false, said: small[0] };
+  if (big) return { cm: 19, exact: false, said: big[0] };
+  return null;
+}
+export const ASKS_SIZES = /\b((three|3|two|different|various|a few|other|some|the|all the) sizes|show me (the )?sizes?|size (options|comparison|choices)|compare (the )?sizes|which size|what size (should|would|do|is (best|right))|in (three|different|a few) sizes|sizes? side by side)\b/;
+
+/** Up to three widths of the same design around a centre, each buildable: smaller, centre, larger. */
+export function sizes(design, centre) {
+  const d = normalize(design), min = Math.max(derive(d).minCaseD, RANGES.caseDiameter[0]), max = RANGES.caseDiameter[1];
+  const step = centre >= 34 ? 2 : 1.5;
+  const mid = Math.min(max - step, Math.max(min + step, half(centre)));
+  return [mid - step, mid, mid + step].filter((v) => v >= min && v <= max).map((v) => autofix(resized(d, v)).design).filter((v, i, all) => all.findIndex((o) => o.caseDiameter === v.caseDiameter) === i);
+}
+
+// ---------- movements by origin ----------
+export const ORIGINS = [['Switzerland', /\bswiss\b|switzerland/, 'Swiss'], ['Japan', /\bjapan(ese)?\b/, 'Japanese'], ['China', /\bchin(a|ese)\b/, 'Chinese'], ['Germany', /\bgerman(y)?\b|glash[uü]tte/, 'German']];
+/** The calibre of another origin (and optionally type) that keeps this watch's functions and fits its case; null when the catalogue has none. */
+export function calibreOf(design, { origin, type } = {}) {
+  const d = normalize(design), c = CALIBERS[d.caliber];
+  const kind = type ?? c.type;
+  const needs = c.complications.filter((k) => ['chrono', 'gmt'].includes(k));
+  const list = Object.entries(CALIBERS).filter(([id, o]) => id !== d.caliber && (!origin || o.origin === origin) && o.type === kind
+    && needs.every((k) => o.complications.includes(k)) && (!d.dateWindow || o.datePos) && (d.dialFinish !== 'skeleton' || o.type !== 'quartz')
+    && derive({ ...d, caliber: id }).minCaseD <= d.caseDiameter);
+  // Nearest in character first: the same sub-dials and functions, then the same height.
+  const far = (o) => (JSON.stringify(o.subdials) === JSON.stringify(c.subdials) ? 0 : 10) + (o.complications.includes('openheart') !== c.complications.includes('openheart') ? 10 : 0)
+    + (o.complications.includes('gmt') !== c.complications.includes('gmt') ? 10 : 0) + Math.abs(o.height - c.height);
+  return list.sort((a, b) => far(a[1]) - far(b[1]))[0]?.[0] ?? null;
+}
+export const GERMAN = 'No German calibre is sold as a loose movement to independent workshops today. A German-made watch at this scale takes a Swiss base, then decorated and regulated in Germany (a three-quarter plate, a swan-neck regulator, blued screws)';
+
+// ---------- the build: one component at a time ----------
+export const PART_LABEL = { case: 'Case', bezel: 'Bezel and stones', dial: 'Dial', markers: 'Hour markers', hands: 'Hands', crystal: 'Crystal', crown: 'Crown', strap: 'Strap', movement: 'Movement' };
+const note = (d, key, value) => ({ customWork: setNote(d.customWork, key, value) });
+
+function rawChoices(key, d, state) {
+  const x = derive(d), c = x.caliber, hue = hueOf(d);
+  const out = [];
+  const add = (label, patch, why) => out.push({ label, patch, note: why });
+  if (key === 'case') {
+    if (hue === 'yellow' || hue === 'rose') {
+      add(`${hue === 'rose' ? 'Rose-gold' : 'Gold'}-tone PVD on steel`, goldLook(hue, d.customWork), 'The colour of gold as a hard coating over steel: light, tough, and it cannot be re-polished if it wears at an edge.');
+      add(`Solid 18K ${hue} gold`, { caseMaterial: `gold-${hue}`, coating: 'none', customWork: setNote(d.customWork, 'PVD tone', null) }, 'Gold all the way through: heavier on the wrist, hallmarked, re-polishable for generations.');
+      add('Bronze', { caseMaterial: 'bronze', coating: 'none', customWork: setNote(d.customWork, 'PVD tone', null) }, 'A warm solid metal with no coating to wear; it darkens to its own patina, so it will not stay the colour of gold.');
+    } else if (hue === 'black') {
+      add('Black DLC on steel', { caseMaterial: 'steel-316l', coating: 'dlc-black' }, 'A very hard black coating over steel: the accessible way to a black watch.');
+      add('Black DLC on Grade 5 titanium', { caseMaterial: 'titanium-5', coating: 'dlc-black' }, 'The same black, about 40% lighter on the wrist.');
+      add('Black ceramic', { caseMaterial: 'ceramic', coating: 'none', caseFinish: 'polished' }, 'Black right through and almost impossible to scratch; it can shatter on a hard knock and needs a specialist maker.');
+    } else {
+      add('316L steel', { caseMaterial: 'steel-316l', coating: 'none' }, 'The standard of watchmaking: tough, easy to refinish, easy for any maker.');
+      add('904L steel', { caseMaterial: 'steel-904l', coating: 'none' }, 'More corrosion-resistant, with a slightly brighter polish; harder on the tools.');
+      add('Grade 5 titanium', { caseMaterial: 'titanium-5', coating: 'none' }, 'About 45% lighter and kind to the skin; a shade greyer than steel.');
+      add(d.caseMaterial === 'gold-white' ? '950 platinum' : '18K white gold', { caseMaterial: d.caseMaterial === 'gold-white' ? 'platinum' : 'gold-white', coating: 'none' }, 'The white metal look in precious metal: roughly twice the weight, hallmarked, and the largest single cost in the watch.');
+    }
+  }
+  if (key === 'bezel') {
+    if (d.gem !== 'none') {
+      add('Laboratory-grown diamonds', { gem: 'lab-diamond' }, 'The same stone in every optical and physical respect, grown rather than mined.');
+      add('Natural diamonds', { gem: 'diamond' }, 'Identical to the eye; you pay for rarity and resale.');
+      if (d.bezel === 'gemset') add(d.gemSetting === 'baguette' ? 'Brilliant-cut stones' : 'Baguette-cut stones', { gemSetting: d.gemSetting === 'baguette' ? 'bezel' : 'baguette' }, d.gemSetting === 'baguette' ? 'Round stones in a row: more sparkle, far less cutting work.' : 'Long step-cut stones set edge to edge: each is cut to its neighbour, so it is several times the work.');
+      add('No stones', { gem: 'none', ...(d.bezel === 'gemset' && { bezel: 'smooth' }) }, 'The metal alone; it changes the look, and removes the setter’s hours.');
+    } else if (!BEZELS[d.bezel].rotating && d.bezel !== 'tachymeter') {
+      for (const [id, why] of [['smooth', 'A plain polished ring: the least work, and the quietest frame for the dial.'], ['stepped', 'Two polished steps: a little more depth for a little more turning.'], ['coin', 'A fine milled edge, cut on the lathe.'], ['fluted', 'Deep flutes that catch the light: more machining and hand polishing.']]) add(BEZELS[id].name, { bezel: id }, `${why} It changes the outline a little.`);
+    } else {
+      add('Ceramic insert, black', { bezelColor: 'black' }, 'A ceramic scale ring: it does not fade or scratch.');
+      add('Engraved metal scale', { bezelColor: 'metal' }, 'The scale cut straight into the metal: a tool-watch look that picks up wear honestly.');
+      add('Ceramic insert, blue', { bezelColor: 'blue' }, 'The same ring in blue.');
+    }
+  }
+  if (key === 'dial') {
+    if (d.dialFinish === 'skeleton') {
+      add('Openworked by machine, finished by hand', { quality: 'fine' }, 'The bridges are cut by wire or laser, then bevelled by hand: the sensible way to a skeleton.');
+      add('Sawn and bevelled entirely by hand', { quality: 'haute' }, 'A piercing saw and files, every inner angle polished: weeks of work, and it shows under a loupe.');
+      add('Frosted bridges', { bridgeFinish: 'frosted' }, 'A matte, sparkling surface instead of a straight grain.');
+    } else if (d.dialFinish === 'guilloche') {
+      add('Guilloché, stamped or CNC-cut', note(d, 'Dial', 'guilloché pattern stamped or CNC-cut'), 'The same pattern made by machine: crisp and regular, at a fraction of the hours.');
+      add('Guilloché, hand-turned on a rose engine', note(d, 'Dial', 'guilloché hand-turned on a rose engine'), 'Cut line by line by a guillocheur: the light moves across it differently, and few workshops can do it.');
+      add('Lacquer in the same colour', { dialFinish: 'lacquer' }, 'A smooth, deep gloss instead of the cut pattern.');
+    } else {
+      add('Lacquer', { dialFinish: 'lacquer' }, 'Layers of lacquer polished flat: deep gloss in your colour.');
+      add('Grand feu enamel', { dialFinish: 'enamel', dialArt: 'classic', dateWindow: false }, 'Glass fired in a kiln: it never fades. No date window, because cutting one risks cracking it.');
+      add('Sunburst', { dialFinish: 'sunburst' }, 'A brushed metal dial under coloured lacquer: it flares as the wrist turns.');
+      add('Guilloché, engine-turned', { dialFinish: 'guilloche', dialArt: 'barleycorn' }, 'A cut pattern under your colour: more work, more life in the light.');
+    }
+  }
+  if (key === 'markers') {
+    if (d.markers !== 'none' && d.dialFinish !== 'skeleton') {
+      add('Printed', note(d, 'Markers', 'printed on the dial'), 'Pad-printed in lacquer: flat, crisp, and the least work.');
+      add('Applied', note(d, 'Markers', 'applied, each polished and riveted to the dial'), 'Separate polished pieces fixed through the dial: they catch the light and give the dial depth.');
+    }
+    if (d.lume === 'none') add('With lume', { lume: 'bgw9' }, 'Super-LumiNova on markers and hands, so the time reads in the dark.');
+    else add('No lume', { lume: 'none' }, 'A cleaner, dressier dial that cannot be read in the dark.');
+    if (d.markerColor !== 'gilt') add('Gilt markers', { markerColor: 'gilt' }, 'The markers in a gold tone; it changes the look a little.');
+  }
+  if (key === 'hands') {
+    add('Stamped and plated', note(d, 'Hands', 'stamped and plated'), 'Cut by a press and plated: perfectly sound, flat under a loupe.');
+    add('Diamond-cut and hand-polished', note(d, 'Hands', 'diamond-cut, bevelled and hand-polished'), 'Each hand cut with facets and polished: they flash as they turn.');
+    if (d.handColor === 'blued') {
+      add('Flame-blued steel', note(d, 'Hands', 'steel, flame-blued by hand, hand-polished'), 'Polished steel heated until it turns blue: the colour shifts from black to electric blue with the light.');
+      add('Blue lacquer', note(d, 'Hands', 'blue lacquered, stamped'), 'The colour of blued steel, painted: flat and even, without the play of light.');
+    }
+  }
+  if (key === 'crystal') {
+    add('Mineral glass', { crystal: 'mineral' }, 'Hardened glass: it scratches sooner and costs little to replace.');
+    add('Sapphire', { crystal: 'sapphire', crystalShape: d.crystalShape === 'box' ? 'flat' : d.crystalShape }, 'Very hard to scratch; the standard of fine watchmaking.');
+    add('Box sapphire', { crystal: 'sapphire', crystalShape: 'box' }, 'A tall vintage-profile sapphire: it bends the light at the edge and adds about a millimetre of height.');
+    add('Double anti-reflective coating', { arCoating: 'both' }, 'Coated inside and out: the crystal all but disappears; the outer coat can show fine marks in time.');
+  }
+  if (key === 'crown') {
+    add(d.crown === 'screw-down' ? 'Push-pull crown' : 'Screw-down crown', { crown: d.crown === 'screw-down' ? 'push-pull' : 'screw-down' }, d.crown === 'screw-down' ? 'Simpler to wind and set every day; sealed for rain and washing rather than swimming.' : 'It screws against a gasket: the safe choice near water, one more step when setting.');
+    add('Cabochon-set crown', { crownStyle: 'cabochon' }, 'A small polished stone set in the crown: a jeweller’s touch.');
+    add('Ribbed onion crown', { crownStyle: 'onion' }, 'Larger and easier to grip: a classical shape.');
+  }
+  if (key === 'strap') {
+    if (d.strap === 'bracelet' || d.strap === 'milanese') {
+      add('On alligator instead', { strap: 'alligator' }, 'Lighter and dressier than metal; not for water.');
+      add('On rubber instead', { strap: 'rubber' }, 'Light, waterproof and comfortable in heat.');
+    } else {
+      if (EXOTIC.includes(d.strap) && d.strap !== 'cordovan') add(`Calf embossed with ${an(d.strap)} ${d.strap} grain`, { strap: 'calf', customWork: setNote(d.customWork, 'Strap', `calf embossed with ${an(d.strap)} ${d.strap} grain`) }, 'The same look from a pace away; it wears like calf and is easy to replace.');
+      else add('Genuine alligator', { strap: 'alligator', customWork: setNote(d.customWork, 'Strap', null) }, 'The real skin, with deep scales and a long life; CITES papers apply.');
+      if (d.strap !== 'cordovan') add('Shell cordovan', { strap: 'cordovan', customWork: setNote(d.customWork, 'Strap', null) }, 'Dense, smooth horse leather that rolls rather than creases and lasts for decades.');
+    }
+    add('Folding deployant clasp', note(d, 'Buckle', 'folding deployant clasp'), 'The strap is never bent sharply, so it lasts longer, and the watch cannot fall while you fasten it. On a gold watch the clasp is gold too.');
+    if (state?.wrist) add(`Cut to your ${state.wrist} cm wrist`, note(d, 'Strap length', `cut for a ${state.wrist} cm wrist, buckle centred under the wrist`), 'Made to your length instead of a standard one, so the buckle sits centred and no long tail is left over.');
+    else add('Lined in rubberised calf', note(d, 'Strap lining', 'rubberised calf, sweat-resistant'), 'A lining that shrugs off sweat and water: the strap lasts years longer.');
+  }
+  if (key === 'movement') {
+    for (const [origin, , adjective] of ORIGINS) {
+      const id = origin !== c.origin && calibreOf(d, { origin });
+      if (id) add(`${CALIBERS[id].name} (${adjective})`, { caliber: id, customWork: setNote(d.customWork, 'Movement grade', null) }, `${CALIBERS[id].note}. ${CALIBERS[id].upkeep}`);
+    }
+    if (c.type !== 'quartz') {
+      add('Decorated, regulated in five positions', note(d, 'Movement grade', 'decorated (striped bridges, blued screws, perlage), regulated in five positions'), 'The same calibre in its better grade: nicer to see through the back and timed more closely.');
+      add('Chronometer-regulated', note(d, 'Movement grade', 'chronometer-regulated (to about −4/+6 seconds a day), decorated'), 'Timed to chronometer tolerances on the bench: the most accurate a mechanical watch gets, for many more hours of regulation.');
+    }
+  }
+  return out;
+}
+
+/**
+ * One step of the build: { key, label, step, of, current, choices: [{ label, patch, estimateDelta, note }], recommended, total }.
+ * Every choice is buildable and differs from the watch as it is; "Keep as is" is always a valid answer.
+ * `parts` is { keys, fields(key) } from the drawing's own part map.
+ */
+export function componentStep(design, key, state = {}, parts = {}) {
+  const d = normalize(design), before = estimate(d), currency = state.budget?.currency;
+  const fields = parts.fields?.(key) ?? [];
+  const seen = [];
+  const choices = rawChoices(key, d, state).flatMap((ch) => {
+    const wish = normalize({ ...d, ...ch.patch }), fixed = autofix(wish);
+    if (sameDesign(fixed.design, d) || Object.keys(ch.patch).some((k) => fixed.design[k] !== wish[k])) return [];
+    const id = JSON.stringify(fixed.design);
+    if (seen.includes(id)) return [];
+    seen.push(id);
+    // The patch is everything that moves, so that applying it alone gives a buildable watch.
+    const patch = Object.fromEntries(Object.keys(d).filter((k) => fixed.design[k] !== d[k]).map((k) => [k, fixed.design[k]]));
+    return [{ label: ch.label, patch, estimateDelta: deltaOf(before, estimate(fixed.design), currency), note: ch.note }];
+  }).slice(0, 4);
+  // The recommendation follows the budget: the choice that the client's level of this look would take.
+  let recommended = 'Keep as is';
+  if (state.budget) {
+    const target = atLevel(d, levelFor(d, state.budget));
+    const real = (ch) => Object.keys(ch.patch).filter((k) => k !== 'customWork' && (!fields.length || fields.includes(k)));
+    const want = choices.find((ch) => real(ch).length && real(ch).every((k) => target[k] === ch.patch[k]));
+    if (want) recommended = want.label;
+  }
+  const list = parts.keys ?? Object.keys(PART_LABEL);
+  return { key, label: PART_LABEL[key], step: list.indexOf(key) + 1, of: list.length, current: currentOf(key, d), choices, recommended, total: priced(before, currency) };
+}
+
+/** The component as it is now, in a few words. */
+export function currentOf(key, design) {
+  const d = normalize(design), x = derive(d);
+  const n = (k) => getNote(d, k);
+  return {
+    case: `${caseName(d)}, ${x.shape.name.toLowerCase()}, ${d.caseDiameter} mm wide and ${x.thickness} mm thick, ${low(OPTIONS.caseFinish[d.caseFinish])}, ${d.waterResistance} m`,
+    bezel: `${low(BEZELS[d.bezel].name)} bezel${d.gem !== 'none' ? `, ${x.gemCount + x.dialStones} × ${low(GEMS[d.gem].name)}` : ', no stones'}`,
+    dial: d.dialFinish === 'skeleton' ? `openworked movement, ${low(OPTIONS.bridgeColor[d.bridgeColor])} bridges, ${low(OPTIONS.bridgeFinish[d.bridgeFinish])}` : `${low(OPTIONS.dialFinish[d.dialFinish])}${d.dialArt !== 'classic' ? ` (${low(OPTIONS.dialArt[d.dialArt])})` : ''}${n('Dial') ? `, ${n('Dial')}` : ''}${d.dateWindow ? ', with a date window' : ''}`,
+    markers: `${low(OPTIONS.markers[d.markers])}${n('Markers') ? `, ${n('Markers')}` : ''}, ${d.lume === 'none' ? 'no lume' : OPTIONS.lume[d.lume]}`,
+    hands: `${low(OPTIONS.handStyle[d.handStyle])} hands, ${low(OPTIONS.handColor[d.handColor])}${n('Hands') ? ` (${n('Hands')})` : ''}`,
+    crystal: `${low(OPTIONS.crystal[d.crystal])}, ${low(OPTIONS.crystalShape[d.crystalShape])}, ${low(OPTIONS.arCoating[d.arCoating])}`,
+    crown: `${low(OPTIONS.crown[d.crown])}, ${low(OPTIONS.crownStyle[d.crownStyle])}, at ${d.crownPosition} o’clock`,
+    strap: `${low(OPTIONS.strap[d.strap])}${n('Strap') ? ` (${n('Strap')})` : ''}, ${d.lugWidth} mm wide${n('Buckle') ? `, ${n('Buckle')}` : ', pin buckle'}${n('Strap lining') ? `, lined in ${n('Strap lining')}` : ''}${n('Strap length') ? `, ${n('Strap length')}` : ''}`,
+    movement: `${x.caliber.name}, ${x.caliber.type === 'manual' ? 'hand-wound' : x.caliber.type}, made in ${x.caliber.origin}${n('Movement grade') ? `, ${n('Movement grade')}` : ', standard grade'}`,
+  }[key];
+}
+
+// What else belongs to each component, for the client to simply say.
+const ALSO = {
+  case: 'Also yours to decide here, just by saying it: the size (“make it 38”), the water resistance, the finish (brushed, polished, matte) and the case back.',
+  bezel: 'Say the word for a different bezel, or for stones on it or at the hours.', dial: 'Colour, a sector or multi-level layout, and the date window are yours to change by saying so.',
+  markers: 'Numerals of any kind (Roman, Arabic, Breguet, Hebrew) are a word away.', hands: 'Any hand shape or colour: just name it.',
+  crystal: 'A flat, domed or box profile is yours to choose.', crown: 'The crown can also sit at 4 or, on a hand-wound calibre, at 12.',
+  strap: 'Colour, stitching and width are yours to change by saying so.',
+  movement: 'Quartz, automatic or hand-wound is also your choice (“make it quartz”, “hand-wound”). For a German movement, say “German” and I explain how that is honestly done.',
+};
+
+/** The words for one build step. The first line is a fixed heading, so that the conversation itself records where the build stands. */
+export function stepText(step, state = {}) {
+  const lines = step.choices.map((ch, i) => `${i + 1}. ${ch.label}: ${ch.note} ${/^no real/.test(deltaText(ch.estimateDelta)) ? 'No real change in price' : `Price: ${deltaText(ch.estimateDelta)}`}.`);
+  const why = step.recommended === 'Keep as is'
+    ? (state.budget ? `For ${budgetText(state.budget)} I would keep it as it is.` : 'With no budget named I would keep it as it is: it is the sound middle choice.')
+    : `For ${budgetText(state.budget)} I would take “${step.recommended}”.`;
+  return [`Component ${step.step} of ${step.of}: ${step.label}.`, `Now: ${step.current}.`,
+    lines.length ? `The real choices, each keeping the look:\n${lines.join('\n')}` : 'There is no other sound way to make this part of your watch as it stands.',
+    `${why} ${ALSO[step.key]}`, `Running estimate for the whole watch: ${money(step.total.low, step.total.currency)} to ${money(step.total.high, step.total.currency)}, an orientation that watchmakers’ offers replace.`,
+    'Give me the number or name of a choice, say “keep” to leave it as it is, or “skip” to come back to it later.'].join('\n\n');
+}
+
+export const BUILD = {
+  start: /\b(what(’|')?s next|what next|what now|next step|break (it|this|the watch) down|(choose|pick|decide|go through|walk( me)? through) (the |each |every |all the )?(components?|parts|materials)|component by component|part by part|how (is|will|would) it (be )?(made|built)|decide how it is made|start the build|let(’|')?s build|the details now)/,
+  happy: /\b(i (really |do )?(like|love) (it|this|that)\b|love it\b|(it(’|')?s|that(’|')?s|this is|looks?) (perfect|great|beautiful|good|lovely|amazing|wonderful|exactly (it|right|what i wanted))|happy with (it|this|that|the (design|look|watch))|that(’|')?s (it|the one)\b|i(’|')?m happy\b)|^(perfect|great|beautiful|lovely)\b/,
+  keep: /^\s*(keep|keep (it|this|that)( as (it )?is)?|as (it )?is|leave it( as (it )?is)?|no change|fine as (it )?is|next|continue|go on|move on|carry on|ok(ay)?|yes|good|fine)[\s.!]*$/,
+  skip: /^\s*(skip( it| this| that)?|later|pass|not now|come back to (it|this)( later)?|i don(’|')?t know( yet)?|not sure)[\s.!]*$/,
+  stop: /\b(stop (the )?(build|walkthrough)|that(’|')?s enough|enough for now|back to the (look|design)|finish (the )?build|summary|sum(marise|marize)? (it )?up|where (do|does) (we|it|the build) stand)\b/,
+  heading: /Component (\d) of \d+: /,
+  summary: 'Where the build stands',
+};
+const PART_WORD = { case: /\bcase\b|\bmetal\b/, bezel: /\bbezel\b|\bstones\b/, dial: /\bdial\b/, markers: /\bmarkers?\b|\bnumerals?\b|\bindices\b/, hands: /\bhands\b/, crystal: /\bcrystal\b|\bglass\b/, crown: /\bcrown\b/, strap: /\bstrap\b|\bbracelet\b|\bbuckle\b/, movement: /\bmovement\b|\bcalib(re|er)\b|\bmechanism\b/ };
+/** "go to the strap", "now the movement", "the crystal": the component a client jumps to, or null. */
+export function jumpTo(text) {
+  const words = String(text ?? '').toLowerCase().trim();
+  const key = Object.keys(PART_WORD).find((k) => PART_WORD[k].test(words));
+  if (!key || words.split(/\s+/).length > 7) return null;
+  return /\b(go|jump|skip|move|back|on) to\b|^(now|next|then|and now|let(’|')?s do|do|start with|decide|choose)\b[^.]{0,8}\bthe\b|^(the )?[a-z]+( and stones)?[\s.!?]*$/.test(words) ? key : null;
+}
+/** The choice a client picked at a step, by number or by name; null when the words are not a pick. */
+export function pick(text, step) {
+  const words = String(text ?? '').toLowerCase().trim().replace(/[.!]+$/, '');
+  const n = words.match(/^(?:option |choice |number |no\.? ?|#)?([1-4])$/)?.[1] ?? { first: 1, second: 2, third: 3, fourth: 4 }[words.match(/^(?:the )?(first|second|third|fourth)( one| option| choice)?$/)?.[1]];
+  if (n) return step.choices[Number(n) - 1] ?? null;
+  return step.choices.find((ch) => ch.label.toLowerCase() === words) ?? step.choices.find((ch) => words.length > 4 && ch.label.toLowerCase().includes(words)) ?? null;
+}
+
+/** Every component, what it is now and whether it has been decided, with the running total: the last word before Finalise. */
+export function summary(design, state, keys = Object.keys(PART_LABEL)) {
+  const done = state.build?.done ?? {};
+  const row = (k) => `${PART_LABEL[k]}: ${currentOf(k, design)}.`;
+  const decided = keys.filter((k) => done[k] === 'decided' || done[k] === 'kept'), open = keys.filter((k) => !decided.includes(k));
+  return [`${BUILD.summary}.`, decided.length ? `Decided:\n${decided.map(row).join('\n')}` : 'Nothing has been decided component by component yet.',
+    open.length ? `Still open (they stay as drawn unless you say otherwise):\n${open.map(row).join('\n')}` : 'Every component has been decided.',
+    estimateLine(design, state.budget?.currency),
+    open.length ? `Say “${PART_LABEL[open[0]].toLowerCase()}” to take up the next open one, change anything by naming it, or press Finalise when it is right.` : 'Change anything by naming it, or press Finalise to send it to the watchmakers.'].join('\n\n');
+}
+
+// ---------- what is known about the client, carried from turn to turn ----------
+const blank = () => ({ budget: null, wrist: null, asked: { level: false, size: false, build: false }, build: { at: null, done: {} } });
+let memo = blank();
+const copy = (s) => ({ budget: s.budget && typeof s.budget === 'object' ? { ...s.budget } : null, wrist: Number(s.wrist) > 0 ? Number(s.wrist) : null, asked: { ...blank().asked, ...s.asked }, build: { at: Object.hasOwn(PART_LABEL, s.build?.at) ? s.build.at : null, done: { ...(s.build?.done ?? {}) } } });
+const clientSaid = (h) => (h && typeof h === 'object' ? (['me', 'client', 'user', 'you'].includes(h.who) || h.from === 'client' || h.role === 'user' ? String(h.text ?? h.content ?? '') : null) : String(h ?? ''));
+// Words that only the atelier's own invitations contain: finding one in the conversation means it was asked.
+export const INVITE = { level: 'at three levels', size: 'strip of paper', build: 'component by component' };
+
+/**
+ * What the conversation has established: { budget, wrist, asked, build }.
+ * Taken from `state` when the page passes back what the last reply gave it; otherwise rebuilt from the
+ * conversation itself; otherwise (the offline reader called with neither) from this page's own memory.
+ */
+export function recall({ state, history, fresh = false, keys = Object.keys(PART_LABEL) } = {}) {
+  if (state && typeof state === 'object') return copy(state);
+  if (!Array.isArray(history)) { if (fresh) memo = blank(); return copy(memo); }
+  const s = blank();
+  let leaving = null;
+  for (const h of history) {
+    const mine = clientSaid(h);
+    if (mine != null) {
+      s.budget = mergeBudget(s.budget, readBudget(mine));
+      const w = readWrist(mine); if (w) s.wrist = w.cm;
+      const said = mine.toLowerCase();
+      if (s.build.at) leaving = BUILD.skip.test(said) ? 'skipped' : BUILD.keep.test(said) ? 'kept' : jumpTo(said) || BUILD.stop.test(said) ? null : 'decided';
+      continue;
+    }
+    const text = String(h?.text ?? h?.content ?? '');
+    for (const k of Object.keys(INVITE)) if (text.includes(INVITE[k])) s.asked[k] = true;
+    const at = text.match(BUILD.heading);
+    if (at || text.includes(BUILD.summary)) {
+      if (s.build.at && leaving) s.build.done[s.build.at] = leaving;
+      s.build.at = at ? keys[Number(at[1]) - 1] ?? null : null;
+      leaving = null;
+    }
+  }
+  return s;
+}
+/** Remember for the next turn, for a page that passes nothing back. */
+export const remember = (state) => { memo = copy(state); };
+
+/** The fields a reply echoes so that a page can show and store them. */
+export function echo(state) {
+  const b = state.budget;
+  return {
+    // `amount` (one figure) or `low` and `high` (a range) are there for a page that only wants to print the budget.
+    ...(b && { budget: { min: b.min ?? null, max: b.max ?? null, currency: b.currency ?? 'USD', level: b.level ?? null, unlimited: Boolean(b.unlimited), text: budgetText(b),
+      ...(b.min != null && b.max != null ? { low: b.min, high: b.max } : (b.max ?? b.about ?? b.min) != null ? { amount: b.max ?? b.about ?? b.min } : {}) } }),
+    ...(state.wrist && { wrist: state.wrist }), state: copy(state),
+  };
+}
+
+// ---------- colour: any colour, by name, by hex, or by a nudge on the one already there ----------
+// The names the offline reader has always known keep their exact values.
+export const COLOURS = {
+  midnight: '#101a33', navy: '#1c3a63', blue: '#23508c', 'ice blue': '#a9c9da', emerald: '#0f4d3a', green: '#20452f', burgundy: '#5c1621', red: '#8c2027', salmon: '#d39a7c', champagne: '#d8c494', ivory: '#efe8d6', cream: '#efe8d6', white: '#f4f2ec', black: '#0d0e10', grey: '#6f7278', gray: '#6f7278', brown: '#4a2f20', turquoise: '#4fa9a5', purple: '#3d2a55',
+  'british racing green': '#0f3b2a', 'racing green': '#0f3b2a', 'forest green': '#1f4a2c', 'bottle green': '#12402f', olive: '#5a5d2c', khaki: '#8a8458', sage: '#8a9a7b', mint: '#a8d5ba', pistachio: '#a9c58a', teal: '#1f6f6b', petrol: '#0f4c5c',
+  'sky blue': '#7fb4dc', 'powder blue': '#b4cde0', 'baby blue': '#a9cbe8', 'royal blue': '#1f3fa0', cobalt: '#1d47a8', 'electric blue': '#1463d6', denim: '#3b5b7c', 'steel blue': '#4a6d8c', aqua: '#6fc6c0', cyan: '#3fb6c9',
+  'burnt orange': '#b5541c', orange: '#d06a1f', tangerine: '#e2812b', terracotta: '#b0583c', rust: '#8f3f1f', copper: '#b0683c', coral: '#e0705a', peach: '#f0b99a', apricot: '#eaa56b',
+  yellow: '#e3b83b', mustard: '#c1962f', lemon: '#ecd85a', gold: '#c9a24b', honey: '#c98f2e', sand: '#d6c19a', beige: '#d9cbb0', tan: '#b08b5e', taupe: '#8a7d6d', cognac: '#9a5b2e', caramel: '#a8703a', chocolate: '#3e2618', coffee: '#4f3524', tobacco: '#6b4a2b', mocha: '#6a4a3a',
+  pink: '#d98aa0', 'dusty pink': '#c99a9d', blush: '#e8c4c0', rose: '#c9788a', fuchsia: '#b5306f', magenta: '#a8246b', lavender: '#a99cc9', lilac: '#bfa9d6', violet: '#5b3a8c', plum: '#4f2340', aubergine: '#35182f', wine: '#5a1a28', oxblood: '#4a1216', maroon: '#571b22', crimson: '#a3182c', scarlet: '#c22a1f', cherry: '#9c1c2b',
+  anthracite: '#2f3136', charcoal: '#33363b', slate: '#4a5560', graphite: '#3c3f44', silver: '#c8cacd', pearl: '#e6e2d8', 'off-white': '#efece3', eggshell: '#ece6d4', snow: '#f7f6f2', jet: '#0a0a0c',
+};
+const NAMES = Object.keys(COLOURS).sort((a, b) => b.length - a.length);
+const rgb = (hex) => hex.slice(1).match(/../g).map((h) => parseInt(h, 16));
+const toHex = (c) => `#${c.map((v) => Math.max(0, Math.min(255, Math.round(v))).toString(16).padStart(2, '0')).join('')}`;
+export const isHex = (v) => /^#[0-9a-f]{6}$/i.test(String(v));
+function toHsl(hex) {
+  const [r, g, b] = rgb(hex).map((v) => v / 255), max = Math.max(r, g, b), min = Math.min(r, g, b), l = (max + min) / 2, d = max - min;
+  if (!d) return [0, 0, l];
+  const s = d / (1 - Math.abs(2 * l - 1));
+  const h = max === r ? ((g - b) / d) % 6 : max === g ? (b - r) / d + 2 : (r - g) / d + 4;
+  return [(h * 60 + 360) % 360, s, l];
+}
+function fromHsl([h, s, l]) {
+  const c = (1 - Math.abs(2 * l - 1)) * s, x = c * (1 - Math.abs(((h / 60) % 2) - 1)), m = l - c / 2;
+  const [r, g, b] = h < 60 ? [c, x, 0] : h < 120 ? [x, c, 0] : h < 180 ? [0, c, x] : h < 240 ? [0, x, c] : h < 300 ? [x, 0, c] : [c, 0, x];
+  return toHex([r, g, b].map((v) => (v + m) * 255));
+}
+const clamp = (v, a = 0, b = 1) => Math.max(a, Math.min(b, v));
+const far = (a, b) => { const x = rgb(a), y = rgb(b); return Math.sqrt(x.reduce((s, v, i) => s + (v - y[i]) ** 2, 0)); };
+// Turn the hue towards orange (warmer) or towards blue (cooler) by the shorter way round.
+const turn = (h, target, by) => { const d = ((target - h + 540) % 360) - 180; return (h + Math.sign(d) * Math.min(Math.abs(d), by) + 360) % 360; };
+
+/** A plain name for any colour: the nearest named colour, with "dark" or "light" when it is clearly off it. */
+export function colourName(hex) {
+  if (!isHex(hex)) return String(hex);
+  const h = hex.toLowerCase();
+  const [name] = Object.entries(COLOURS).filter(([n]) => n !== 'gray' && n !== 'cream' && n !== 'racing green').map(([n, v]) => [n, far(h, v)]).sort((a, b) => a[1] - b[1])[0];
+  const light = rgb(h).reduce((s, v) => s + v, 0) - rgb(COLOURS[name]).reduce((s, v) => s + v, 0);
+  return `${light < -60 ? 'dark ' : light > 60 ? 'light ' : ''}${name}`;
+}
+/** One nudge on a colour: 'lighter' | 'deeper' | 'warmer' | 'cooler' | 'muted' | 'vivid', by a little (0.5), normally (1) or a lot (2). */
+export function nudge(hex, kind, amount = 1) {
+  const [h, s, l] = toHsl(hex);
+  if (kind === 'lighter') return fromHsl([h, s, clamp(l + 0.12 * amount, 0.04, 0.96)]);
+  if (kind === 'deeper') return fromHsl([h, clamp(s + 0.05 * amount), clamp(l * (1 - 0.3 * amount), 0.04, 0.96)]);
+  if (kind === 'warmer') return s < 0.06 ? fromHsl([30, clamp(s + 0.12 * amount), l]) : fromHsl([turn(h, 30, 18 * amount), s, l]);
+  if (kind === 'cooler') return s < 0.06 ? fromHsl([215, clamp(s + 0.12 * amount), l]) : fromHsl([turn(h, 215, 18 * amount), s, l]);
+  if (kind === 'muted') return fromHsl([h, clamp(s * (1 - 0.4 * amount)), l]);
+  if (kind === 'vivid') return fromHsl([h, clamp(s + 0.2 * amount, 0, 1), l]);
+  return hex;
+}
+export const blend = (a, b, t = 0.5) => { const x = rgb(a), y = rgb(b); return toHex(x.map((v, i) => v + (y[i] - v) * t)); };
+
+const NUDGES = [
+  ['deeper', /\b(darker|deeper|richer|moodier)\b/], ['lighter', /\b(lighter|paler|brighter)\b/], ['warmer', /\bwarmer\b/], ['cooler', /\b(cooler|colder|icier)\b/],
+  ['muted', /\b(less saturated|more muted|muted|softer|duller|greyer|grayer|dustier|more subtle|subtler|toned down|tone (it )?down|less (bright|loud|intense|vivid))\b/], ['vivid', /\b(more saturated|more vivid|punchier|bolder colou?r|more intense|more colou?r)\b/],
+];
+const AMOUNT_WORD = (w) => (/\b(a (little|bit|touch|shade|hair|tad)|slightly|just a)\b/.test(w) ? 0.5 : /\b(much|far|a lot|way)\b/.test(w) ? 2 : 1);
+/** The colours named in these words, longest names first: [{ name, hex, index, after, before }]. A hex code counts as a name. */
+export function coloursIn(text) {
+  let rest = String(text ?? '').toLowerCase();
+  const found = [];
+  for (const m of [...rest.matchAll(/#([0-9a-f]{6}|[0-9a-f]{3})\b/g)]) {
+    const hex = m[1].length === 3 ? `#${[...m[1]].map((ch) => ch + ch).join('')}` : m[0];
+    found.push({ name: colourName(hex), hex, index: m.index, len: m[0].length });
+  }
+  for (const f of found) rest = `${rest.slice(0, f.index)}${' '.repeat(f.len)}${rest.slice(f.index + f.len)}`;
+  for (const name of NAMES) {
+    const m = rest.match(new RegExp(`\\b${name}\\b(?![ -]?(gold|plat|pvd|tone))`));
+    if (!m) continue;
+    // "gold" and "silver" are metals unless a coloured part follows; "rose" likewise.
+    if (['gold', 'silver', 'rose', 'copper', 'pearl', 'steel blue'].includes(name) && !/^[ -]?(dial|face|strap|band|leather|stitch)/.test(rest.slice(m.index + name.length))) continue;
+    found.push({ name, hex: COLOURS[name], index: m.index, len: name.length });
+    rest = `${rest.slice(0, m.index)}${' '.repeat(name.length)}${rest.slice(m.index + name.length)}`;
+  }
+  const words = String(text ?? '').toLowerCase();
+  return found.sort((a, b) => a.index - b.index).map((f) => ({ name: f.name, hex: f.hex, index: f.index, after: words.slice(f.index + f.len, f.index + f.len + 28).match(/^((?:[ -][a-z]+){0,2})/)?.[1] ?? '', before: words.slice(Math.max(0, f.index - 26), f.index) }));
+}
+/** A nudge asked of the colour already there ("a bit darker", "warmer", "more like the strap"): { kind, amount } or null. */
+export function nudgeIn(text) {
+  const words = String(text ?? '').toLowerCase();
+  if (/\b(more )?like the (strap|dial)\b|\bmatch(ing|es)? the (strap|dial)\b|closer to the (strap|dial)\b/.test(words)) return { kind: 'like', amount: 1, other: /(like|match\w*|closer to) the strap/.test(words) ? 'strapColor' : 'dialColor' };
+  const hit = NUDGES.find(([, re]) => re.test(words));
+  return hit ? { kind: hit[0], amount: AMOUNT_WORD(words) } : null;
+}
+
+// The catalogue's tone names for parts that are drawn in a fixed set of tones, as colours.
+export const TONES = {
+  handColor: { silver: '#d5d8de', gold: '#d8b566', black: '#0d0e10', blued: '#23408c', white: '#f4f2ec' },
+  markerColor: { silver: '#d5d8de', gilt: '#d8b566', black: '#0d0e10', white: '#f4f2ec', blue: '#23508c' },
+  chapterColor: { silver: '#d5d8de', gilt: '#d8b566', black: '#0d0e10', white: '#f4f2ec', blue: '#23508c' },
+  bridgeColor: { rhodium: '#cfd2d6', gilt: '#d8b566', rose: '#d49a7a', black: '#0d0e10', blue: '#23508c' },
+  bezelColor: { black: '#0d0e10', blue: '#23508c', green: '#20452f' },
+};
+export const TONE_PART = { handColor: 'Hands', markerColor: 'Markers', chapterColor: 'Chapter ring', bridgeColor: 'Bridges', bezelColor: 'Bezel insert', stitching: 'Stitching' };
+/** The catalogue tone nearest a colour for a part drawn in fixed tones: { value, exact }. `exact` is false when the true colour must go to the watchmaker's notes. */
+export function nearestTone(field, hex) {
+  const [value, d] = Object.entries(TONES[field]).map(([k, v]) => [k, far(hex, v)]).sort((a, b) => a[1] - b[1])[0];
+  return { value, exact: d < 30 };
+}
+
+/**
+ * A small play on a colour just chosen: { field, label, current: { hex, name }, options: [{ hex, name, note }], pairings: [{ field, hex, name, why, value? }] }.
+ * At most five shades (lighter, deeper, warmer, cooler, more muted) and three pairings that suit the rest of the watch.
+ */
+export function shadesFor(design, field = 'dialColor') {
+  const d = normalize(design), hex = d[field];
+  if (!isHex(hex)) return null;
+  const [h, s, l] = toHsl(hex);
+  const options = [['lighter', 'A step lighter: more open, and it reads larger on the wrist.'], ['deeper', 'A step deeper: richer in low light, more formal.'], ['warmer', 'Turned a little towards red and gold: friendlier against skin and leather.'],
+    ['cooler', 'Turned a little towards blue: crisper against steel.'], ['muted', 'Less saturated: quieter, and it ages well.']]
+    .map(([kind, why]) => ({ hex: nudge(hex, kind), name: colourName(nudge(hex, kind)), note: why })).filter((o, i, all) => o.hex !== hex.toLowerCase() && far(o.hex, hex) > 8 && all.findIndex((x) => x.hex === o.hex) === i).slice(0, 5);
+  const dark = l < 0.45, warm = s > 0.08 && (h < 70 || h > 320);
+  const pairings = [];
+  if (field === 'dialColor') {
+    const hand = dark ? (warm ? 'gold' : 'silver') : (warm ? 'blued' : 'black');
+    if (d.handColor !== hand) pairings.push({ field: 'handColor', value: hand, hex: TONES.handColor[hand], name: OPTIONS.handColor[hand], why: dark ? `${OPTIONS.handColor[hand]} hands stand clear of a dark dial, so the time reads at a glance.` : `${OPTIONS.handColor[hand]} hands give a light dial the contrast it needs.` });
+    if (!['bracelet', 'milanese'].includes(d.strap)) {
+      const strap = dark ? nudge(hex, 'deeper', 1.2) : nudge(nudge(hex, 'deeper', 2), 'muted');
+      if (far(strap, d.strapColor) > 30) pairings.push({ field: 'strapColor', hex: strap, name: colourName(strap), why: 'A strap in a deeper shade of the dial ties the watch together without matching it exactly.' });
+      if (d.stitching !== 'contrast') pairings.push({ field: 'stitching', value: 'contrast', hex, name: `${colourName(hex)} stitching`, why: 'A stitch in the dial colour picks it up at the strap, a small detail that makes the watch look considered.' });
+    } else if (d.markerColor === 'auto') pairings.push({ field: 'markerColor', value: dark ? 'silver' : 'black', hex: TONES.markerColor[dark ? 'silver' : 'black'], name: OPTIONS.markerColor[dark ? 'silver' : 'black'], why: 'Markers in the tone of the bracelet keep the dial and the metal in one family.' });
+  } else if (field === 'strapColor') {
+    pairings.push({ field: 'stitching', value: 'contrast', hex: d.dialColor, name: `${colourName(d.dialColor)} stitching`, why: 'A stitch in the dial colour links strap and dial.' });
+    const dial = l < 0.45 ? nudge(hex, 'lighter', 2.5) : nudge(hex, 'deeper', 1.5);
+    if (d.dialFinish !== 'skeleton' && far(dial, d.dialColor) > 30) pairings.push({ field: 'dialColor', hex: dial, name: colourName(dial), why: 'A dial in the same family as the strap, a few steps apart, makes the two read as a pair.' });
+  }
+  return { field, label: field === 'strapColor' ? 'Strap colour' : 'Dial colour', current: { hex: hex.toLowerCase(), name: colourName(hex) }, options, pairings: pairings.slice(0, 3) };
+}
+const pairingWords = (p) => ({ handColor: `${p.name.toLowerCase()} hands`, strapColor: `${/^[aeiou]/.test(p.name) ? 'an' : 'a'} ${p.name} strap`, dialColor: `${/^[aeiou]/.test(p.name) ? 'an' : 'a'} ${p.name} dial`, markerColor: `${p.name.toLowerCase()} markers`, stitching: p.name }[p.field] ?? p.name);
+/** One short sentence that offers the play on a colour, not a list. */
+/** The same play as one flat list a page can show as swatches: [{ field, kind: 'shade' | 'pairing', label, name, value, hex, note | why }]. */
+export function shadesList(sh) {
+  if (!sh) return undefined;
+  const word = (note) => (/lighter/i.test(note) ? 'Lighter' : /deeper/i.test(note) ? 'Deeper' : /red and gold|warmer/i.test(note) ? 'Warmer' : /towards blue|cooler/i.test(note) ? 'Cooler' : /saturated|muted/i.test(note) ? 'More muted' : null);
+  return [
+    ...sh.options.map((o) => ({ field: sh.field, kind: 'shade', label: word(o.note) ?? o.name, name: o.name, value: o.hex, hex: o.hex, note: o.note })),
+    ...sh.pairings.map((p) => ({ field: p.field, kind: 'pairing', label: p.name, name: p.name, value: p.value ?? p.hex, ...(p.hex && { hex: p.hex }), why: p.why })),
+  ];
+}
+export const shadesLine = (sh) => (sh && sh.options.length ? `I can take this ${sh.label.toLowerCase()} lighter, deeper, warmer, cooler or more muted${sh.pairings[0] ? `, or pick it up with ${pairingWords(sh.pairings[0])}` : ''}: just say the word.` : '');

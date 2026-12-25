@@ -2,7 +2,7 @@
 import Anthropic from '@anthropic-ai/sdk';
 import { OPTIONS, CALIBERS, CASE_MATERIALS, BEZELS, GEMS, GEM_SIZES, LUG_WIDTHS, WR } from '../public/js/catalog.js';
 import { normalize } from '../public/js/engine.js';
-import { instructions, requestText, readReply, applyLocks, undoReply, feasibility, withFeasibility, SUGGESTIONS } from '../public/js/designer.js';
+import { instructions, requestText, readReply, applyLocks, undoReply, guidedReply, feasibility, withFeasibility, SUGGESTIONS } from '../public/js/designer.js';
 
 const object = (properties) => ({ type: 'object', additionalProperties: false, properties, required: Object.keys(properties) });
 const string = { type: 'string' };
@@ -24,12 +24,13 @@ export function replySchema() {
   return object({
     message: string,
     applied: string,
-    options: { type: 'array', items: object({ name: string, story: string, concept: string, why: { type: 'array', items: string }, design }) },
+    // "level" follows the same rule as the design: always present, with 0 for "not a level of the same look".
+    options: { type: 'array', items: object({ name: string, story: string, concept: string, why: { type: 'array', items: string }, level: { type: 'integer', enum: [0, 1, 2, 3] }, design }) },
     suggestions: { type: 'array', items: string },
   });
 }
 
-const REPLY_FORMAT = `Reply format. "message" is your consultation, as described above. "applied" says in plain words what you changed in options[0] of the client's own watch, and is "" when you changed nothing on it (a question, a blank page, or ideas only). "options" is [] or one to three entries (on a change, options[0] is their watch with exactly that change; on a first brief, three different directions), each with an evocative 2-3 word name, a one-sentence story, a "concept" (the idea and the motif that carries it), "why" (three or four concrete reasons for its choices) and a design. "suggestions" is three short next things the client might say, ideally answers to your question.
+const REPLY_FORMAT = `Reply format. "message" is at most three short plain sentences, as described above: no opener, no lists, no repeating of what the option cards already show. "applied" says in plain words what you changed in options[0] of the client's own watch, and is "" when you changed nothing on it (a question, a blank page, or ideas only). "options" is [] or one to three entries (on a change, options[0] is their watch with exactly that change; on a first brief, three different directions), each with an evocative 2-3 word name, a one-sentence story, a "concept" (the idea and the motif that carries it), "why" (three or four concrete reasons for its choices), a "level" (0, or 1 Essential, 2 Signature, 3 Heirloom when the options are levels of the same look) and a design. "suggestions" is three short next things the client might say, ideally answers to your question.
 In each design give a value only for what differs from the current design (or, on a blank page, from a plain steel three-hand watch). Everywhere else use "keep" for names and dateWindow, 0 for numbers, "" for colours, and "keep" for engraving and customWork ("" removes one).`;
 
 /** Drop the "leave as it is" values so that only real changes remain. */
@@ -50,13 +51,19 @@ export function imageBlocks(images) {
 }
 
 export function createDesigner(client = new Anthropic()) {
-  return async function design(brief, current, history, locks, images) {
+  /** `state` is what the last reply returned in its own `state` field, when the page stores it; without it the conversation itself is read. */
+  return async function design(brief, current, history, locks, images, state) {
     const held = Array.isArray(locks) ? locks.map(String).slice(0, 10) : [];
     const base = current ? normalize(current) : null;
     const photos = imageBlocks(images);
     const unread = (Array.isArray(images) ? images.length : 0) - photos.length;
     const undone = !photos.length && undoReply(brief, base);
     if (undone) return undone;
+    const turns = Array.isArray(history) ? history : [];
+    const known = state && typeof state === 'object' ? state : undefined;
+    // The build walkthrough is the engine's own, like undo: no model is asked for it.
+    const built = !photos.length && guidedReply({ brief, current: base, history: turns, state: known });
+    if (built) return applyLocks(built, base, held);
     const checked = feasibility(brief, base, held);
 
     const request = {
@@ -66,7 +73,7 @@ export function createDesigner(client = new Anthropic()) {
       fallbacks: 'default',
       output_config: { effort: 'medium', format: { type: 'json_schema', schema: replySchema() } },
       system: [{ type: 'text', text: `${instructions()}\n\n${REPLY_FORMAT}`, cache_control: { type: 'ephemeral' } }],
-      messages: [{ role: 'user', content: [...photos, { type: 'text', text: requestText({ brief, current: base, history: Array.isArray(history) ? history : [], locks: held, imageCount: photos.length }) }] }],
+      messages: [{ role: 'user', content: [...photos, { type: 'text', text: requestText({ brief, current: base, history: turns, locks: held, imageCount: photos.length, state: known }) }] }],
     };
     let response = await client.beta.messages.create(request);
     if (response.stop_reason === 'schema_enforcement_failed') response = await client.beta.messages.create(request);
@@ -77,7 +84,7 @@ export function createDesigner(client = new Anthropic()) {
 
     const reply = JSON.parse(response.content.filter((b) => b.type === 'text').at(-1)?.text);
     if (Array.isArray(reply?.options)) reply.options = reply.options.map((o) => ({ ...o, design: changes(o?.design) }));
-    const out = withFeasibility(applyLocks(readReply(reply, base ?? normalize(), '', { words: brief, iterating: Boolean(base) }), base, held), checked);
+    const out = withFeasibility(applyLocks(readReply(reply, base ?? normalize(), '', { words: brief, iterating: Boolean(base), history: turns, state: known }), base, held), checked);
     if (unread > 0) out.message += ' (A photo could not be read, so it was not used: please attach a JPEG, PNG or WebP under 2 MB, two at most.)';
     return out;
   };

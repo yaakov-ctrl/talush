@@ -68,9 +68,12 @@ test('the offline sketch reader honours explicit wishes and always proposes buil
   for (const o of options) {
     assert.ok(isBuildable(o.design));
     assert.equal(o.design.caseShape, 'rectangular');
-    assert.equal(o.design.caseMaterial, 'gold-rose');
     assert.equal(o.design.dialColor, '#20452f');
   }
+  // "Rose gold" with no budget is the look: gold-tone on steel first, solid 18K rose gold as the top level.
+  assert.equal(options[0].design.caseMaterial, 'steel-316l');
+  assert.equal(options[0].design.coating, 'pvd-gold');
+  assert.equal(options.find((o) => o.tier.level === 3).design.caseMaterial, 'gold-rose');
 });
 
 test('part alternatives are buildable for every signature', () => {

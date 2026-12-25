@@ -49,7 +49,7 @@ export function normalize(input = {}) {
   out.engraving = out.engraving.slice(0, 40);
   out.customWork = String(out.customWork);
   if (OTHER_HOUSES.test(out.customWork)) out.customWork = '';
-  out.customWork = out.customWork.slice(0, 300);
+  out.customWork = out.customWork.slice(0, 600);
   return out;
 }
 
@@ -99,6 +99,7 @@ export function derive(design) {
   const movementG = c.type === 'quartz' ? 3 : (Math.PI * (c.movementD / 2) ** 2 * c.height / 1000) * 7;
   const crystalG = Math.PI * (dialD / 2) ** 2 * crystalT * 3.98 / 1000;
   const strapG = d.strap === 'bracelet' || d.strap === 'milanese' ? 9.5 * mat.density : d.strap === 'rubber' ? 25 : 14;
+  const caseWeight = Math.round(caseVol * mat.density);
   const weight = Math.round(caseVol * mat.density + movementG + crystalG + strapG);
 
   // gemCount is the stones on the bezel; dialStones those on the dial.
@@ -108,7 +109,7 @@ export function derive(design) {
   const dialStones = d.gem === 'none' ? 0 : d.gemSetting === 'indices' ? 12
     : d.gemSetting === 'pave' ? Math.floor((Math.PI * (dialD / 2) ** 2 * shape.ratio) / (d.gemSize + 0.1) ** 2) : 0;
 
-  return { caliber: c, material: mat, wall, bezelWidth: bw, dialD, minCaseD, crystalT, stack, thickness, shape, caseLength, lugToLug, wristWidth, weight, gemCount, dialStones };
+  return { caliber: c, material: mat, wall, bezelWidth: bw, dialD, minCaseD, crystalT, stack, thickness, shape, caseLength, lugToLug, wristWidth, weight, caseWeight, gemCount, dialStones };
 }
 
 /** @returns {{level:'error'|'warn'|'info', id:string, message:string, fix?:object, fixLabel?:string}[]} */
@@ -287,8 +288,10 @@ export function validate(design) {
     warn('wrist', `Lug to lug (${x.lugToLug} mm) exceeds the estimated wrist width (${x.wristWidth} mm).`, d.lugLength !== 'short' ? { lugLength: 'short' } : undefined, 'Short lugs');
   }
   const ratio = d.lugWidth / d.caseDiameter;
-  if (ratio > 0.62 || ratio < 0.43) {
-    const best = LUG_WIDTHS.reduce((a, b) => (Math.abs(b - d.caseDiameter / 2) < Math.abs(a - d.caseDiameter / 2) ? b : a));
+  const best = LUG_WIDTHS.reduce((a, b) => (Math.abs(b - d.caseDiameter / 2) < Math.abs(a - d.caseDiameter / 2) ? b : a));
+  if (ratio > 0.75) {
+    error('lug-fit', `A ${d.lugWidth} mm strap leaves no metal for the lugs on a ${d.caseDiameter} mm case: the lugs would be wider than the case itself.`, { lugWidth: best }, `${best} mm`);
+  } else if (ratio > 0.62 || ratio < 0.43) {
     warn('lug-width', `A ${d.lugWidth} mm strap is out of proportion with a ${d.caseDiameter} mm case.`, { lugWidth: best }, `${best} mm`);
   }
   if (['calf', 'alligator', 'cordovan', 'lizard', 'ostrich', 'suede'].includes(d.strap) && d.waterResistance >= 100) {
@@ -298,6 +301,9 @@ export function validate(design) {
     warn('bracelet-material', `A metal bracelet will not match a ${x.material.name} case in colour or weight; a bracelet in the case material is specialist work.`, { strap: 'rubber' }, 'FKM rubber');
   }
   if (d.strap === 'alligator' || d.strap === 'lizard') info('cites', `${OPTIONS.strap[d.strap]} leather is subject to CITES rules on import and export.`);
+  // Any size may be made: outside common practice the client is told, never stopped.
+  if (d.caseDiameter > 46) info('size-large', `${d.caseDiameter} mm is larger than most wristwatches (few go beyond 46 mm): it can be made, and it will wear as a statement piece.`);
+  if (d.caseDiameter < 30 && !x.shape.shapedDial) info('size-small', `${d.caseDiameter} mm is smaller than most wristwatches today: it can be made, in the manner of a cocktail or mid-century watch.`);
   if (x.thickness > 15) warn('thick', `At ${x.thickness} mm thick this will sit very tall on the wrist.`);
 
   return issues;

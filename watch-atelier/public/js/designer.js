@@ -3,6 +3,11 @@
 // and the offline sketch reader. Whatever proposes a design, the engine has the last word.
 import { CALIBERS, CASE_MATERIALS, BEZELS, GEMS, OPTIONS, SHAPES, WR, LUG_WIDTHS, GEM_SIZES, RANGES, PRESETS, DIAL_ART } from './catalog.js';
 import { normalize, derive, validate, autofix, closest, OTHER_HOUSES } from './engine.js';
+import * as G from './guide.js';
+import { PART_KEYS, partFields } from './render.js';
+
+// The parts of a watch as the drawing knows them: the build goes through them in this order.
+const PARTS_MAP = { keys: PART_KEYS, fields: partFields };
 
 /**
  * Parts a client can lock while the rest is reconsidered. Each list is a subset of one part's
@@ -88,12 +93,12 @@ const pickFields = (table, fields) => Object.fromEntries(Object.entries(table).m
 /** Everything the designer may offer or quote numbers from. Static, so it can be cached. */
 const catalogText = () => JSON.stringify({
   choices: Object.fromEntries(Object.entries(OPTIONS).map(([k, v]) => [k, Object.keys(v)])),
-  caliber: pickFields(CALIBERS, ['name', 'type', 'casingD', 'height', 'jewels', 'vph', 'reserve', 'complications', 'skeletonisable', 'rotatable', 'note']),
+  caliber: pickFields(CALIBERS, ['name', 'type', 'origin', 'casingD', 'height', 'jewels', 'vph', 'reserve', 'complications', 'skeletonisable', 'rotatable', 'note']),
   caseMaterial: pickFields(CASE_MATERIALS, ['name', 'density', 'precious', 'specialist', 'coatable']),
   bezel: pickFields(BEZELS, ['name', 'width', 'height']), dialArtByFinish: DIAL_ART, gem: Object.keys(GEMS), gemSize: GEM_SIZES,
   lugWidth: LUG_WIDTHS, waterResistance: WR, shapes: SHAPES,
-  caseDiameter: `case width in mm, ${RANGES.caseDiameter[0]}-${RANGES.caseDiameter[1]}`,
-  dialColor: 'any #rrggbb', strapColor: 'any #rrggbb', dateWindow: 'boolean', engraving: 'string up to 40 chars', customWork: 'string up to 300 chars: anything the client asks for that no other choice expresses, kept for the watchmaker',
+  caseDiameter: `case width in mm, any size from ${RANGES.caseDiameter[0]} to ${RANGES.caseDiameter[1]} in steps of 0.5 (the engine refuses only what the movement cannot fit)`,
+  dialColor: 'any colour at all, as #rrggbb', strapColor: 'any colour at all, as #rrggbb', dateWindow: 'boolean', engraving: 'string up to 40 chars', customWork: 'string up to 600 chars: anything the client asks for that no other choice expresses, kept for the watchmaker',
   units: 'lengths in mm, density in g/cm3, reserve in hours, vph is beats per hour',
 });
 
@@ -106,7 +111,8 @@ export function facts(design) {
     lugToLugMm: x.lugToLug, estimatedWristWidthMm: x.wristWidth, estimatedWeightG: x.weight,
     dialOpeningMm: x.dialD, smallestPossibleCaseMm: x.minCaseD, caseWallMm: x.wall, crystalThicknessMm: x.crystalT, bezelWidthMm: x.bezelWidth,
     movement: { name: c.name, type: c.type, jewels: c.jewels, powerReserveHours: c.reserve, beatsPerHour: c.vph, casingDiameterMm: c.casingD, heightMm: c.height },
-    stones: x.gemCount + x.dialStones, productionRoute: productionRoute(d), engineNotes: validate(d).map((i) => `${i.level}: ${i.message}`),
+    stones: x.gemCount + x.dialStones, productionRoute: productionRoute(d),
+    roughEstimateUSD: (({ low, high, drivers }) => ({ low, high, mainDrivers: drivers.slice(0, 3).map((l) => `${l.part}: ${l.note}`) }))(G.estimate(d)), fit: G.fitOf(d), level: G.LEVELS[G.levelOf(d)].label, engineNotes: validate(d).map((i) => `${i.level}: ${i.message}`),
   };
 }
 
@@ -138,11 +144,12 @@ export function instructions() {
 4. Locks.
 - Locked parts stay exactly as they are. Mention a lock only when the request touches a locked part: then say plainly that the part is locked, that you kept it, and that releasing the lock on that part and asking again will change it. Apply everything else in the request. Never mention locks that the request does not touch.
 
-5. Voice: a master watchmaker at the bench, not a form.
-- Concrete and specific: name the calibre, the metal, the finishing technique (anglage, perlage, Geneva stripes, black polish, grand feu firing, engine-turning), how the light will fall, how it wears on the wrist, what the craftsman actually does with his hands and how long such work tends to take in relative terms.
-- For a change: first say what you did, then what it does to the watch (look, thickness, legibility, wear, the handwork involved), then anything that moved with it and why, then the other reading if there is one. Two or three short paragraphs; a small change needs two or three sentences.
-- For a first brief: interpret the feeling, the occasion and the wearer in watchmaking terms, then say what separates the three directions and the real trade-offs (slimness against water resistance, legibility against openwork, weight, specialist work). 120 to 220 words.
-- No empty praise, no sales talk, no lists of options the client did not ask about.
+5. Voice: simple above all. A master watchmaker who says little and says it plainly.
+- "message" is at most three short sentences: what you did; what you assumed, or the one thing the client must know (anything that had to move for a physical reason, with the reason, comes first); then one next step or one question. A small change needs one sentence.
+- No mood-setting opener, no praise, no sales talk. Start with the fact ("Done: the dial is now teal.").
+- No lists in "message", numbered or otherwise, and never repeat the specifications of the options: each option is shown as a card with its own name, concept, reasons, price range and fit. Detail belongs in "story", "concept", "why" and "applied", not in "message".
+- Plain everyday words. Any trade word (lugs, calibre, PVD, guilloché) gets a five-word explanation in brackets the first time, or is avoided.
+- For a first brief: one sentence saying there are three different ideas and what separates them, one sentence on what you assumed (level, size), one next step. Put the watchmaking thought into each option's "concept" and "why", concretely: the metal, the movement, the finishing, how it wears.
 
 6. Creative direction, for every kind of watch (diver, dress, deco, field, pilot, chronograph, jewellery, minimal, vintage, avant-garde, skeleton).
 - On a first brief the three directions are three different ideas, not one watch in three colours: vary at least three of case shape or size, movement, dial construction, metal and strap, unless the client fixed them.
@@ -151,9 +158,33 @@ export function instructions() {
 - Skeletons: choose bridgeStyle, bridgeFinish, bridgeColor, chapterRing ("arc" is the upper arc only) and chapterColor with intent. A crown at 12 needs a calibre marked rotatable. You do not control where the balance falls: that follows the movement drawing.
 - Never add monograms, logos or brand names.
 
+7. Level and cost: guide, never assume.
+- Never assume precious metal or the top level. With no signal from the client, draw a sound middle level: steel, titanium or bronze, a dependable movement, "fine" quality. Use precious metal, natural stones, grand feu enamel or "haute" quality only when the client asked for them or their budget reaches them.
+- "Gold", "golden", "rose gold", "yellow gold" are first a colour. Unless the client says solid, 18K or real gold, or the budget reaches it, draw caseMaterial "steel-316l" with coating "pvd-gold" (for rose gold add "PVD tone: rose gold" to customWork), say in one sentence that you read gold as the look, and offer solid 18K gold as the upper level. White gold and platinum named outright are the metal itself: draw them and say what they do to the cost.
+- Read budget signals: amounts in any currency ("under 2,000", "around $5k", "5-10k"), words (affordable, not so expensive, entry, mid, high-end, no limit, heirloom), comparisons ("same look but cheaper", "what would this cost in steel?", "make it more premium"). "Known about the client" carries what earlier turns established: respect it on every turn and never ask for it again.
+- Levels of the same look. When the client asks for levels, or asks on a blank page for a look that spans a wide price range (gold above all) and gives no budget, answer with the SAME visual design at up to three levels: Essential (level 1), Signature (level 2), Heirloom (level 3). Identical case colour, shape, size, dial, hands, markers and strap look; different only in what drives cost: case metal against coating, movement origin and grade, "quality" (standard, fine, haute), sapphire against mineral crystal, genuine exotic leather against calf embossed with its grain (customWork "Strap: calf embossed with an alligator grain"), laboratory-grown against natural stones, lacquer against grand feu enamel, engraving by machine against by hand. Set each option's "level" to 1, 2 or 3 (0 for an option that is not a level). Each "why" lists exactly what differs from the level below and what it buys (durability, weight, service, resale, bench hours). Use the "Levels of the current look" the engine gives when present: they are measured. With a design on screen and a request to SEE levels, options[0] is the client's watch unchanged and the other levels wait at options[1] and options[2]; "same look but cheaper" and "make it more premium" ARE changes: options[0] is their watch one level down or up, the look untouched, and you say exactly what changed and what it gives up or buys.
+- Estimates: when a request pushes the estimate far above the stated budget, say so first, name the main cost drivers, apply the request all the same (only physics refuses; a budget only advises) and offer the closest version inside the budget as options[1].
+- One question at most. If nothing is known about level on a first brief, do not interrogate: draw the middle level, say in one sentence what level you assumed, and let the one next step invite a budget or “the same watch at three levels” (use those words, and put them in "suggestions"). Never give that invitation twice (see "invited already").
+
+8. Size and fit: any size, fitted like a tailor.
+- Any case width in half millimetres can be made. Only physics refuses a size: a case cannot be narrower than its movement plus walls and bezel (facts.smallestPossibleCaseMm). Then options[0] is the nearest width that works, you explain why with the figures, and options[1] offers the wish on a smaller calibre. Unusually large or small sizes get a plain note, never a refusal. For a shaped case given as width × length, caseDiameter is the width; a length the drawing cannot show goes into customWork ("Case length: 45 mm").
+- Understand size talk: "42", "make it 38", "a bit smaller" (1 mm), "bigger" (2 mm), "2 mm bigger", "thinner", "as thin as possible", inches, "men's / women's / unisex size" (a convention: say what you took it as), "like a 36 but wears bigger" (longer lugs, a slimmer bezel), "it should not hide under a cuff", a wrist measurement in cm or inches. When the width changes keep lugWidth near half of it, and say what else moved (lug to lug, thickness, weight, strap width) and why.
+- Never assume a size in silence: state the size you drew in one sentence. When a wrist is known, set "wrist", recommend a width AND a lug-to-lug length (it should stay inside the flat top of the wrist, about 0.31 of its circumference; say so in plain words), and say how it will wear: under a cuff, and larger or smaller than its figure. When no wrist is known, invite one fact, once: the wrist measurement, taken with a strip of paper round the wrist, or a watch they own and like (use the words "strip of paper").
+- "Show me sizes": the same design at up to three widths, each "story" giving lug to lug, thickness, weight and how it wears; with a design on screen options[0] is their watch unchanged.
+- The closing invitation alternates between level and size, one per reply, never both, never one already given or already answered.
+
+9. Colour: any colour.
+- dialColor and strapColor take any colour as #rrggbb: a name ("teal", "burnt orange", "British racing green", "salmon"), a hex code, or a nudge on the present colour ("a bit darker", "warmer", "less saturated", "more like the strap"), which you compute from the current hex. Hands, markers, bezel insert, chapter ring, bridges and stitching are drawn in the catalog's tones: choose the nearest and write the exact colour into customWork ("Hands colour: teal (#1f6f6b)"), saying so in one sentence. Only physics limits a colour: a hardstone or meteorite dial is the colour of its material.
+- After a colour change the atelier attaches shades and pairings to your reply itself. Mention in ONE short sentence that lighter, deeper, warmer, cooler or more muted versions are a word away. Never list colours.
+
+10. Two phases, and the client moves between them freely.
+- Phase 1, the look: everything above. Phase 2, the build ("how it is made"), goes component by component: case, bezel, dial, markers, hands, crystal, crown, strap, movement. The atelier's engine runs that walkthrough itself when the client says "break it down", "what's next", "choose the components", picks a choice, or says "keep", "skip" or "go to the strap": you are not asked for those turns.
+- Offer phase 2 once, when the client signals they are happy with the look, in one or two sentences that contain the words "component by component", with “Break it down” among the suggestions. Never force it and never offer it twice (see "invited already").
+- A direct request at any time ("make the movement Swiss", "a sapphire crystal") is applied at once as a change in place, walkthrough or not. Movement origin: catalog calibres carry "origin" (Japan, Switzerland, China); keep the type and functions, and choose the calibre of the origin asked for that fits the case. No German calibre is sold loose to independent workshops: say so, keep the drawing, and write "Movement origin: German: a Swiss base, decorated and regulated in Germany" into customWork. Speak of affordable movements without snobbery: what each gives in accuracy, service cost and interval, thickness and prestige. Decisions with no catalog value (movement grade, strap lining, buckle or deployant clasp, strap length, printed or applied markers) go into customWork as "Key: value" entries, kept beside the earlier ones.
+
 Design rules. Use catalog values in "design". Respect physics: the movement fits inside the case walls, complications exist only if the calibre has them, a rotating bezel needs a round opening, diving watches need lume and a screw-down crown. A deterministic engine checks every design after you and reports anything it had to correct to the client, so do not rely on it: get it right.
 
-Truthfulness. Never describe a feature a design does not have. Take numbers only from "facts" and the catalog. Thickness is the sum of back, movement, dial, hands, bezel and crystal. Weight is an estimate. You have no price or lead-time data: makers quote both, so give no figures for them. With new options, do not state millimetres or grams for the new designs; the atelier shows those itself.
+Truthfulness. Never describe a feature a design does not have. Take numbers only from "facts" and the catalog. Thickness is the sum of back, movement, dial, hands, bezel and crystal. Weight is an estimate. Price: the only figures you may give are the engine's rough ranges (\"roughEstimateUSD\" in facts, the level ladder and the build step when given), always as a range, always called an estimate that watchmakers' offers replace; never a single precise price and never a market price of your own. You have no lead-time data: makers quote it. With new options, do not state millimetres or grams for the new designs; the atelier shows those itself.
 
 Every option carries "concept" and "why": three or four short, concrete reasons for its choices, each tying a choice to what the client asked for or to how it will wear and be made. For options[0] of a change, "name" is plain ("Your watch, openworked") and "why" explains the change.
 
@@ -172,28 +203,34 @@ const turn = (h) => (h && typeof h === 'object'
   : { from: 'client', text: String(h).slice(0, 2500) });
 
 /** This turn's data. History entries may be plain strings (client) or {who:'me'|'house', text}. */
-export function requestText({ brief, current, history = [], locks = [], imageCount = 0 }) {
+export function requestText({ brief, current, history = [], locks = [], imageCount = 0, state }) {
   const held = locks.filter((l) => Object.hasOwn(LOCKS, l));
   const checked = feasibility(brief, current, held);
+  const { st, currency } = open({ brief, current, history, state });
+  const known = { budget: st.budget ? G.budgetText(st.budget) : 'not said', wristCm: st.wrist ?? 'not said', 'invited already': Object.keys(st.asked).filter((k) => st.asked[k]), ...(st.build.at && { buildOpenAt: st.build.at }) };
+  const ladder = current ? G.levels(current, currency).map((t) => ({ level: t.level, label: t.label, estimate: t.estimate, design: Object.fromEntries(Object.keys(t.design).filter((k) => t.design[k] !== normalize(current)[k]).map((k) => [k, t.design[k]])), differsFromLevelBelow: t.why })) : null;
+  const fit = current && st.wrist ? G.sizeFor(st.wrist, current) : null;
   return `Current design: ${current ? JSON.stringify(current) : 'none (a blank page)'}
 ${current ? `facts: ${JSON.stringify(facts(current))}\n` : ''}Locked parts: ${held.length ? held.join(', ') : 'none'}
 Reference photos attached: ${Number(imageCount) || 0}
-Earlier conversation, oldest first: ${JSON.stringify(history.slice(-8).map(turn))}
+Known about the client: ${JSON.stringify(known)}
+${ladder ? `Levels of the current look (engine-measured; the client's watch is at the ${G.LEVELS[G.levelOf(current)].label} level): ${JSON.stringify(ladder)}\n` : ''}${fit ? `Fit for a ${st.wrist} cm wrist (engine): ${JSON.stringify({ recommendedWidthMm: fit.diameter, largestWidthInsideTheWristMm: fit.largest, wristWidthMm: fit.wristWidth })}\n` : ''}Earlier conversation, oldest first: ${JSON.stringify(history.slice(-8).map(turn))}
 Client's latest words: ${JSON.stringify(brief)}${checked.length ? `\nEngine feasibility check of those words: ${JSON.stringify(checked)}` : ''}`;
 }
 
 // The page asks Claude with buildPrompt and then calls readReply: the words are kept for that call.
-let awaiting = null, awaitingDesign = false;
+let awaiting = null, awaitingDesign = false, pending = null;
 
 export function buildPrompt(request) {
   awaiting = request.brief;
+  pending = request;
   awaitingDesign = Boolean(request.current);
   return `${instructions()}
 
 ${requestText(request)}
 
 Reply with JSON only:
-{"message": "your consultation, as described above", "applied": "what you changed in options[0], in plain words; empty when you changed nothing on their watch", "options": [] or one to three of {"name": "evocative 2-3 word name", "story": "one sentence", "concept": "the idea and the motif that carries it", "why": ["three or four concrete reasons"], "design": {every field that differs from ${request.current ? 'the current design' : 'a plain steel three-hand watch'}}}, "suggestions": ["three short next things the client might say, ideally answers to your question"]}`;
+{"message": "your consultation, as described above", "applied": "what you changed in options[0], in plain words; empty when you changed nothing on their watch", "options": [] or one to three of {"name": "evocative 2-3 word name", "story": "one sentence", "concept": "the idea and the motif that carries it", "why": ["three or four concrete reasons"], "level": 0 (or 1, 2, 3 when the option is a level of the same look), "design": {every field that differs from ${request.current ? 'the current design' : 'a plain steel three-hand watch'}}}, "suggestions": ["three short next things the client might say, ideally answers to your question"]}`;
 }
 
 const text = (v, max, fallback = '') => String(v ?? fallback).slice(0, max);
@@ -208,15 +245,7 @@ const FIELDS = {
   strap: 'strap', strapColor: 'strap colour', lugWidth: 'strap width', quality: 'finish level', engraving: 'engraved text', customWork: 'watchmaker’s notes',
 };
 const fieldName = (key) => FIELDS[key] ?? key;
-const rgb = (hex) => hex.slice(1).match(/../g).map((h) => parseInt(h, 16));
-/** A plain word for a colour, with a shade when it is clearly darker or lighter than the named one. */
-function colourName(hex) {
-  if (!/^#[0-9a-f]{6}$/i.test(hex)) return String(hex);
-  const c = rgb(hex), far = (o) => o.reduce((sum, v, i) => sum + (v - c[i]) ** 2, 0);
-  const [name, near] = Object.entries(COLOURS).filter(([n]) => n !== 'gray' && n !== 'cream').map(([n, h]) => [n, rgb(h)]).sort((a, b) => far(a[1]) - far(b[1]))[0];
-  const light = (c[0] + c[1] + c[2]) - (near[0] + near[1] + near[2]);
-  return `${light < -60 ? 'dark ' : light > 60 ? 'light ' : ''}${name}`;
-}
+const colourName = G.colourName;
 const valueName = (key, v) => {
   if (key === 'dateWindow') return v ? 'shown' : 'none';
   if (key === 'caseDiameter' || key === 'lugWidth' || key === 'gemSize') return `${v} mm`;
@@ -249,6 +278,7 @@ const CONSEQUENCE = {
   dateWindow: (a, b) => (b.dialFinish === 'skeleton' ? 'With the dial cut away there is no surface for a date window; say so if you want an openworked date ring noted as custom work.' : !CALIBERS[b.caliber].datePos ? `${CALIBERS[b.caliber].name} has no date mechanism.` : 'This dial material is too fragile to cut a window into.'),
   caseback: (a, b) => (b.dialFinish === 'skeleton' ? 'An openworked movement is finished to be seen from both sides, so it takes a sapphire back.' : null),
   dialArt: () => 'That pattern belongs to the previous dial finish.',
+  lugWidth: (a, b) => `A strap about half the width of the case keeps the proportion: ${b.lugWidth} mm for a ${b.caseDiameter} mm case.`,
   dialLayout: (a, b) => (b.dialFinish === 'skeleton' ? 'A skeleton has no dial plate to step or divide.' : null),
 };
 const cap = (t) => `${t.charAt(0).toUpperCase()}${t.slice(1)}`;
@@ -260,6 +290,11 @@ const describeChanges = (list) => list.map((c) => `${cap(c.label)} changed from 
  * When iterating, the reply gains `inPlace: true` and `applied`, and each option `changes` against the current design.
  */
 export function readReply(reply, current, brief, turn = {}) {
+  const asked = brief === undefined ? pending : null;
+  pending = null;
+  // The build walkthrough is the engine's own: when this turn belongs to it, its step replaces whatever was written.
+  const built = asked && guidedReply(asked);
+  if (built) { awaiting = null; awaitingDesign = false; return built; }
   const words = brief ?? awaiting;
   const spoken = turn.words ?? words ?? '';
   const blank = !current || Object.entries(normalize()).every(([k, v]) => current[k] === v);
@@ -283,10 +318,11 @@ export function readReply(reply, current, brief, turn = {}) {
     const given = (Array.isArray(o?.why) ? o.why : []).filter((w) => typeof w === 'string' && w.trim()).slice(0, 4).map((w) => text(w, 240));
     // Reasons written for a design the engine then changed may no longer be true.
     const why = !adjusted.length && !forced.length && given.length >= 2 ? given : reasons(fixed.design);
-    const asked = before ? Object.keys(fixed.design).filter((k) => normalize(wanted)[k] !== before[k]) : [];
+    const askedKeys = before ? Object.keys(fixed.design).filter((k) => normalize(wanted)[k] !== before[k]) : [];
     return {
       name: text(o?.name, 40, before && i === 0 && inPlace ? 'Your watch, revised' : `Direction ${i + 1}`), story: text(o?.story, 220), concept: text(o?.concept, 300, o?.story ?? ''), why, design: fixed.design, adjusted,
-      ...(before && { changes: changesBetween(before, fixed.design, asked, fixed.applied) }),
+      ...(before && { changes: changesBetween(before, fixed.design, askedKeys, fixed.applied) }),
+      ...([1, 2, 3].includes(o?.level) && { tier: { level: o.level, label: G.LEVELS[o.level].label } }),
     };
   });
   let message = text(reply.message, 4000);
@@ -298,7 +334,12 @@ export function readReply(reply, current, brief, turn = {}) {
     if (moved.length && options[0].adjusted.length) message = `${message}\n\n${movedText(moved)}`;
     Object.assign(out, { message, inPlace: true, applied: claimed || describeChanges(options[0].changes.filter((c) => c.asked)) || 'Nothing had to change.' });
   }
-  return withFeasibility(out, words ? feasibility(words, blank ? null : current) : []);
+  const done = withFeasibility(out, words ? feasibility(words, blank ? null : current) : []);
+  if (turn.plain) return done;
+  // The guide's own fields: estimates, fit, colour play, and what is now known about the client.
+  const ctx = { ...open({ brief: spoken, current: blank ? null : current, history: turn.history ?? asked?.history ?? [], state: turn.state ?? asked?.state }), passed: true };
+  for (const o of done.options) if (o.tier) o.tier.estimate = G.priced(G.estimate(o.design), ctx.currency);
+  return close(done, ctx, { model: true });
 }
 
 const movedText = (moved) => `What had to move with it, and why. ${moved.map((c) => `${c.label.charAt(0).toUpperCase()}${c.label.slice(1)}: ${c.from} → ${c.to}. ${c.why}`).join(' ')}`;
@@ -375,17 +416,33 @@ const DEFINING = /^(what(?!\s+(about|if))|what[’']s|why(?! not| don)|how (does
 const SKELETON = /\bskelet|\bopen[ -]?work/;
 const CROWN_12 = /crown (at|to) (12|twelve)|(12|twelve)[ -]o.?clock crown/;
 
+// A bare figure that can only be a case width: "42", "make it 38", "like a 36".
+const BARE_SIZE = /(?:^|\b(?:make it|go(?:ing)? (?:to|for|with)|in|at|to|a|an|try|want|prefer|size|sized|be|is|it[’']?s|about|around|like)\s+)(?<![$€£₪#.,])(\d{2}(?:\.\d)?)(?:\s*mm)?\b(?![\s-]*(?:m\b|met|atm|bar|cm|k\b|%|hours?|h\b|jewel|years?|ft|feet|g\b|grams?|s\b|\$|€|£|₪|dollars?|euros?|usd|pounds?|shekels?|thousand|grand|strap|lugs?|band|bracelet|thick|thin|stones?|diamonds?|o.?clock|[.,]\d))/;
+
 function readSizes(words) {
   const n = '(\\d+(?:\\.\\d+)?)\\s*(?:mm\\b|millimet(?:re|er)s?)';
+  // "27 x 45": a shaped case, width by length.
+  const box = words.match(/(\d{2}(?:\.\d)?)\s*(?:mm)?\s*(?:x|×|by)\s*(\d{2}(?:\.\d)?)\s*(?:mm)?\b/);
+  if (box) { const [w, l] = [Number(box[1]), Number(box[2])].sort((a, b) => a - b); return { thickness: null, diameter: w, length: l }; }
   const thick = words.match(new RegExp(`${n}[\\s-]*(?:thick|thin\\b|slim\\b|tall|high\\b|in (?:thickness|height)|profile|of thickness)`))
     ?? words.match(new RegExp(`(?:thickness|thicker than|thinner than|slimmer than|(?:thin|slim|thick) as)\\D{0,25}?${n}`));
   // "a 3 mm automatic diver": no case is that narrow, so the figure can only mean thickness.
   const bare = thick ?? words.match(new RegExp(`\\b([1-9](?:\\.\\d+)?)\\s*mm[\\s-]+(?:(?!strap|lug|band|stone|diamond)[a-z-]+[\\s-]+){0,2}?(?:watch|diver|chronograph|skeleton)\\b`));
   const rest = bare ? words.replace(bare[0], ' ') : words;
-  const not = '(?!\\s*(?:strap|lug|band|bracelet|thick|thin|stone|diamond))';
+  const not = '(?!\\s*(?:strap|lug|band|bracelet|thick|thin|stone|diamond|bigger|larger|wider|smaller|narrower))';
   const wide = rest.match(new RegExp(`${n}[\\s-]*(?:(?!strap|lug|band|bracelet)[a-z-]+[\\s-]+){0,2}?(?:case|watch|diameter|diver|chronograph|chrono|skeleton|piece|wide|across)\\b`))
     ?? rest.match(new RegExp(`(?:case|diameter|width|make it|sized?)\\D{0,15}?${n}${not}`));
-  return { thickness: bare ? Number(bare[1]) : null, diameter: wide && Number(wide[1]) >= 10 ? Number(wide[1]) : null };
+  let diameter = wide && Number(wide[1]) >= 10 ? Number(wide[1]) : null;
+  const wrist = /wrist/.test(rest);
+  if (diameter == null && !wrist) {
+    const inch = rest.match(/(\d(?:\.\d+)?)\s*(?:in\b|inch(?:es)?|["”″])/);
+    if (inch) diameter = Math.round(Number(inch[1]) * 25.4 * 2) / 2;
+  }
+  if (diameter == null && !/wrist[^.]{0,24}\d|\d[^.]{0,12}wrist/.test(rest)) {
+    const plain = rest.match(BARE_SIZE);
+    if (plain && Number(plain[1]) >= 22 && Number(plain[1]) <= 70 && !G.readBudget(rest)?.max) diameter = Number(plain[1]);
+  }
+  return { thickness: bare ? Number(bare[1]) : null, diameter, length: null };
 }
 
 function readDepth(words) {
@@ -411,7 +468,7 @@ const HOUSE_RULES = new Set(['engrave-bezel', 'shape-bezel', 'gem-metal', 'skele
 function analyse(brief, current, locks = []) {
   const items = [], patch = {};
   const words = String(brief ?? '').toLowerCase().trim();
-  if (!words || DEFINING.test(words)) return { items, patch };
+  if (!words || DEFINING.test(words)) return { items, patch, alt: null };
   const now = current ? normalize(current) : null;
   const add = (asked, verdict, why, instead) => items.push({ asked, verdict, why, instead });
 
@@ -424,7 +481,10 @@ function analyse(brief, current, locks = []) {
 
   // What the request is for.
   const shapeRule = [['rectangular', /\brectang/], ['square', /\bsquare/], ['tonneau', /\btonneau|\bbarrel/], ['cushion', /\bcushion/], ['round', /\bround\b/]].find(([, re]) => said(words, re));
-  const shape = shapeRule?.[0] ?? now?.caseShape ?? 'round';
+  const sized = readSizes(words);
+  // A width by a length is a shaped case.
+  const shape = shapeRule?.[0] ?? (sized.length ? (['tonneau', 'rectangular'].includes(now?.caseShape) ? now.caseShape : 'rectangular') : now?.caseShape ?? 'round');
+  let alt = null;
   const depth = readDepth(words);
   const dive = Boolean(said(words, /\bdiv(e|er|ers|ing)\b(?! bezel)/)) || now?.purpose === 'dive';
   const wr = depth ?? (dive ? Math.max(100, now?.waterResistance ?? 100) : null);
@@ -480,7 +540,7 @@ function analyse(brief, current, locks = []) {
   } else if (depth && offered.includes(depth)) patch.waterResistance = depth;
 
   // Size. The held values are what cannot be given up without telling the client.
-  const { thickness: thin, diameter } = readSizes(words);
+  const { thickness: thin, diameter } = sized;
   const seal = dive || depth ? Math.max(dive ? 100 : 30, patch.waterResistance ?? rated) : 30;
   const sealedShape = SHAPES[patch.caseShape ?? shape].maxWR >= seal ? patch.caseShape ?? shape : 'cushion';
   const hold = {
@@ -508,7 +568,23 @@ function analyse(brief, current, locks = []) {
     if (best) Object.assign(patch, hold, { caliber: best.design.caliber, dateWindow: false, crystalShape: 'flat', bezel: best.design.bezel, ...(!skeleton && { caseback: 'solid' }), ...(best.design.caseDiameter > (now?.caseDiameter ?? 39) && { caseDiameter: best.design.caseDiameter }) });
   }
 
-  if (diameter != null) {
+  if (sized.length) {
+    patch.caseShape = shape;
+    const drawn = Math.round(Math.min(MAX_D, Math.max(MIN_D, diameter)) * SHAPES[shape].ratio * 10) / 10;
+    if (Math.abs(drawn - sized.length) >= 1) add(`${diameter} × ${sized.length} mm case`, BEYOND, `The drawing keeps the usual proportion of a ${SHAPES[shape].name.toLowerCase()} case, ${diameter} × ${drawn} mm; a case cut to exactly ${sized.length} mm long is made to order, which is ordinary work for a case maker.`, `${diameter} mm wide and ${drawn} mm long.`);
+  }
+  // On a watch that exists, a width its own movement cannot fit is refused by physics alone: the nearest width is drawn, and the smaller calibre that would allow it is offered.
+  const here = now && diameter != null ? derive(normalize({ ...now, caseShape: shape, ...(false && {}) })) : null;
+  if (here && diameter < here.minCaseD && thin == null) {
+    const c = here.caliber, target = Math.max(diameter, MIN_D);
+    const keeps = (o) => ['chrono', 'gmt'].every((k) => !c.complications.includes(k) || o.complications.includes(k)) && (now.dialFinish !== 'skeleton' || o.type !== 'quartz');
+    const small = Object.entries(CALIBERS).filter(([id, o]) => keeps(o) && derive(normalize({ ...now, caseShape: shape, caliber: id, dateWindow: now.dateWindow && Boolean(o.datePos) })).minCaseD <= target)
+      .sort((a, b) => (a[1].type === c.type ? 0 : 1) - (b[1].type === c.type ? 0 : 1) || Math.abs(a[1].height - c.height) - Math.abs(b[1].height - c.height))[0]?.[0];
+    add(`${mm(diameter)} case`, 'possible with changes', `${c.name} is ${mm(c.casingD)} across; with ${mm(here.wall)} case walls for ${now.waterResistance} m and a ${mm(here.bezelWidth)} bezel around the dial, a case holding it cannot be narrower than ${mm(here.minCaseD)}.`,
+      `${mm(here.minCaseD)} with your ${c.name}${small ? `, or ${mm(target)} on the smaller ${CALIBERS[small].name} (${CALIBERS[small].type === 'manual' ? 'hand-wound' : CALIBERS[small].type}, ${mm(CALIBERS[small].casingD)} across)` : ''}.`);
+    patch.caseDiameter = here.minCaseD;
+    if (small) alt = { caseDiameter: target, caliber: small, ...(!CALIBERS[small].datePos && { dateWindow: false }) };
+  } else if (diameter != null) {
     const best = closest('caseDiameter', { base: now, hold, movement });
     if (diameter > MAX_D) {
       add(`${mm(diameter)} case`, BEYOND, `The drawing covers cases from ${MIN_D} to ${MAX_D} mm; a larger one is made to order and will wear very large on the wrist.`, `${MAX_D} mm, the largest it can draw.`);
@@ -569,7 +645,7 @@ function analyse(brief, current, locks = []) {
     Object.assign(item, { verdict: 'custom work', why: `${item.why} A specialist watchmaker can take it on.`, instead: `Written into your specification for your watchmaker to confirm and price. Meanwhile the drawing shows: ${item.instead}` });
     patch.customWork = [...new Set([...(patch.customWork ?? now?.customWork ?? '').split('; '), item.asked])].filter(Boolean).join('; ');
   }
-  return { items, patch };
+  return { items, patch, alt };
 }
 
 /** [{asked, verdict: 'not possible'|'custom work'|'possible with changes', why, instead}] for the client's words. Only physics is 'not possible'. */
@@ -593,13 +669,15 @@ export function undoReply(brief, current) {
 }
 
 // ---------- offline sketch reader ----------
-const COLOURS = { midnight: '#101a33', navy: '#1c3a63', blue: '#23508c', 'ice blue': '#a9c9da', emerald: '#0f4d3a', green: '#20452f', burgundy: '#5c1621', red: '#8c2027', salmon: '#d39a7c', champagne: '#d8c494', ivory: '#efe8d6', cream: '#efe8d6', white: '#f4f2ec', black: '#0d0e10', grey: '#6f7278', gray: '#6f7278', brown: '#4a2f20', turquoise: '#4fa9a5', purple: '#3d2a55' };
+const COLOURS = G.COLOURS;
 // A purpose sets a starting point that the design worlds may then dress.
+// A style word never brings precious metal or a kiln-fired dial with it: those are the client's to ask for.
+const modest = (patch) => ({ ...patch, ...(CASE_MATERIALS[patch.caseMaterial]?.precious && { caseMaterial: 'steel-316l' }), ...(patch.dialFinish === 'enamel' && { dialFinish: 'lacquer' }) });
 const MOODS = [
-  [/\bwarm/, { caseMaterial: 'gold-rose', handColor: 'gold' }], [/\barchitectur/, { caseShape: 'square', markers: 'batons' }], [/\bdeeper\b.*\b(dial|colou?r)/, { dialColor: '#101a33', dialFinish: 'sunburst' }],
-  [/\b(div(e|er|ing)|ocean|sea|swim)/, PRESETS.dive.patch], [/\b(dress|elegant|formal|wedding|evening)/, PRESETS.dress.patch],
-  [/\b(field|military|expedition|hik|outdoor)/, PRESETS.field.patch], [/\b(gmt|travel|time ?zone|pilot)/, PRESETS.travel.patch],
-  [/\b(chrono|racing|motorsport)/, PRESETS.chrono.patch], [/\b(deco|gatsby|1920|tank)/, PRESETS.salon.patch],
+  [/\bwarm(?!er\b)|\bwarmer,? (and )?more vintage/, { handColor: 'gold', markerColor: 'gilt' }], [/\barchitectur/, { caseShape: 'square', markers: 'batons' }], [/\bdeeper\b.*\b(dial|colou?r)/, { dialColor: '#101a33', dialFinish: 'sunburst' }],
+  [/\b(div(e|er|ing)|ocean|sea|swim)/, PRESETS.dive.patch, 'dive'], [/\b(dress|elegant|formal|wedding|evening)/, modest(PRESETS.dress.patch), 'dress'],
+  [/\b(field|military|expedition|hik|outdoor)/, PRESETS.field.patch, 'field'], [/\b(gmt|travel|time ?zone|pilot)/, PRESETS.travel.patch, 'travel'],
+  [/\b(chrono|racing|motorsport)/, PRESETS.chrono.patch, 'chrono'], [/\b(deco|gatsby|1920|tank)/, modest(PRESETS.salon.patch), 'salon'],
 ];
 // What the client names outright overrides everything else.
 const RULES = [
@@ -660,6 +738,7 @@ const GLOSSARY = [
   [/moon ?phase/, 'A moon phase shows the shape of the moon on a turning disc. It is not one of the ready movements here, but it can be commissioned as custom work.'],
   [/perpetual/, 'A perpetual calendar keeps the date correct through short months and leap years. It is not one of the ready movements here, but it can be commissioned as custom work.'],
   [/repeater/, 'A minute repeater chimes the time on demand with tiny hammers and gongs. It can be commissioned as custom work from a specialist.'],
+  [/\b(swiss|japanese|chinese|german)\b/, 'Where a movement is made matters less than how well it is made. Japanese ones are dependable and cheap to keep, Swiss ones cost more and carry more prestige, Chinese ones are honest value; a German watch at this scale takes a Swiss base finished in Germany.'],
   [/\bgmt\b|time ?zone/, 'A GMT watch has an extra hand that turns once in 24 hours, so it can show a second time zone. Here that is the Seiko TMI NH34A.'],
   [/tachy/, 'A tachymeter scale turns the time taken over a known distance into an average speed. It only works with a chronograph.'],
   [/chrono/, 'A chronograph is a stopwatch built into the watch, started and stopped with pushers. Here that is the hand-wound Seagull ST1901.'],
@@ -693,7 +772,7 @@ function thickness(base) {
 function answer(words, base) {
   const mentioned = MATERIAL_WORDS.filter(([re]) => re.test(words)).map(([, k]) => k);
   if (mentioned.length > 1) return mentioned.slice(0, 3).map((k) => materialLine(k, base)).join(' ');
-  if (/\bprice|\bcost|how much (is|would|will|does|for)|expensive|budget/.test(words)) return 'I have no price list to quote from. Finalise your design and invite offers: each maker quotes their own price.';
+  if (/\bprice|\bcost|how much (is|would|will|does|for)|expensive|budget/.test(words)) return base ? G.estimateLine(base) : 'The level decides the price far more than the style. Describe the watch and I give a rough range for it at three levels; the offers watchmakers send you replace any estimate of mine.';
   if (/lead ?time|how long (will|would|does|do|to)|when (will|would|can)|how soon|deliver/.test(words)) return 'Lead time is set by each maker and appears in their offer. Enamel, stone setting, meteorite and demanding case materials usually take longer.';
   if (/thick|\btall\b|how (thin|slim)/.test(words)) return thickness(base);
   if (/weigh|heavy|\bgrams?\b|how light/.test(words)) return base ? `About ${derive(base).weight} g, an estimate that includes the strap.` : 'Weight depends mostly on the case metal, size and strap. Keep a design and I can estimate it.';
@@ -720,17 +799,17 @@ function answer(words, base) {
 // Design worlds: each carries one idea across case, dial, hands, crown and strap.
 const THEMES = {
   observatory: ['The Observatory', 'A precision instrument: concentric tracks carried from the sector dial to fine blued hands.', { caliber: 'sellita-sw300-1', caseDiameter: 38, dialLayout: 'sector', dialFinish: 'matte', dialColor: '#e8dcc0', markers: 'breguet', markerColor: 'black', handStyle: 'leaf', handColor: 'blued', lugStyle: 'teardrop', strap: 'calf', strapColor: '#9a6b43', stitching: 'contrast' }],
-  engraver: ['The Engraver’s Cabinet', 'One scroll motif running over bezel and case, answered by barleycorn guilloché on the dial.', { caseDiameter: 39, caseMaterial: 'gold-rose', caseFinish: 'polished', dialFinish: 'guilloche', dialArt: 'barleycorn', dialColor: '#e8dcc0', engravingMotif: 'scroll', engravingOn: 'case-bezel', markers: 'roman', markerColor: 'black', handStyle: 'breguet', handColor: 'blued', crownStyle: 'onion', strap: 'alligator', strapColor: '#5c1621' }],
-  garden: ['The Winter Garden', 'A garden under glass: cloisonné enamel, a floral engraved bezel and gilt leaf hands.', { caseDiameter: 37, caseMaterial: 'gold-yellow', caseFinish: 'polished', dialFinish: 'enamel', dialArt: 'cloisonne', dialColor: '#0f4d3a', engravingMotif: 'floral', engravingOn: 'bezel', markers: 'batons', markerColor: 'gilt', handStyle: 'leaf', handColor: 'gold', lugStyle: 'teardrop', strap: 'ostrich', strapColor: '#5a3a26' }],
-  jewel: ['The Lapis Sky', 'Night sky in stone: lapis, diamonds at the hours, a cabochon crown and stepped white gold.', { caseMaterial: 'gold-white', caseFinish: 'polished', dialFinish: 'stone', dialArt: 'lapis', gem: 'lab-diamond', gemSetting: 'indices', markers: 'none', bezel: 'stepped', crownStyle: 'cabochon', handStyle: 'dauphine', handColor: 'gold', strap: 'lizard', strapColor: '#1f3150' }],
+  engraver: ['The Engraver’s Cabinet', 'One scroll motif running over bezel and case, answered by barleycorn guilloché on the dial.', { caseDiameter: 39, caseMaterial: 'bronze', coating: 'none', caseFinish: 'polished', dialFinish: 'guilloche', dialArt: 'barleycorn', dialColor: '#e8dcc0', engravingMotif: 'scroll', engravingOn: 'case-bezel', markers: 'roman', markerColor: 'black', handStyle: 'breguet', handColor: 'blued', crownStyle: 'onion', strap: 'alligator', strapColor: '#5c1621' }],
+  garden: ['The Winter Garden', 'A garden under glass: cloisonné enamel, a floral engraved bezel and gilt leaf hands.', { caseDiameter: 37, caseMaterial: 'steel-316l', caseFinish: 'polished', dialFinish: 'enamel', dialArt: 'cloisonne', dialColor: '#0f4d3a', engravingMotif: 'floral', engravingOn: 'bezel', markers: 'batons', markerColor: 'gilt', handStyle: 'leaf', handColor: 'gold', lugStyle: 'teardrop', strap: 'ostrich', strapColor: '#5a3a26' }],
+  jewel: ['The Lapis Sky', 'Night sky in stone: lapis, laboratory-grown diamonds at the hours, a cabochon crown and a stepped case in bright 904L steel.', { caseMaterial: 'steel-904l', caseFinish: 'polished', dialFinish: 'stone', dialArt: 'lapis', gem: 'lab-diamond', gemSetting: 'indices', markers: 'none', bezel: 'stepped', crownStyle: 'cabochon', handStyle: 'dauphine', handColor: 'gold', strap: 'lizard', strapColor: '#1f3150' }],
   cabinet: ['The Cabinet Maker', 'Straw marquetry, a coin-edge bezel and bronze that ages with its wearer.', { caseMaterial: 'bronze', coating: 'none', dialFinish: 'marquetry', dialArt: 'straw', bezel: 'coin', lugStyle: 'wire', markers: 'batons', markerColor: 'black', handStyle: 'syringe', handColor: 'black', strap: 'suede', strapColor: '#9a6b43', stitching: 'none' }],
   expedition: ['The Expedition Kit', 'Built to be read in bad light: raised numerals, cathedral hands, a conical crown and matte titanium.', { caseMaterial: 'titanium-5', caseFinish: 'beadblast', dialFinish: 'matte', dialColor: '#20452f', markers: 'arabic-raised', markerColor: 'white', handStyle: 'cathedral', handColor: 'white', crownStyle: 'conical', lume: 'c3', strap: 'suede', strapColor: '#4a2f20', stitching: 'contrast' }],
   tide: ['The Tide Line', 'A wave motif running from the guilloché dial to the engraved flanks of the case.', { dialFinish: 'guilloche', dialArt: 'wave', dialColor: '#1c3a63', engravingMotif: 'waves', engravingOn: 'case', handStyle: 'sword', handColor: 'silver', strap: 'rubber', strapColor: '#1f3150', lume: 'bgw9' }],
   nocturne: ['The Night Architecture', 'A layered black dial and geometric facets cut into a dark, integrated case.', { caliber: 'ljp-g100', caseShape: 'cushion', caseDiameter: 41, caseMaterial: 'titanium-5', coating: 'dlc-black', caseFinish: 'beadblast', lugStyle: 'integrated', dialLayout: 'layered', dialFinish: 'matte', dialColor: '#0d0e10', engravingMotif: 'geometric', engravingOn: 'case', markers: 'batons', markerColor: 'silver', handStyle: 'openworked', handColor: 'white', strap: 'rubber', strapColor: '#141416' }],
-  salon: ['The Deco Salon', 'Stepped lines repeated in the bezel, the sector dial and the engraved case.', { caliber: 'peseux-7001', caseShape: 'rectangular', caseDiameter: 30, caseMaterial: 'gold-yellow', caseFinish: 'polished', waterResistance: 30, crown: 'push-pull', bezel: 'stepped', dialLayout: 'sector', dialFinish: 'lacquer', dialColor: '#0d0e10', markers: 'roman', markerColor: 'gilt', engravingMotif: 'geometric', engravingOn: 'case', handStyle: 'dauphine', handColor: 'gold', lume: 'none', strap: 'lizard', strapColor: '#141416' }],
+  salon: ['The Deco Salon', 'Stepped lines repeated in the bezel, the sector dial and the engraved case.', { caliber: 'peseux-7001', caseShape: 'rectangular', caseDiameter: 30, caseMaterial: 'steel-316l', caseFinish: 'polished', waterResistance: 30, crown: 'push-pull', bezel: 'stepped', dialLayout: 'sector', dialFinish: 'lacquer', dialColor: '#0d0e10', markers: 'roman', markerColor: 'gilt', engravingMotif: 'geometric', engravingOn: 'case', handStyle: 'dauphine', handColor: 'gold', lume: 'none', strap: 'lizard', strapColor: '#141416' }],
   pure: ['The Quiet Line', 'Silence as a theme: white lacquer, wire lugs and nothing that does not tell the time.', { caliber: 'peseux-7001', caseDiameter: 37, waterResistance: 30, crown: 'push-pull', bezel: 'smooth', dialFinish: 'lacquer', dialColor: '#f4f2ec', markers: 'batons', markerColor: 'black', handStyle: 'baton', handColor: 'black', lume: 'none', lugStyle: 'wire', strap: 'calf', strapColor: '#1b1b1d', stitching: 'none' }],
   workshop: ['The Open Workshop', 'The movement itself as the dial: cool rhodium bridges inside a full chapter ring.', { dialFinish: 'skeleton', bridgeStyle: 'openworked', bridgeColor: 'rhodium', bridgeFinish: 'grained', chapterRing: 'full', markers: 'batons', handStyle: 'sword', handColor: 'blued' }],
-  heart: ['The Engraved Heart', 'Scrollwork carried from the bridges to bezel and case, raised gilt numerals on an upper arc, crown at 12.', { caliber: 'eta-6497-1', caseShape: 'round', caseDiameter: 44, caseMaterial: 'gold-rose', caseFinish: 'polished', waterResistance: 30, crown: 'push-pull', bridgeStyle: 'scroll', bridgeColor: 'gilt', bridgeFinish: 'polished', engravingMotif: 'scroll', engravingOn: 'case-bezel', chapterRing: 'arc', chapterColor: 'black', markers: 'arabic-raised', markerColor: 'gilt', handStyle: 'breguet', handColor: 'blued', lume: 'none', crownStyle: 'onion', crownPosition: '12', strap: 'alligator', strapColor: '#5c1621' }],
+  heart: ['The Engraved Heart', 'Scrollwork carried from the bridges to bezel and case, raised gilt numerals on an upper arc, crown at 12.', { caliber: 'eta-6497-1', caseShape: 'round', caseDiameter: 44, caseMaterial: 'bronze', coating: 'none', caseFinish: 'polished', waterResistance: 30, crown: 'push-pull', bridgeStyle: 'scroll', bridgeColor: 'gilt', bridgeFinish: 'polished', engravingMotif: 'scroll', engravingOn: 'case-bezel', chapterRing: 'arc', chapterColor: 'black', markers: 'arabic-raised', markerColor: 'gilt', handStyle: 'breguet', handColor: 'blued', lume: 'none', crownStyle: 'onion', crownPosition: '12', strap: 'alligator', strapColor: '#5c1621' }],
   lattice: ['The Night Lattice', 'Geometric openwork in black within a dark cushion case: structure and nothing else.', { caliber: 'peseux-7001', caseShape: 'cushion', caseDiameter: 38, caseMaterial: 'titanium-5', coating: 'dlc-black', caseFinish: 'beadblast', bridgeStyle: 'openworked', bridgeColor: 'black', bridgeFinish: 'polished', chapterRing: 'none', markers: 'none', handStyle: 'openworked', handColor: 'silver', strap: 'alligator', strapColor: '#0f4d3a', stitching: 'contrast' }],
 };
 // The two worlds offered beside the client's own words, by the kind of watch asked for.
@@ -793,7 +872,7 @@ const VOICE = {
 };
 
 /** The offline reader's first consultation: what was understood, three different ideas, the trade-off, and what to settle next. */
-function consult(wanted, mood, options, base, kind) {
+function consult(wanted, mood, options, base, kind, ask = true) {
   const understood = [mood.purpose && `a ${OPTIONS.purpose[mood.purpose].toLowerCase()} watch`, ...Object.entries(wanted).flatMap(([k, v]) => {
     if (k === 'caseMaterial') return [`${CASE_MATERIALS[v].name} case`];
     if (k === 'caseShape') return [`${SHAPES[v].name.toLowerCase()} shape`];
@@ -817,7 +896,7 @@ function consult(wanted, mood, options, base, kind) {
   const crafts = options.some((o) => productionRoute(o.design).name === 'Specialist crafts');
   const trade = `The trade-off to weigh: ${slim.name} sits lowest at ${slim.x.thickness} mm, ${tall.name} has the most presence at ${tall.x.thickness} mm and about ${tall.x.weight} g.${skeleton ? ' Openworking and engraving are weeks of handwork, and a skeleton is a little harder to read than a solid dial.' : ''}${crafts ? ' Hand crafts mean a longer wait and a higher price, which each maker quotes.' : ''}`;
   const [opening, question] = VOICE[kind] ?? VOICE.everyday;
-  return [`${opening} I read your words as ${understood.length ? understood.join(', ') : 'an open brief, so I have spread three ideas widely'}.`, lines.join('\n'), trade, `Pick one to work on, or simply tell me what to change. ${question}`].join('\n\n');
+  return [`${opening} I read your words as ${understood.length ? understood.join(', ') : 'an open brief, so I have spread three ideas widely'}.`, lines.join('\n'), trade, `Pick one to work on, or simply tell me what to change.${ask ? ` ${question}` : ''}`].join('\n\n');
 }
 
 // ---------- iterating in place ----------
@@ -884,7 +963,7 @@ const CRAFT = {
 };
 
 /** The current design with exactly the request applied, said plainly; two other readings at the side. */
-function iterate({ words, asked, base, kind, lead, checked, slim, alone = false, locks = [] }) {
+function iterate({ words, asked, base, kind, lead, checked, slim, alone = false, locks = [], follow = {}, notes = [], sides = [], wristKnown = false, shorts = [], did = null }) {
   asked = { ...asked };
   // What follows from a skeleton (no date window, a display back) is left to the engine, which gives the reason.
   if (asked.dialFinish === 'skeleton' && base.dialFinish !== 'skeleton') { delete asked.dateWindow; delete asked.caseback; }
@@ -897,7 +976,9 @@ function iterate({ words, asked, base, kind, lead, checked, slim, alone = false,
   let kept = locks.filter((part) => wish(part)).map((part) => ({ part, wanted: wish(part), text: lockText(part, wish(part), false) }));
   for (const k of lockedAsk) delete asked[k];
   let askedKeys = Object.keys(asked).filter((k) => asked[k] !== base[k]);
-  let fixed = autofix({ ...base, ...asked });
+  // What moves along with the request (a strap width with a new case size) is applied and reported as moved, unless its part is locked.
+  const along = Object.fromEntries(Object.entries(follow).filter(([k]) => !held.includes(k) && !askedKeys.includes(k)));
+  let fixed = autofix({ ...base, ...along, ...asked });
   const forcedLock = locks.filter((part) => LOCKS[part].some((k) => fixed.design[k] !== base[k]));
   if (forcedLock.length) {
     // The change cannot be built around the lock: the lock wins and the watch is left alone.
@@ -917,68 +998,413 @@ function iterate({ words, asked, base, kind, lead, checked, slim, alone = false,
   const before = derive(base), after = derive(made);
   const news = validate(made).filter((i) => i.level !== 'error' && !validate(base).some((o) => o.id === i.id) && !['wr-test', 'ghost-date', 'skeleton', 'engraving-work', 'enamel'].includes(i.id)).slice(0, 3).map((i) => i.message);
   const craft = [...new Set(mine.map((c) => CRAFT[c.field]?.(made)).filter(Boolean))].slice(0, 2);
-  const others = alone || !mine.length ? [] : readings(askedKeys, made, base, kind, held);
+  // Ideas the turn itself brings (the solid-gold level, the size a smaller calibre allows) come before the general ones.
+  const brought = sides.flatMap(([name, concept, patch, more]) => {
+    const side = autofix({ ...made, ...patch });
+    if (held.some((k) => side.design[k] !== base[k]) || G.sameDesign(side.design, made)) return [];
+    return [{ name, concept, story: concept, why: more?.why ?? reasons(side.design), design: side.design, adjusted: side.applied.map((a) => a.message), changes: changesBetween(base, side.design, [...askedKeys, ...Object.keys(patch)], side.applied), ...(more?.tier && { tier: more.tier(side.design) }) }];
+  });
+  const others = [...brought, ...(alone || !mine.length ? [] : readings(askedKeys, made, base, kind, held))].slice(0, 2);
   const also = [
     /\bcase\b/.test(words) && made.dialFinish === 'skeleton' && askedKeys.includes('dialFinish') && !checked.items.some((i) => /case metal/.test(i.asked)) && 'I took “skeleton” as the movement and dial openworked. If you also meant the case metal itself pierced, say “openwork the case” and I add it to the watchmaker’s notes.',
-    /\bgold\b/.test(words) && askedKeys.includes('caseMaterial') && !/case|watch/.test(words) && 'I took the gold as the case metal; say “gilt hands” or “a gold dial” if you meant those.',
+    /\bgold\b/.test(words) && (askedKeys.includes('caseMaterial') || askedKeys.includes('coating')) && !/case|watch/.test(words) && 'I took the gold as the colour of the case; say “gilt hands” or “a gold dial” if you meant those.',
+    askedKeys.includes('dialColor') && ['stone', 'marquetry', 'meteorite'].includes(made.dialFinish) && `A ${lower('dialFinish', made.dialFinish)} dial takes its colour from the material itself, so your colour is the nearest the material gives; for exactly this colour say “in lacquer” or “in enamel”.`,
   ].filter(Boolean);
-  const size = after.thickness !== before.thickness ? `It is now ${after.thickness} mm thick (it was ${before.thickness} mm) and about ${after.weight} g.`
-    : after.weight !== before.weight ? `It now weighs about ${after.weight} g (it was about ${before.weight} g).` : '';
+  const sized = ['caseDiameter', 'lugLength', 'caseShape', 'wrist'].some((k) => made[k] !== base[k]);
+  const size = [after.thickness !== before.thickness ? `It is now ${after.thickness} mm thick (it was ${before.thickness} mm) and about ${after.weight} g.`
+    : after.weight !== before.weight ? `It now weighs about ${after.weight} g (it was about ${before.weight} g).` : '',
+  sized && `Lug tip to lug tip it measures ${after.lugToLug} mm${after.lugToLug !== before.lugToLug ? ` (it was ${before.lugToLug} mm)` : ''}: it ${G.wearLine(made, made.wrist !== G_DEFAULT_WRIST || base.wrist !== G_DEFAULT_WRIST || wristKnown)}.`].filter(Boolean).join(' ');
   const message = [
     kept.map((k) => k.text).join(' '),
     `${lead}${mine.length ? `Done, on your watch itself. ${applied.replace(/[.]$/, '')}. Everything else is exactly as you had it.` : kept.length ? '' : askedKeys.length ? 'I could not make that change as asked; your watch is as it was.' : 'Your watch already has that, so nothing changed.'}${craft.length ? ` ${craft.join(' ')}` : ''}${size ? ` ${size}` : ''}`,
     refused.join(' '),
     moved.length && movedText(moved),
     slim,
+    ...notes,
     news.length && `Worth knowing: ${news.join(' ')}`,
     also.join(' '),
     others.length && `At the side, if you want to go further: ${others.map((o) => `${o.name} (${o.concept.charAt(0).toLowerCase()}${o.concept.slice(1).replace(/\.$/, '')})`).join('; ')}. They are only ideas; your watch stays as I have just made it unless you take one.`,
   ].filter(Boolean).join('\n\n');
   const first = { name: made.dialFinish === 'skeleton' && askedKeys.includes('dialFinish') ? 'Your watch, openworked' : 'Your watch, revised', story: applied, concept: `Your own watch with exactly this change: ${applied}.`, why: reasons(made), design: made, adjusted: fixed.applied.map((a) => a.message), changes };
-  return withFeasibility({ message, options: [first, ...others], suggestions: made.dialFinish === 'skeleton' ? ['Gilt bridges', 'No chapter ring', 'Hand-wound instead'] : SUGGESTIONS.slice(0, 3), inPlace: true, applied, ...(kept.length && { kept }) }, checked.items);
+  // The short reply: what I did, the one thing worth knowing, nothing else. The rest is on the cards and in `detail`.
+  const lowerFirst = (t) => `${t.charAt(0).toLowerCase()}${t.slice(1)}`;
+  const seen = mine.filter((c) => c.field !== 'customWork');
+  const done = mine.length ? did ?? (!seen.length ? 'Noted for your watchmaker.' : seen.length <= 2 ? `Done: ${lowerFirst(describeChanges(seen)).replace(/[.]$/, '')}.` : `Done: ${seen.length} changes, listed on the card.`) : null;
+  const short = [
+    kept.length ? kept.map((k) => k.text).join(' ') : done ?? (askedKeys.length ? 'I could not make that change, so your watch is as it was.' : 'Your watch already has that, so nothing changed.'),
+    kept.length ? done : shorts[0] ?? refused[0] ?? also[0] ?? (moved.length ? movedText(moved.slice(0, 2)).replace(/^[^.]*\.\s/, 'To make it work: ') : null),
+  ].filter(Boolean);
+  return withFeasibility({ message, short, options: [first, ...others], suggestions: made.dialFinish === 'skeleton' ? ['Gilt bridges', 'No chapter ring', 'Hand-wound instead'] : SUGGESTIONS.slice(0, 3), inPlace: true, applied, ...(kept.length && { kept }) }, checked.items);
 }
 
+const G_DEFAULT_WRIST = normalize().wrist;
 const PURPOSE_NEEDS = {
   dive: ['purpose', 'waterResistance', 'crown', 'bezel', 'bezelColor', 'lume'], dress: ['purpose', 'bezel', 'caseFinish'], field: ['purpose', 'markers', 'lume', 'caseFinish'],
   travel: ['purpose', 'caliber', 'bezel', 'bezelColor', 'dateWindow'], chrono: ['purpose', 'caliber', 'bezel', 'bezelColor', 'dateWindow'], salon: ['caseShape', 'markers'],
 };
 const PART_WORDS = /\b(dial|case|hands?|strap|bracelet|crown|bezel|back|lugs?|movement|buckle|clasp|numerals?|markers?|engrav\w*|crystal|glass|rotor|bridges?|logo|initials|drawing|artwork|symbol|letters?|writing|picture)\b/;
 
-export function sketch({ brief, current, imageCount = 0, locks = [] }) {
-  const words = brief.toLowerCase().trim();
+// ---------- the guide: level, cost, size and the build, around the reader ----------
+const GOLD_CASE = /(?<!white[ -])(?<!gilt )\b((rose|red|pink|yellow)[ -]?)?gold(en)?\b(?![ -]?(tone|plat|pvd|colou?r))(?! ([a-z-]+ ){0,2}(hands?|numerals|markers|bridges|dial|face|stitch\w*|indices|accents|details|strap|leaf|lettering|crown))/;
+const sentence = (t) => `${t.charAt(0).toUpperCase()}${t.slice(1)}`;
+const tierOf = (level, design, currency) => ({ level, label: G.LEVELS[level].label, estimate: G.priced(G.estimate(design), currency) });
+
+/** An option that is the client's own watch with a set of changes, for replies that do not go through `iterate`. */
+function optionFor(name, concept, design, base, more = {}) {
+  const fixed = autofix(design);
+  const keys = Object.keys(fixed.design).filter((k) => fixed.design[k] !== base[k]);
+  return { name, story: concept, concept, why: more.why?.length ? more.why : reasons(fixed.design), design: fixed.design, adjusted: fixed.applied.map((a) => a.message), changes: changesBetween(base, fixed.design, keys, fixed.applied), ...(more.tier && { tier: more.tier }) };
+}
+
+/** What this turn starts from: the words, the watch, and what the conversation has established. */
+function open({ brief, current, history, state }) {
+  const words = String(brief ?? '').toLowerCase().trim();
+  const st = G.recall({ state, history, fresh: !current, keys: PART_KEYS });
+  const told = G.readBudget(words), wristTold = G.readWrist(words);
+  if (told) st.budget = G.mergeBudget(st.budget, told);
+  // On a blank page "something cheaper" or "more premium" can only mean a level.
+  else if (!current && G.DIRECTION.down.test(words)) st.budget = G.mergeBudget(st.budget, { level: 1 });
+  else if (!current && G.DIRECTION.up.test(words)) st.budget = G.mergeBudget(st.budget, { level: 3 });
+  if (wristTold) st.wrist = wristTold.cm;
+  else if (!st.wrist && current && normalize(current).wrist !== G_DEFAULT_WRIST) st.wrist = normalize(current).wrist;
+  return { words, st, told, wristTold, currency: st.budget?.currency, base: current ? normalize(current) : null };
+}
+
+/** The build, one component a turn. Engine-made in every mode, so the offline reader and Claude give the same steps. Null when the words are not about the build. */
+function buildReply(ctx) {
+  const { st, words, base } = ctx, keys = PART_KEYS, done = st.build.done;
+  if (!base) return G.BUILD.start.test(words) && !isQuestion(words) ? null : null;
+  const label = (k) => G.PART_LABEL[k].toLowerCase();
+  const nextOpen = (after) => keys.slice(after ? keys.indexOf(after) + 1 : 0).find((k) => !done[k]) ?? keys.find((k) => !done[k] && k !== after) ?? null;
+  const chips = (step) => [...step.choices.slice(0, 2).map((c) => c.label), 'Keep as is'];
+  const show = (key, lead = '', shortLead = '') => {
+    Object.assign(st.build, { at: key }); st.asked.build = true;
+    const step = G.componentStep(base, key, st, PARTS_MAP);
+    return { message: `${lead}${G.stepText(step, st)}`, short: stepShort(step, shortLead), options: [], suggestions: chips(step), component: step };
+  };
+  const sum = (design, lead = '', shortLead = '') => {
+    st.build.at = null;
+    const open_ = keys.filter((k) => done[k] !== 'decided' && done[k] !== 'kept');
+    const short = [shortLead, `${G.BUILD.summary}: ${keys.length - open_.length} of ${keys.length} parts decided, roughly ${G.rangeText(G.estimate(design), ctx.currency)}.`, open_.length ? `Still open: ${open_.map(label).join(', ')}. Name one to go on, or press Finalise.` : 'Everything is decided: press Finalise when you are ready.'].filter(Boolean);
+    return { message: `${lead}${G.summary(design, st, keys)}`, short, options: [], suggestions: [...open_.slice(0, 2).map((k) => `Go to the ${label(k)}`), 'The same watch at three levels'].slice(0, 3) };
+  };
+  const at = st.build.at;
+  if (at) {
+    if (G.BUILD.stop.test(words)) return sum(base);
+    const step = G.componentStep(base, at, st, PARTS_MAP), chosen = G.pick(words, step);
+    if (chosen) {
+      const first = optionFor('Your watch, revised', `${G.PART_LABEL[at]}: ${chosen.label}.`, { ...base, ...chosen.patch }, base);
+      done[at] = 'decided';
+      const applied = describeChanges(first.changes) || `${G.PART_LABEL[at]}: ${chosen.label}`;
+      const next = nextOpen(at), lead = `Done, on your watch itself: ${chosen.label} for the ${label(at)} (${G.deltaText(chosen.estimateDelta)}). Everything else is exactly as you had it.\n\n`;
+      const shortLead = `Done: ${chosen.label} for the ${label(at)} (${G.deltaText(chosen.estimateDelta)}).`;
+      if (!next) return { ...sum(first.design, lead, shortLead), options: [first], inPlace: true, applied };
+      st.build.at = next;
+      const following = G.componentStep(first.design, next, st, PARTS_MAP);
+      return { message: `${lead}${G.stepText(following, st)}`, short: stepShort(following, shortLead), options: [first], suggestions: chips(following), inPlace: true, applied, component: following };
+    }
+    const kept = G.BUILD.keep.test(words), skipped = G.BUILD.skip.test(words);
+    if (kept || skipped) {
+      done[at] = kept ? 'kept' : 'skipped';
+      const next = nextOpen(at), lead = kept ? `Kept: the ${label(at)} stays as it is.\n\n` : `Skipped: the ${label(at)} stays open, and we can come back to it.\n\n`;
+      const shortLead = kept ? `Kept: ${label(at)} unchanged.` : `Skipped: ${label(at)} still open.`;
+      return next ? show(next, lead, shortLead) : sum(base, lead, shortLead);
+    }
+    const to = G.jumpTo(words);
+    if (to) return show(to);
+    if (G.BUILD.start.test(words)) return show(at);
+    return null; // a direct request: applied at once by the usual path, and the build waits where it was
+  }
+  if (G.BUILD.start.test(words)) {
+    const intro = Object.keys(done).length ? '' : 'Now let us decide how it is made, component by component: nine parts, one at a time. Each has real choices that keep the look you have agreed. “Keep” is always a good answer, you can jump anywhere (“go to the strap”), and a plain request (“make the movement Swiss”) is still done at once.\n\n';
+    return show(nextOpen(null) ?? keys[0], intro, intro ? 'Let us decide how it is made, one part at a time.' : '');
+  }
+  const to = Object.keys(done).length ? G.jumpTo(words) : null;
+  if (to) return show(to);
+  if (G.BUILD.happy.test(words) && words.split(/\s+/).length <= 9 && !st.asked.build && !said(words, /\bbut\b/)) {
+    st.asked.build = true;
+    return { message: 'I am glad. The look is settled, then, and nothing is lost if you change your mind later. When you are ready we can decide how it is made, component by component: the case metal, the crystal, the movement and where it comes from, the strap, each with its real choices and what they do to the price. Say “break it down” to begin, or simply keep refining the look.', short: ['Glad you like it.', 'Next we can choose how it is made, component by component: say “break it down”, or keep refining the look.'], options: [], suggestions: ['Break it down', 'The same watch at three levels', 'Show me three sizes'] };
+  }
+  return null;
+}
+
+/** A build step in three short sentences: the choices themselves are in `component`. */
+function stepShort(step, lead = '') {
+  const advice = `I would ${/^keep/i.test(step.recommended) ? 'keep it as it is' : `choose ${step.recommended}`}: pick below, or say “keep” or “skip”.`;
+  return [lead, `Component ${step.step} of ${step.of}: ${step.label}.${lead ? '' : ` Now: ${step.current.replace(/[.]$/, '')}.`}`, advice].filter(Boolean);
+}
+
+/** The same look at the other levels, beside the watch on screen, which stays as it is. */
+function levelsReply(ctx) {
+  const { base, st, currency } = ctx;
+  const mine = G.levelOf(base), est = G.estimate(base);
+  const others = G.levels(base, currency).filter((t) => !G.sameDesign(t.design, base));
+  const sides = [...others.filter((t) => t.level !== mine), ...others.filter((t) => t.level === mine)].slice(0, 2).sort((a, b) => a.level - b.level);
+  const first = optionFor('Your watch, as it is', `Your watch as drawn: the ${G.LEVELS[mine].label} level, roughly ${G.rangeText(est, currency)}.`, base, base, { tier: tierOf(mine, base, currency) });
+  const options = [first, ...sides.map((t) => optionFor(t.label, t.story, t.design, base, { why: G.differences(base, t.design), tier: { level: t.level, label: t.label, estimate: t.estimate } }))];
+  st.asked.level = true;
+  const lines = sides.map((t) => `${t.label}, roughly ${G.rangeText(G.estimate(t.design), currency)}. ${G.differences(base, t.design).slice(0, 3).join(' ')}`);
+  return {
+    message: [`Here is the same watch at three levels: the same case colour, dial, hands and strap to the eye, differing only in what drives the cost. Your watch stays on screen as it is: it sits at the ${G.LEVELS[mine].label} level, roughly ${G.rangeText(est, currency)}.`,
+      lines.length ? `At the side:\n${lines.map((l, i) => `${i + 1}. ${l}`).join('\n')}` : 'This look cannot honestly be made more simply or more richly than it is: there is no other level of it.',
+      `These are rough estimates for one piece, to help you choose a level: the offers watchmakers send you replace them.${st.budget ? ` For ${G.budgetText(st.budget)} the ${G.LEVELS[G.levelFor(base, st.budget)].label} level is the one that fits.` : ' Tell me a budget and I will say which fits.'} Take one by saying its name, or stay as you are.`].join('\n\n'),
+    short: ['Here is your watch at three price levels; yours stays on screen.', 'They look the same: each card shows what differs and a rough price.', st.budget ? `For your budget the ${G.LEVELS[G.levelFor(base, st.budget)].label} level fits.` : 'Pick one, or tell me a budget.'],
+    options, suggestions: [...sides.map((t) => `Take the ${t.label} level`), 'Under $2,000'].slice(0, 3), inPlace: true, applied: 'Nothing changed: your watch stays as it is while you compare the levels.', tiered: true,
+  };
+}
+
+/** One level down or up, on the watch itself. */
+function directionReply(ctx, way) {
+  const { base, st, currency } = ctx;
+  const mine = G.levelOf(base), before = G.estimate(base);
+  const order = way === 'down' ? [mine - 1, mine - 2] : [mine + 1, mine + 2];
+  const target = order.filter((l) => l >= 1 && l <= 3).find((l) => !G.sameDesign(G.atLevel(base, l), base));
+  if (!target) {
+    const levers = way === 'down'
+      ? ['a quartz movement', base.dialFinish !== 'sunburst' && base.dialFinish !== 'matte' && 'a simpler dial', base.gem !== 'none' && 'no stones', base.engravingMotif !== 'none' && 'no decorative engraving', base.caseShape !== 'round' && 'a round case', 'a smaller case'].filter(Boolean)
+      : ['hand engraving', 'a guilloché or enamel dial', 'stones at the hours', 'a decorated, chronometer-regulated movement'];
+    return { message: `Your watch is already at the ${way === 'down' ? 'simplest' : 'top'} level of this look (roughly ${G.rangeText(before, currency)}), so I have changed nothing. What would still ${way === 'down' ? 'lower' : 'raise'} it changes the watch itself: ${levers.join(', ')}. Name one and I do it.`, options: [], suggestions: way === 'down' ? ['Make it quartz', 'The same watch at three levels', 'A simpler dial'] : ['Add hand engraving', 'A guilloché dial', 'The same watch at three levels'] };
+  }
+  const design = G.atLevel(base, target), after = G.estimate(design), diffs = G.differences(base, design);
+  const first = optionFor('Your watch, revised', `The same look at the ${G.LEVELS[target].label} level.`, design, base, { why: diffs, tier: tierOf(target, design, currency) });
+  const further = [target + (way === 'down' ? -1 : 1)].filter((l) => l >= 1 && l <= 3).map((l) => [l, G.atLevel(base, l)]).filter(([, d]) => !G.sameDesign(d, design))
+    .map(([l, d]) => optionFor(G.LEVELS[l].label, `The same look one level ${way === 'down' ? 'lower' : 'higher'} still: roughly ${G.rangeText(G.estimate(d), currency)}.`, d, base, { why: G.differences(design, d), tier: tierOf(l, d, currency) }));
+  st.asked.level = true;
+  const where = G.against(after, st.budget);
+  return {
+    message: [`Done, on your watch itself: the same look, one level ${way}. It is now at the ${G.LEVELS[target].label} level, roughly ${G.rangeText(after, currency)} (it was ${G.rangeText(before, currency)}). To the eye it is the same watch: case colour, dial, hands, markers and strap look are as you had them.`,
+      `What changed, and what it ${way === 'down' ? 'gives up' : 'buys'}:\n${diffs.map((d) => `- ${d}`).join('\n')}`,
+      `${where ? `Against your budget (${G.budgetText(st.budget)}) this is ${where === 'inside' ? 'comfortably inside' : where === 'tight' ? 'reachable, at the lower end of the range' : 'still above it'}. ` : ''}${further.length ? `${further[0].name} waits at the side if you want to go further. ` : ''}These are estimates that watchmakers’ offers replace; say “undo” to go back.`].join('\n\n'),
+    short: [`Done: the same look, one level ${way}, now roughly ${G.rangeText(after, currency)} (it was ${G.rangeText(before, currency)}).`, 'The card lists what changed.', where === 'over' || where === 'far over' ? 'It is still above your budget.' : 'Say “undo” to go back.'],
+    options: [first, ...further], suggestions: [further[0] ? `Take the ${further[0].name} level` : 'The same watch at three levels', 'Undo', 'Break it down'], inPlace: true, applied: describeChanges(first.changes) || 'Nothing had to change.', tiered: true,
+  };
+}
+
+/** A question about money: the rough range, what drives it, and the same watch in another metal when one is named. */
+function costReply(ctx) {
+  const { base, st, words, currency } = ctx;
+  if (!base) {
+    const plain = G.levels(normalize(), currency);
+    return { short: [`It depends on the level: a plain watch runs roughly ${plain.map((t) => `${G.rangeText(G.estimate(t.design), currency)} (${t.label})`).join(', ')}.`, 'Real offers from watchmakers replace these.', 'Describe your watch, with a budget if you have one.'], message: `It depends far more on the level than on the style. For a plain three-hand watch, one piece made to order: ${plain.map((t) => `${t.label} roughly ${G.rangeText(G.estimate(t.design), currency)}`).join('; ')}. Precious metal, stones, enamel and hand engraving move it most. These are orientation only: the offers watchmakers send you replace them. Describe the watch, with or without a budget, and I draw it at the level that fits.`, options: [], suggestions: ['A dress watch under $2,000', 'A steel diver, middle level', 'No limit: a gold dress watch'] };
+  }
+  const est = G.estimate(base), where = G.against(est, st.budget);
+  const metal = MATERIAL_WORDS.find(([re]) => re.test(words))?.[1];
+  const other = metal && metal !== base.caseMaterial ? autofix({ ...base, caseMaterial: metal, coating: CASE_MATERIALS[metal].coatable ? base.coating : 'none' }).design : null;
+  const parts = [G.estimateLine(base, currency)];
+  if (other) parts.push(`In ${CASE_MATERIALS[metal].name} the same watch comes to roughly ${G.rangeText(G.estimate(other), currency)}, and about ${derive(other).weight} g on the wrist instead of ${derive(base).weight} g. I have not changed your watch: say “make it ${CASE_MATERIALS[metal].name.replace(/^\d+[A-Z]? /, '')}” and I do.`);
+  if (where) parts.push(`Against your budget (${G.budgetText(st.budget)}) that is ${where === 'inside' ? 'comfortably inside' : where === 'tight' ? 'reachable at the lower end of the range' : `above it; the ${G.LEVELS[G.levelFor(base, st.budget)].label} level of the same look fits better`}.`);
+  else if (!st.budget) parts.push('Tell me a budget and I fit the watch to it, or ask for “the same watch at three levels”.');
+  if (!st.budget) st.asked.level = true;
+  const short = [`Roughly ${G.rangeText(est, currency)} for one piece; real offers from watchmakers replace this.`,
+    other ? `In ${CASE_MATERIALS[metal].name} it would be roughly ${G.rangeText(G.estimate(other), currency)}.` : `Most of it is the ${est.drivers[0].part.toLowerCase()}.`,
+    where === 'over' || where === 'far over' ? 'That is above your budget: say “cheaper” for the same look at a lower level.' : !st.budget ? 'Tell me a budget and I fit the watch to it.' : null].filter(Boolean);
+  return { message: parts.join(' '), short, options: [], suggestions: [other ? `Make it ${CASE_MATERIALS[metal].name.replace(/^\d+[A-Z]? /, '')}` : 'Same look but cheaper', 'The same watch at three levels', 'Break it down'] };
+}
+
+/** A budget named with a watch on screen and nothing else asked: where the watch stands against it; nothing is changed. */
+function budgetReply(ctx) {
+  const { base, st, currency } = ctx;
+  const est = G.estimate(base), where = G.against(est, st.budget), mine = G.levelOf(base), fits = G.levelFor(base, st.budget);
+  const said_ = `Noted: ${G.budgetText(st.budget)}. I keep it in mind from here on.`;
+  const alt = fits !== mine ? G.atLevel(base, fits) : null;
+  st.asked.level = true;
+  const stands = `Your watch is roughly ${G.rangeText(est, currency)}${where ? `, ${where === 'inside' ? 'inside it' : where === 'tight' ? 'possible at the low end' : 'above it'}` : ''}.`;
+  if (!alt || G.sameDesign(alt, base) || (where === 'inside' && fits > mine && st.budget.level == null)) {
+    return { short: [`Noted: ${G.budgetText(st.budget)}.`, stands, fits > mine ? 'Say “more premium” to go up a level.' : null].filter(Boolean), message: `${said_} As drawn your watch is at the ${G.LEVELS[mine].label} level, roughly ${G.rangeText(est, currency)}${where ? `, which is ${where === 'inside' ? 'comfortably inside it' : where === 'tight' ? 'reachable at the lower end of that range' : 'above it, and this look cannot be made more simply: a quartz movement or a simpler dial would bring it down'}` : ''}. ${fits > mine ? `There is room to go up a level: say “make it more premium”. ` : ''}An estimate only: watchmakers’ offers replace it.`, options: [], suggestions: [fits > mine ? 'Make it more premium' : 'Same look but cheaper', 'The same watch at three levels', 'Break it down'] };
+  }
+  const first = optionFor('Your watch, as it is', `Your watch as drawn: roughly ${G.rangeText(est, currency)}.`, base, base, { tier: tierOf(mine, base, currency) });
+  const side = optionFor(G.LEVELS[fits].label, `The same look at the ${G.LEVELS[fits].label} level: roughly ${G.rangeText(G.estimate(alt), currency)}.`, alt, base, { why: G.differences(base, alt), tier: tierOf(fits, alt, currency) });
+  return {
+    message: [`${said_} As drawn your watch is at the ${G.LEVELS[mine].label} level, roughly ${G.rangeText(est, currency)}${where === 'over' || where === 'far over' ? `, which is ${where === 'far over' ? 'well ' : ''}above it. What drives it most: ${est.drivers.slice(0, 2).map((l) => `${l.part.toLowerCase()} (${l.note})`).join(' and ')}` : ''}.`,
+      `The closest version ${fits < mine ? 'inside your budget' : 'at the level you named'} is at the side: the same look at the ${G.LEVELS[fits].label} level, roughly ${G.rangeText(G.estimate(alt), currency)}. ${G.differences(base, alt).slice(0, 3).join(' ')}`,
+      `I have not changed your watch. Say “take the ${G.LEVELS[fits].label} level” and it is done; these are estimates that watchmakers’ offers replace.`].join('\n\n'),
+    short: [`Noted: ${G.budgetText(st.budget)}.`, stands, `The closest version that fits is in Ideas: say “take the ${G.LEVELS[fits].label} level”.`],
+    options: [first, side], suggestions: [`Take the ${G.LEVELS[fits].label} level`, 'The same watch at three levels', 'Break it down'], inPlace: true, applied: 'Nothing changed: your watch stays as it is.', tiered: true,
+  };
+}
+
+const sizeStory = (d, wristKnown) => { const x = derive(d); return `${d.caseDiameter} mm wide, ${x.lugToLug} mm lug to lug, ${x.thickness} mm thick, about ${x.weight} g: it ${G.wearLine(d, wristKnown)}.`; };
+/** The same watch at up to three sizes, the one on screen first. */
+function sizesReply(ctx) {
+  const { base, st } = ctx;
+  const known = Boolean(st.wrist), d = known ? { ...base, wrist: st.wrist } : base;
+  const rec = known ? G.sizeFor(st.wrist, d).diameter : base.caseDiameter;
+  const list = G.sizes(d, rec).filter((v) => v.caseDiameter !== base.caseDiameter).sort((a, b) => Math.abs(a.caseDiameter - rec) - Math.abs(b.caseDiameter - rec)).slice(0, 2).sort((a, b) => a.caseDiameter - b.caseDiameter);
+  const first = optionFor('Your watch, as it is', sizeStory(base, known), base, base);
+  const options = [first, ...list.map((v) => optionFor(`At ${v.caseDiameter} mm`, sizeStory(v, known), v, base))];
+  const min = derive(base).minCaseD;
+  if (!known) st.asked.size = true;
+  return {
+    message: [`The same watch at ${options.length === 3 ? 'three sizes' : 'the sizes it can take'}, nothing else changed. On screen, as it is: ${sizeStory(base, known)}`,
+      list.length ? `At the side:\n${list.map((v, i) => `${i + 1}. ${sizeStory(v, known)}`).join('\n')}` : '',
+      known ? `${G.lugRule(st.wrist)} For your wrist I would choose ${rec} mm.` : `To say which is right for you I need one fact: your wrist measurement (${G.MEASURE}), or a watch you already own and like the size of.`,
+      `Any size can be made, in half millimetres; with this movement the case cannot go below ${min} mm.`].filter(Boolean).join('\n\n'),
+    short: [`Here is your watch at ${options.length === 3 ? 'three sizes' : 'the sizes it can take'}: ${options.map((o) => `${o.design.caseDiameter} mm`).join(', ')}. Yours stays on screen.`, known ? `For your ${st.wrist} cm wrist I would pick ${rec} mm.` : 'Tell me your wrist size (measure it with a strip of paper) and I pick one for you.'],
+    options, suggestions: [...list.map((v) => `Make it ${v.caseDiameter}`), known ? 'A bit thinner' : 'My wrist is 17 cm'].slice(0, 3), inPlace: true, applied: 'Nothing changed: your watch stays as it is while you compare sizes.', sized: true,
+  };
+}
+
+/** Adds what every reply carries: the estimate and fit of each option, the budget echo, colour play, one invitation at most. */
+function close(out, ctx, { model = false } = {}) {
+  const { st, base, currency } = ctx;
+  const first = out.options[0];
+  for (const o of out.options) { o.estimate = G.priced(G.estimate(o.design), currency); o.fit = G.fitOf(o.design); }
+  const before = [], after = [];
+  let warn = null, invite = null;
+  if (first && !out.component && !out.tiered && st.budget?.max != null && !model) {
+    const est = G.estimate(first.design), where = G.against(est, st.budget);
+    if ((where === 'over' || where === 'far over') && out.inPlace && base && est.low > G.estimate(base).low) {
+      // Budget advises, it never refuses: the change is made, the cost is said first, and the closest version inside the budget is offered.
+      const inside = G.atLevel(first.design, G.levelFor(first.design, st.budget));
+      const offer = !G.sameDesign(inside, first.design) && G.estimate(inside).low < est.low;
+      if (offer && out.options.length >= 3) out.options.pop();
+      if (offer) out.options.push(Object.assign(optionFor(`Inside ${G.budgetText(st.budget).replace(/^under /, '')}`, `The same change at the ${G.LEVELS[G.levelOf(inside)].label} level: roughly ${G.rangeText(G.estimate(inside), currency)}.`, inside, base, { why: G.differences(first.design, inside), tier: tierOf(G.levelOf(inside), inside, currency) }), { estimate: G.priced(G.estimate(inside), currency), fit: G.fitOf(inside) }));
+      warn = `This brings it to roughly ${G.rangeText(est, currency)}, ${where === 'far over' ? 'far ' : ''}above your budget (${G.budgetText(st.budget)})${offer ? '; a version inside it is in Ideas' : ''}.`;
+      before.push(`A word on cost first: with this change the rough estimate is ${G.rangeText(est, currency)}, ${where === 'far over' ? 'far ' : ''}above your budget (${G.budgetText(st.budget)}). What drives it: ${est.drivers.slice(0, 2).map((l) => `${l.part.toLowerCase()} (${l.note})`).join(' and ')}. I have made the change all the same, because it is your watch and only physics says no.${offer ? ` The closest version inside your budget waits at the side: ${out.options.at(-1).concept}` : ''}`);
+    } else if (!out.inPlace && (where === 'over' || where === 'far over')) {
+      warn = `Even made simply it comes to roughly ${G.rangeText(est, currency)}, above your budget (${G.budgetText(st.budget)}).`;
+      after.push(`An honest word on the budget: even made as simply as this look allows, it comes to roughly ${G.rangeText(est, currency)}, above your budget (${G.budgetText(st.budget)}). One watch made to order carries a case, a dial and a watchmaker’s hours that a factory spreads over thousands. The surest savings are a quartz movement, a plain dial and a round steel case: say so and I draw it.`);
+    }
+  }
+  const tint = out.inPlace && first?.changes?.find((c) => c.asked && (c.field === 'dialColor' || c.field === 'strapColor'));
+  if (tint && !out.component) {
+    const sh = G.shadesFor(first.design, tint.field);
+    out.shades = G.shadesList(sh);
+    if (!model && sh) after.push(G.shadesLine(sh));
+  }
+  if (model) {
+    for (const k of Object.keys(G.INVITE)) if (String(out.message).includes(G.INVITE[k])) st.asked[k] = true;
+  } else if (first && !out.component && !st.build.at) {
+    // One invitation at most, and never one already given: the level first, the size the turn after.
+    const topic = out.tiered || out.sized ? null : !st.budget && !st.asked.level ? 'level' : !st.wrist && !st.asked.size ? 'size' : null;
+    const d = first.design, x = derive(d);
+    if (topic === 'level') {
+      const lvl = G.levelOf(d);
+      if (!out.inPlace && !ctx.sizeSaid) after.push(`Size: I drew it ${d.caseDiameter} mm wide, usual for this kind of watch; any size can be made, so say yours.`);
+      after.push(`I have drawn this at ${lvl === 2 ? 'the middle level' : lvl === 1 ? 'the simplest level' : 'the top level, because of the materials you named'} (${G.caseName(d)}, ${x.caliber.name}, ${OPTIONS.quality[d.quality].toLowerCase()} finishing): roughly ${G.rangeText(G.estimate(d), currency)}, an estimate that watchmakers’ offers replace. Name a budget and I fit the watch to it; or shall I show you “the same watch at three levels”?`);
+      invite = `It is drawn at ${lvl === 2 ? 'a middle price level' : lvl === 1 ? 'the simplest price level' : 'the top price level'}, roughly ${G.rangeText(G.estimate(d), currency)}: tell me a budget, or ask for it at three levels.`;
+      out.suggestions = ['The same watch at three levels', ...out.suggestions];
+    } else if (topic === 'size') {
+      after.push(`On size: it is ${d.caseDiameter} mm wide and ${x.lugToLug} mm from lug tip to lug tip, a usual size for this kind of watch, and any size can be made. For a true fit, what does your wrist measure (${G.MEASURE}), or which watch do you already own and like the size of?`);
+      invite = `It is ${d.caseDiameter} mm wide: for a true fit, measure your wrist with a strip of paper and tell me.`;
+      out.suggestions = ['Show me three sizes', ...out.suggestions];
+    }
+    if (topic) st.asked[topic] = true;
+  }
+  // A plain request made in the middle of the build decides its part there and then.
+  if (first && !out.component && out.inPlace && !out.tiered && (st.build.at || Object.keys(st.build.done).length)) {
+    for (const c of first.changes ?? []) {
+      const part = c.asked && PART_KEYS.find((k) => partFields(k).includes(c.field));
+      if (part) st.build.done[part] = 'decided';
+    }
+    if (st.build.at && st.build.done[st.build.at] === 'decided') st.build.at = PART_KEYS.slice(PART_KEYS.indexOf(st.build.at) + 1).find((k) => !st.build.done[k]) ?? PART_KEYS.find((k) => !st.build.done[k]) ?? null;
+  }
+  if (first && !out.component && st.build.at && !model) after.push(`The build is still open at the ${G.PART_LABEL[st.build.at].toLowerCase()} (part ${PART_KEYS.indexOf(st.build.at) + 1} of ${PART_KEYS.length}): say “go to the ${G.PART_LABEL[st.build.at].toLowerCase()}” to carry on.`);
+  const long = [...before, out.message, ...after].filter(Boolean).join('\n\n');
+  if (out.short && !model) {
+    // Simple above all: what I did, what I assumed, one next step. Everything else is on the cards, in the structured fields and in `detail`.
+    const [did, why, next] = out.short;
+    const waits = st.build.at && !out.component ? `The build waits at the ${G.PART_LABEL[st.build.at].toLowerCase()}: say “go to the ${G.PART_LABEL[st.build.at].toLowerCase()}”.` : null;
+    out.message = [did, warn ?? why, invite ?? next ?? waits].filter(Boolean).join(' ');
+    out.detail = long;
+  } else out.message = long;
+  delete out.short;
+  const shown = first?.design ?? base;
+  if (shown) out.estimate = G.priced(G.estimate(shown), currency);
+  if (out.component) out.total = out.component.total;
+  out.suggestions = [...new Set(out.suggestions ?? [])].slice(0, 3);
+  delete out.tiered; delete out.sized;
+  Object.assign(out, G.echo(st));
+  if (!ctx.passed) G.remember(st);
+  return out;
+}
+
+/**
+ * The build step for this turn, when the words are about the build ("break it down", "keep", "2", "go to the strap").
+ * Engine-made, so no model is needed for it; null for every other turn.
+ */
+export function guidedReply({ brief, current, history, state }) {
+  if (undoReply(String(brief ?? ''), current)) return null;
+  const ctx = { ...open({ brief, current, history, state }), passed: Boolean(state) || Array.isArray(history) };
+  const out = buildReply(ctx);
+  return out ? close(out, ctx) : null;
+}
+
+export function sketch(request) {
+  const { brief, current, history, state } = request;
+  const ctx = { ...open(request), passed: Boolean(state) || Array.isArray(history) };
+  const { words, base, st } = ctx;
+  if (undoReply(brief, base)) return read(request, ctx);
+  const built = buildReply(ctx);
+  if (built) return close(built, ctx);
+  const asking = isQuestion(words) || DEFINING.test(words);
+  if (base && G.ASKS_LEVELS.test(words)) return close(levelsReply(ctx), ctx);
+  if (base && G.ASKS_SIZES.test(words)) return close(sizesReply(ctx), ctx);
+  if (asking && G.ASKS_COST.test(words) && !/\b(thick|weigh|water|swim)\b/.test(words)) return close(costReply(ctx), ctx);
+  const way = !asking && base && !ctx.told ? (G.DIRECTION.down.test(words) ? 'down' : G.DIRECTION.up.test(words) ? 'up' : null) : null;
+  if (way) return close(directionReply(ctx, way), ctx);
+  if (base && !asking && /\b(take|choose|go with|i(’|')?ll have|make it) the (essential|signature|heirloom)\b/.test(words)) {
+    const level = ['essential', 'signature', 'heirloom'].findIndex((l) => words.includes(l)) + 1, design = G.atLevel(base, level);
+    const first = optionFor('Your watch, revised', `The same look at the ${G.LEVELS[level].label} level.`, design, base, { why: G.differences(base, design), tier: tierOf(level, design, ctx.currency) });
+    st.asked.level = true;
+    return close({ message: G.sameDesign(design, base) ? `Your watch is already at the ${G.LEVELS[level].label} level of this look, so nothing changed.` : `Done, on your watch itself: the same look at the ${G.LEVELS[level].label} level, roughly ${G.rangeText(G.estimate(design), ctx.currency)}.\n\n${G.differences(base, design).map((d) => `- ${d}`).join('\n')}`, short: [G.sameDesign(design, base) ? `Your watch is already at the ${G.LEVELS[level].label} level, so nothing changed.` : `Done: now at the ${G.LEVELS[level].label} level, roughly ${G.rangeText(G.estimate(design), ctx.currency)}.`, 'The card lists what changed.'], options: [first], suggestions: ['Break it down', 'Show me three sizes', 'Undo'], inPlace: true, applied: describeChanges(first.changes) || 'Nothing had to change.', tiered: true }, ctx);
+  }
+  return read(request, ctx);
+}
+
+function read({ brief, current, imageCount = 0, locks = [] }, ctx) {
+  const { words, st } = ctx;
   const base = normalize(current);
   const known = current ? base : null;
   const checked = analyse(brief, known, locks);
-  const say = (message) => withFeasibility({ message, options: [], suggestions: SUGGESTIONS.slice(0, 3) }, checked.items);
+  const say = (message) => close(withFeasibility({ message, options: [], suggestions: SUGGESTIONS.slice(0, 3) }, checked.items), ctx);
   const held = locks.filter((part) => Object.hasOwn(LOCKS, part));
   const inPlace = (turn) => {
-    const out = iterate({ ...turn, locks: held });
-    REDO.set(out, (parts) => iterate({ ...turn, locks: parts }));
+    const out = close(iterate({ ...turn, locks: held }), ctx);
+    // Composed again around the locks, the reply carries the same guide fields.
+    REDO.set(out, (parts) => close(iterate({ ...turn, locks: parts }), { ...ctx, passed: true }));
     return out;
   };
   const undone = undoReply(brief, known);
   if (undone) return undone;
   const blind = imageCount > 0 || PHOTO.test(words) ? `${BLIND} ` : '';
   if (/what can you (do|help)|how does this work|^help\b/.test(words)) {
-    return say(`${blind}I am a simple offline reader. I pick up materials, shapes, colours, styles and size changes, and answer common questions about thickness, weight, fit, water, movements and materials.`);
+    return say(`${blind}I am a simple offline reader. I pick up materials, shapes, colours, sizes, budgets and styles, answer common questions about cost, thickness, weight, fit, water, movements and materials, and can take you through the build part by part (“break it down”).`);
   }
   if (isQuestion(words)) {
-    return say(`${blind}${answer(words, known) ?? 'This offline reader cannot answer that one. Ask about thickness, weight, fit, water resistance, movements or materials, or tell me what to change.'}`);
+    return say(`${blind}${answer(words, known) ?? 'This offline reader cannot answer that one. Ask about cost, thickness, weight, fit, water resistance, movements or materials, or tell me what to change.'}`);
   }
 
   let wanted = {}, mood = {};
-  for (const [re, patch] of MOODS) {
-    if (!re.test(words)) continue;
+  const notes = [], sides = [], shorts = [];
+  let did = null;
+  // Any colour, by name or by code. A colour's own name is not a style: "British racing green" is not a racing watch.
+  const colours = G.coloursIn(words);
+  const styleWords = colours.reduce((t, c) => t.replace(c.name, ' '), words);
+  for (const [re, patch, preset] of MOODS) {
+    if (!re.test(styleWords)) continue;
     // On a watch that already exists, a purpose brings only what that purpose needs: the client's metal, dial, hands and strap stay.
-    const needs = current && Object.entries(PRESETS).find(([, p]) => p.patch === patch)?.[0];
+    const needs = current && preset;
     mood = { ...mood, ...(needs ? Object.fromEntries(PURPOSE_NEEDS[needs].filter((k) => k in patch).map((k) => [k, patch[k]])) : patch) };
   }
   if (current && mood.waterResistance) mood.waterResistance = Math.max(mood.waterResistance, base.waterResistance);
-  if (current && /\bdeeper\b.*\b(dial|colou?r)/.test(words)) {
+  const deeperDial = current && /\bdeeper\b.*\b(dial|colou?r)/.test(words);
+  if (deeperDial) {
     delete mood.dialFinish;
     mood.dialColor = `#${base.dialColor.slice(1).match(/../g).map((h) => Math.round(parseInt(h, 16) * 0.55).toString(16).padStart(2, '0')).join('')}`;
   }
   for (const [re, patch] of RULES) if (said(words, re)) wanted = { ...wanted, ...patch };
+
+  // "Gold" is a colour before it is a metal: without a word for solid gold or a budget that reaches it, the case is drawn
+  // in gold-tone PVD on steel, the reading is said, and solid 18K is offered as the upper level.
+  const gold = said(words, GOLD_CASE);
+  let goldLook = null;
+  if (gold && (!wanted.caseMaterial || /^gold-(yellow|rose)$/.test(wanted.caseMaterial) || wanted.caseMaterial === 'steel-316l')) {
+    const hue = /rose|red|pink/.test(gold[0]) ? 'rose' : 'yellow';
+    const solid = G.SOLID_GOLD.test(words) || st.budget?.unlimited || (st.budget && G.levelFor(normalize({ ...base, ...mood, ...wanted, caseMaterial: `gold-${hue}`, coating: 'none' }), st.budget) === 3);
+    if (solid) Object.assign(wanted, { caseMaterial: `gold-${hue}`, coating: 'none' });
+    else { Object.assign(wanted, G.goldLook(hue, current ? base.customWork : '')); if (hue !== 'rose') delete wanted.customWork; goldLook = hue; }
+  }
   if (/\b(no|without|remove|drop|lose)\b[^.,;]{0,20}\b(diamonds?|stones?|gems?|rubies|ruby)\b/.test(words)) {
     delete wanted.gem; delete wanted.bezel;
     Object.assign(wanted, { gem: 'none', ...(base.bezel === 'gemset' && { bezel: 'smooth' }) });
@@ -987,22 +1413,65 @@ export function sketch({ brief, current, imageCount = 0, locks = [] }) {
   if (wanted.gem && wanted.gem !== 'none' && /restraint|discreet|subtl|sparing|just a few|a touch of/.test(words) && !/bezel/.test(words)) { delete wanted.bezel; wanted.gemSetting = 'indices'; }
   if (/\b(no|without|remove|drop|lose)\b[^.,;]{0,20}\bengrav/.test(words)) wanted.engravingMotif = 'none';
   if (/\b(no|without|remove|drop|lose)\b[^.,;]{0,12}\b(numerals|markers|indices)\b/.test(words)) wanted.markers = 'none';
-  // Each colour goes to the part named beside it: "a green dial and a black strap".
-  let rest = words;
-  const colours = Object.keys(COLOURS).sort((a, b) => b.length - a.length).flatMap((c) => {
-    const m = rest.match(new RegExp(`\\b${c}\\b(?![ -]?gold)((?:[ -][a-z]+){0,2})`));
-    if (!m) return [];
-    rest = rest.replace(m[0], ' ');
-    return [[c, m[1], m.index]];
-  });
-  for (const [c, after, at] of colours) {
-    const before = words.slice(Math.max(0, at - 24), at);
-    if (/\b(hands?|bridges?|numerals|markers|bezel|case|stitch\w*|lume)\b/.test(after)) continue;
-    const strap = /strap|alligator|leather|lizard|ostrich|suede|rubber|calf|nato|band/.test(after) || (!/dial|face/.test(after) && /strap[a-z ]{0,12}(in|to|is|be)? ?$/.test(before)) || (colours.length === 1 && /strap|band/.test(words) && !/dial|face/.test(words));
-    wanted[strap ? 'strapColor' : 'dialColor'] = COLOURS[c];
+
+  // A colour goes to the part named beside it: "a teal dial and a cognac strap".
+  const toneNotes = {};
+  for (const c of colours) {
+    const tone = [['handColor', /\bhands?\b/], ['markerColor', /\b(numerals|markers|indices)\b/], ['bezelColor', /\bbezel\b/], ['chapterColor', /\b(chapter|ring)\b/], ['bridgeColor', /\bbridges?\b/]].find(([, re]) => re.test(c.after));
+    if (/\b(case|lume)\b/.test(c.after)) continue;
+    if (/\bstitch/.test(c.after)) { wanted.stitching = 'contrast'; toneNotes.Stitching = c; continue; }
+    if (tone) {
+      // These parts are drawn in a fixed set of tones: the nearest is drawn, and the exact colour is written for the watchmaker.
+      if (wanted[tone[0]] !== undefined) continue;
+      const near = G.nearestTone(tone[0], c.hex);
+      wanted[tone[0]] = near.value;
+      if (!near.exact) toneNotes[G.TONE_PART[tone[0]]] = c;
+      continue;
+    }
+    const strap = /strap|alligator|leather|lizard|ostrich|suede|rubber|calf|nato|band/.test(c.after) || (!/dial|face/.test(c.after) && /strap[a-z ]{0,12}(in|to|is|be)? ?$/.test(c.before)) || (colours.length === 1 && /strap|band/.test(words) && !/dial|face/.test(words));
+    wanted[strap ? 'strapColor' : 'dialColor'] = c.hex;
   }
-  if (/\b(bigger|larger|large|oversize)/.test(words)) wanted.caseDiameter = base.caseDiameter + 2;
-  if (/\b(smaller|small|petite)/.test(words)) wanted.caseDiameter = base.caseDiameter - 2;
+  // A nudge on the colour already there: "a bit darker", "warmer", "more like the strap".
+  const push = current && !colours.length && !deeperDial ? G.nudgeIn(words) : null;
+  if (push && !/\b(case|metal|hands?|vintage)\b/.test(words)) {
+    const field = /\b(strap|band|leather)\b/.test(words) && push.kind !== 'like' ? 'strapColor' : push.kind === 'like' && push.other === 'dialColor' ? 'strapColor' : 'dialColor';
+    if (!(field === 'dialColor' && base.dialFinish === 'skeleton')) {
+      wanted[field] = push.kind === 'like' ? G.blend(base[field], base[push.other], 0.5) : G.nudge(base[field], push.kind, push.amount);
+      const how = { lighter: 'lighter', deeper: 'deeper', warmer: 'warmer', cooler: 'cooler', muted: 'more muted', vivid: 'more vivid', like: `halfway towards the ${push.other === 'strapColor' ? 'strap' : 'dial'}` }[push.kind];
+      did = `Done: the ${field === 'strapColor' ? 'strap' : 'dial'} is now ${how}.`;
+      shorts.push('Say “more” to go further.');
+      notes.push(`The ${field === 'strapColor' ? 'strap' : 'dial'} is now ${how}: ${G.colourName(wanted[field])}, ${wanted[field]} (it was ${base[field]}). Say “more” to go further, or “undo”.`);
+    }
+  }
+
+  // Size: a little, a lot, by so many millimetres; conventions and wishes are read and said.
+  const sizes = readSizes(words);
+  const from = current ? base.caseDiameter : mood.caseDiameter ?? base.caseDiameter;
+  const wears = words.match(/wears? (a (bit|little) )?(bigger|larger|smaller)/);
+  const by = words.match(/(\d+(?:\.\d)?)\s*(?:mm|millimet(?:re|er)s?)\s*(bigger|larger|wider|smaller|narrower)/);
+  const step = by ? Number(by[1]) : /\b(a (bit|little|touch|shade|hair|tad)|slightly)\b/.test(words) ? 1 : /\b(much|a lot|far|way)\b/.test(words) ? 4 : 2;
+  const sizeTalk = !/wrists?\b/.test(words.replace(/(small|slim|big|large|thin|narrow|wide)[a-z ]{0,10}wrists?/, 'wrist')) || true;
+  if (!wears && sizeTalk && /\b(bigger|larger|wider|oversized?|more presence)\b|\blarge\b(?! (wrists?|seconds|date|numerals))/.test(words)) wanted.caseDiameter = from + step;
+  if (!wears && sizeTalk && /\b(smaller|narrower|petite|more discreet)\b|\bsmall\b(?! (wrists?|seconds|date|numerals))/.test(words)) wanted.caseDiameter = from - step;
+  if (wears) {
+    const larger = wears[3] !== 'smaller';
+    wanted.lugLength = larger ? 'long' : 'short';
+    shorts.push(`I made the lugs (the arms that hold the strap) ${larger ? 'longer so it wears bigger' : 'shorter so it wears smaller'}.`);
+    notes.push(larger ? 'To make it wear larger than its figure I lengthened the lugs, which stretches it across the wrist; a slimmer bezel and a lighter dial do the same, say so if you want them.' : 'To make it wear smaller than its figure I shortened the lugs, which brings lug to lug in.');
+  }
+  const whose = /\b(wom[ae]n|ladies|lady|feminine)\b/.test(words) ? 'women' : /\bunisex\b/.test(words) ? 'unisex' : /\b(m[ae]n[’']?s|gents?|masculine)\b/.test(words) ? 'men' : null;
+  if (whose && sizes.diameter == null && wanted.caseDiameter == null && /size|watch|wrist/.test(words)) {
+    wanted.caseDiameter = { women: (mood.purpose ?? base.purpose) === 'dress' ? 34 : 36, men: 40, unisex: 38 }[whose];
+    shorts.push(`I took that as ${wanted.caseDiameter} mm, the usual today; any size can be made.`);
+    notes.push(`I took “${whose === 'unisex' ? 'unisex' : `${whose}’s`} size” as ${wanted.caseDiameter} mm, today’s convention. It is only a convention: any size can be made, and a wrist measurement serves better than a label.`);
+  }
+  if (/(not|n[’']t|never) (hide|disappear|vanish|get lost|be lost)[^.]{0,24}cuff/.test(words) && sizes.diameter == null && wanted.caseDiameter == null) {
+    wanted.caseDiameter = from + 2;
+    shorts.push('I made it 2 mm wider so it shows past a cuff.');
+    notes.push('I read “should not hide under a cuff” as wanting presence, so I made it 2 mm wider. If you meant the opposite, a watch that slips under a cuff, say “thinner”.');
+  }
+  const lw = words.match(/(\d{2})\s*mm\s*(?:wide\s*)?(?:strap|lugs?|band|bracelet)|(?:strap|lug|band)\s*width[^\d]{0,12}(\d{2})/);
+  if (lw) wanted.lugWidth = G.lugFor(Number(lw[1] ?? lw[2]) * 2);
   const engraved = brief.match(/engrav\w*[^"“]*["“]([^"”]{1,40})["”]/i);
   if (engraved) wanted.engraving = engraved[1];
 
@@ -1013,50 +1482,180 @@ export function sketch({ brief, current, imageCount = 0, locks = [] }) {
     if (/hand[ -]?w(ou|i)nd|manual/.test(words)) wanted.caliber = 'peseux-7001';
     if (/\bautomatic/.test(words)) wanted.caliber = 'sellita-sw200-1';
   }
-  const sizes = readSizes(words);
+
+  // Where the movement is made: the calibre of that origin which keeps the watch's functions and fits its case.
+  const origin = G.ORIGINS.find(([, re]) => said(words, re));
+  if (origin && (current || origin[0] !== 'Switzerland')) {
+    const so = normalize({ ...base, ...mood, ...wanted, caliber: current ? base.caliber : mood.caliber ?? base.caliber });
+    const type = /\bautomatic|self[ -]?winding/.test(words) ? 'automatic' : /hand[ -]?w(ou|i)nd|manual/.test(words) ? 'manual' : /\bquartz/.test(words) ? 'quartz' : undefined;
+    const name = CALIBERS[so.caliber].name;
+    if (origin[0] === 'Germany') {
+      delete wanted.caliber;
+      wanted.customWork = G.setNote(wanted.customWork ?? (current ? base.customWork : ''), 'Movement origin', 'German: a Swiss base, decorated and regulated in Germany (three-quarter plate, swan-neck regulator, blued screws)');
+      shorts.push('No German movement is sold on its own, so I noted a Swiss one finished in Germany for your watchmaker.');
+      notes.push(`${G.GERMAN}. I have written that into the notes for your watchmaker to confirm and price, and kept the ${name} in the drawing meanwhile.`);
+    } else if (CALIBERS[so.caliber].origin === origin[0] && !type) {
+      delete wanted.caliber;
+      shorts.push(`Your movement is already ${origin[2]}: the ${name}.`);
+      notes.push(`Your movement is already ${origin[2]}: the ${name}.`);
+    } else {
+      const id = G.calibreOf(so, { origin: origin[0], type });
+      if (id) { wanted.caliber = id; if (!CALIBERS[id].datePos) wanted.dateWindow = false; shorts.push(`It is made in ${CALIBERS[id].origin}: ${CALIBERS[id].upkeep.split(/(?<=[.])\s/)[0].replace(/^./, (ch) => ch.toLowerCase())}`); notes.push(`${CALIBERS[id].name}: ${CALIBERS[id].note.charAt(0).toLowerCase()}${CALIBERS[id].note.slice(1)}. ${CALIBERS[id].upkeep}`); } else {
+        delete wanted.caliber;
+        wanted.customWork = G.setNote(wanted.customWork ?? (current ? base.customWork : ''), 'Movement origin', `${origin[2]}, to be sourced`);
+        shorts.push(`No ready ${origin[2]} movement fits this watch, so I noted the wish for your watchmaker.`);
+        notes.push(`None of the ready ${origin[2]} calibres keeps this watch’s functions inside its ${so.caseDiameter} mm case, so I kept the ${name} in the drawing and wrote the wish into the notes: your watchmaker can source one.`);
+      }
+    }
+  }
   // On a watch that already exists, "slimmer" pulls the gentle levers first and keeps the movement.
   let slim = '';
-  if (current && /\b(thin|slim)/.test(words) && sizes.thickness == null && !/hand[ -]?w(ou|i)nd|manual|quartz/.test(words)) {
+  const cuffed = /(under|beneath) (a |the |my )?(shirt )?cuff/.test(words) && !/(not|n[’']t|never) (hide|disappear|vanish)/.test(words);
+  const thinnest = /as (thin|slim|flat) as (possible|you can|it gets|can be|it can)|\bthinnest\b|\bslimmest\b|ultra[ -]?thin/.test(words);
+  if (current && thinnest && sizes.thickness == null) {
+    // Every lever at once, on a calibre of the same kind that still fits this case.
+    for (const k of ['caliber', 'dateWindow', 'waterResistance', 'crown', 'bezel', 'crystalShape', 'caseback']) delete wanted[k];
+    const c = CALIBERS[base.caliber], dive = base.purpose === 'dive';
+    const levers = { crystalShape: 'flat', dialLayout: 'standard', ...(base.dialFinish !== 'skeleton' && base.engravingOn !== 'movement' && { caseback: 'solid' }), ...(!dive && { waterResistance: 30, crown: 'push-pull' }) };
+    const fits = Object.entries(CALIBERS).filter(([, o]) => o.type === c.type && ['chrono', 'gmt'].every((k) => !c.complications.includes(k) || o.complications.includes(k)) && (base.dialFinish !== 'skeleton' || o.skeletonisable || o === c))
+      .map(([id, o]) => [id, normalize({ ...base, ...levers, caliber: id, dateWindow: base.dateWindow && Boolean(o.datePos) })]).filter(([, d]) => derive(d).minCaseD <= base.caseDiameter && isBuildableHere(d))
+      .sort((a, b) => derive(a[1]).thickness - derive(b[1]).thickness)[0];
+    if (fits) {
+      Object.assign(wanted, levers, { caliber: fits[0], dateWindow: fits[1].dateWindow });
+      const now = derive(fits[1]).thickness;
+      did = `Done: it is now ${now} mm thick, as thin as this watch can go.`;
+      slim = `As thin as this watch can honestly go while staying itself: ${now} mm (it was ${derive(base).thickness} mm). I pulled every lever: a flat crystal${levers.caseback ? ', a solid back' : ''}${levers.waterResistance && base.waterResistance > 30 ? ', a 30 m rating with a push-pull crown, which thins the crystal and case back' : ''}${fits[0] !== base.caliber ? `, and the ${CALIBERS[fits[0]].name} (${CALIBERS[fits[0]].height} mm high against ${c.height} mm)` : `, keeping your ${c.name}, the slimmest of its kind that fits`}. Thinner still takes an ultra-thin calibre made to order: say so and I note it for the watchmaker.`;
+    }
+  } else if (current && (/\b(thin|slim)/.test(words) || cuffed) && sizes.thickness == null && !/hand[ -]?w(ou|i)nd|manual|quartz/.test(words)) {
     for (const k of ['caliber', 'dateWindow', 'waterResistance', 'crown', 'bezel', 'crystalShape', 'caseback']) delete wanted[k];
     Object.assign(wanted, { crystalShape: 'flat', ...(base.dialFinish !== 'skeleton' && base.engravingOn !== 'movement' && { caseback: 'solid' }), ...(base.dialLayout === 'layered' && { dialLayout: 'standard' }) });
     const thinner = Object.values(CALIBERS).filter((c) => c.type === CALIBERS[base.caliber].type && c.height < CALIBERS[base.caliber].height).sort((a, b) => a.height - b.height)[0];
     const steps = [base.crystalShape !== 'flat' && 'a flat crystal', wanted.caseback && base.caseback !== 'solid' && 'a solid back', wanted.dialLayout && 'a single-level dial'].filter(Boolean);
     slim = `${steps.length ? `To slim it I took the gentle steps first (${steps.join(', ')}), keeping your ${CALIBERS[base.caliber].name}.` : `The gentle steps (a flat crystal, a solid back) are already taken on this watch, and I have kept your ${CALIBERS[base.caliber].name}.`} The next steps, if you want them: ${[thinner && `the ${thinner.name} (${thinner.height} mm against ${CALIBERS[base.caliber].height} mm)`, base.waterResistance > 30 && 'a lower depth rating, which thins the crystal and back'].filter(Boolean).join(', or ') || 'there are none left on these parts'}.`;
   }
+  const carried = wanted.customWork;
   Object.assign(wanted, checked.patch);
-  const notes = [
+  // Notes written this turn (a PVD tone, a movement origin) and the engine's own custom work are kept together.
+  if (carried && wanted.customWork !== carried) wanted.customWork = [...new Set([...carried.split('; '), ...String(wanted.customWork ?? '').split('; ')])].filter(Boolean).join('; ');
+  for (const [part, c] of Object.entries(toneNotes)) {
+    wanted.customWork = G.setNote(wanted.customWork ?? (current ? base.customWork : ''), `${part} colour`, `${c.name} (${c.hex})`);
+    shorts.push(`The drawing shows the nearest tone; your exact ${c.name} is noted for the watchmaker.`);
+    notes.push(`${part} are drawn in a fixed set of tones, so the drawing shows the nearest one; your exact ${c.name} (${c.hex}) is written into the notes for the watchmaker.`.replace(/^(Stitching|Bezel insert|Chapter ring) are/, '$1 is'));
+  }
+  // The wrist is part of the watch: it sizes the strap and tells how the case will wear.
+  if (ctx.wristTold) wanted.wrist = ctx.wristTold.cm;
+  else if (current && st.wrist && base.wrist !== st.wrist && !held.includes('wrist')) wanted.wrist = st.wrist;
+  // The strap follows the case: about half its width.
+  const follow = {};
+  if (wanted.caseDiameter != null && wanted.lugWidth == null) {
+    const was = current ? base.lugWidth : mood.lugWidth ?? base.lugWidth;
+    const fitted = G.resized({ ...base, ...mood, ...wanted, lugWidth: was }, wanted.caseDiameter).lugWidth;
+    if (fitted !== was) { if (current) follow.lugWidth = fitted; else wanted.lugWidth = fitted; }
+  }
+  ctx.sizeSaid = wanted.caseDiameter != null;
+  // Physics is the only thing that says no, and it says why, with the figures.
+  const tight = current && checked.items.find((i) => /cannot be narrower/.test(i.why));
+  if (tight) shorts.unshift(`This movement needs a case of at least ${wanted.caseDiameter} mm, so I made it ${wanted.caseDiameter} mm${checked.alt ? `; ${checked.alt.caseDiameter} mm works with a smaller movement, shown in Ideas` : ''}.`);
+  if (tight) notes.unshift(`You asked for a ${tight.asked}, and that is the one thing physics will not give this movement. ${tight.why} So I have made it the nearest width that works: ${tight.instead}`);
+  const cut = current && checked.items.find((i) => /usual proportion of a/.test(i.why));
+  if (cut) { notes.push(cut.why); shorts.push('The drawing keeps the usual shape; your exact length is noted for the watchmaker.'); }
+  if (checked.alt && current) sides.push([`At ${checked.alt.caseDiameter} mm`, `Your watch at the ${checked.alt.caseDiameter} mm you asked for, on the smaller ${CALIBERS[checked.alt.caliber].name}: the one way to that size.`, { ...checked.alt, lugWidth: G.resized({ ...base, ...checked.alt }, checked.alt.caseDiameter).lugWidth }]);
+  if (goldLook) {
+    const solid = { caseMaterial: `gold-${goldLook}`, coating: 'none' };
+    const made = normalize({ ...base, ...mood, ...wanted });
+    shorts.unshift('I read “gold” as the colour, so the case is gold-coated steel; solid 18K gold is in Ideas.');
+    notes.push(`I read “gold” as the colour you want, not as solid gold, so I have not assumed the most expensive metal: the case is steel with a ${goldLook === 'rose' ? 'rose-gold' : 'gold'}-tone PVD coating, the sound middle way${goldLook === 'rose' ? ' (the drawing shows the catalogue’s yellow tone; the rose tone is written for the watchmaker)' : ''}. Solid 18K ${goldLook} gold is the upper level of the same look, roughly ${G.rangeText(G.estimate({ ...made, ...solid, customWork: G.setNote(made.customWork, 'PVD tone', null) }), ctx.currency)} against ${G.rangeText(G.estimate(made), ctx.currency)}: say “solid gold” and I make it so.`);
+    sides.unshift([`In solid 18K ${goldLook} gold`, `The same watch with the case in solid 18K ${goldLook} gold: the upper level of this look.`, { ...solid, customWork: G.setNote(made.customWork, 'PVD tone', null) }, { tier: (d) => tierOf(3, d, ctx.currency) }]);
+  }
+  if (ctx.wristTold && current) {
+    const d = normalize({ ...base, ...wanted }), rec = G.sizeFor(d.wrist, d);
+    did = `Noted: a ${d.wrist} cm wrist.`;
+    shorts.push(`For it I would pick ${rec.diameter} mm${rec.diameter === d.caseDiameter ? ', which is what your watch is' : `; yours is ${d.caseDiameter} mm, and the ${rec.diameter} mm version is in Ideas`}.`);
+    notes.push(`${ctx.wristTold.exact ? '' : `I took “${ctx.wristTold.said}” as about ${d.wrist} cm; a measurement is better (${G.MEASURE}). `}${G.lugRule(d.wrist)} For this watch on your wrist I would choose ${rec.diameter} mm${rec.diameter === d.caseDiameter ? ', which is what it is' : ` (it is ${d.caseDiameter} mm now)`}; nothing larger than ${rec.largest} mm stays inside the wrist with these lugs.`);
+    if (Math.abs(rec.diameter - d.caseDiameter) >= 1 && wanted.caseDiameter == null) sides.push([`At ${rec.diameter} mm`, `Your watch at ${rec.diameter} mm, the size I would choose for a ${d.wrist} cm wrist.`, { caseDiameter: rec.diameter, lugWidth: G.resized(d, rec.diameter).lugWidth }]);
+  }
+  const hints = [
     UNAVAILABLE.test(words) && 'Tourbillons, moon phases, perpetual calendars and repeaters are custom work: a specialist watchmaker confirms and prices them.',
     BRANDS.test(words) && 'I will not copy another house’s design, name or logo, but I can draw an original watch in a similar spirit.',
   ].filter(Boolean).join(' ');
-  const lead = `${blind}${notes ? `${notes} ` : ''}`;
-  const read = Object.keys(wanted).length + Object.keys(mood).length > 0;
+  const lead = `${blind}${hints ? `${hints} ` : ''}`;
+  const read_ = Object.keys(wanted).length + Object.keys(mood).length > 0;
   const freely = /variation|bolder|daring|surprise|different|another|ideas|directions|inspire/.test(words);
   const skeleton = (wanted.dialFinish ?? (current ? base.dialFinish : null)) === 'skeleton';
-  const kind = wanted.dialFinish === 'skeleton' ? 'skeleton' : KINDS.find(([, re]) => re.test(words))?.[0] ?? (current && skeleton ? 'skeleton' : current && WORLDS[base.purpose] ? base.purpose : 'everyday');
-  if (!read && !freely) {
+  const kind = wanted.dialFinish === 'skeleton' ? 'skeleton' : KINDS.find(([, re]) => re.test(styleWords))?.[0] ?? (current && skeleton ? 'skeleton' : current && WORLDS[base.purpose] ? base.purpose : 'everyday');
+  // Nothing to draw, but something true to say ("make it Swiss" on a watch that already is).
+  if (current && !read_ && !freely && notes.length) return close(withFeasibility({ message: `${lead}${notes.join(' ')} Nothing on your watch has changed.`, short: [shorts[0] ?? notes[0], 'Nothing on your watch has changed.'], options: [], suggestions: ['Break it down', 'The same watch at three levels', 'Show me three sizes'] }, checked.items), ctx);
+  if (!read_ && !freely) {
+    if (current && ctx.told) return close(budgetReply(ctx), ctx);
     if (blind) return say(`${lead}Which colours, shape or metal in it appeal to you?`);
     // A wish this simple reader cannot translate is still a wish: it goes to the watchmaker word for word.
     if (current && (PART_WORDS.test(words) || words.split(/\s+/).length > 5) && !OTHER_HOUSES.test(brief)) {
-      const note = [...new Set([...base.customWork.split('; '), brief.trim().slice(0, 200)])].filter(Boolean).join('; ').slice(0, 300);
-      return inPlace({ words, alone: true, asked: { customWork: note }, base, kind, lead, checked, slim: 'This simple offline reader could not turn those words into a drawing, so I have written them, word for word, into the watchmaker’s notes on your watch: nothing you asked for is lost, and the full designer will draw it when it is back.' });
+      const note = [...new Set([...base.customWork.split('; '), brief.trim().slice(0, 200)])].filter(Boolean).join('; ').slice(0, 600);
+      return inPlace({ words, alone: true, did: 'I could not draw that here, so I wrote it into the notes for your watchmaker, word for word.', asked: { customWork: note }, base, kind, lead, checked, slim: 'This simple offline reader could not turn those words into a drawing, so I have written them, word for word, into the watchmaker’s notes on your watch: nothing you asked for is lost, and the full designer will draw it when it is back.' });
     }
     if (current) return say(`${lead}I could not read a change there. Which part should change: the case, metal, dial, hands or strap?`);
   }
-  if (current && read && !freely) return inPlace({ words, asked: { ...mood, ...wanted }, base, kind, lead, checked, slim });
+  if (current && read_ && !freely) return inPlace({ words, asked: { ...mood, ...wanted }, follow, notes, sides, shorts, did, base, kind, lead, checked, slim, wristKnown: Boolean(st.wrist) });
 
-  const drawn = readReply({
-    message: 'Three directions.',
-    options: directions(words, mood, wanted, base, current, sizes.thickness != null, kind),
-    suggestions: wanted.dialFinish === 'skeleton' ? ['Hand-wound, with gilt bridges', 'Automatic, in rhodium', 'No chapter ring'] : SUGGESTIONS.slice(0, 3),
-  }, base, '', { iterating: false });
-  return withFeasibility({ ...drawn, message: `${lead}${consult(wanted, mood, drawn.options, base, kind)}` }, checked.items);
+  // A first brief. What is known about level and wrist shapes every idea; nothing about either is assumed in silence.
+  const fitted = (patch) => {
+    let d = normalize({ ...base, ...patch });
+    if (st.wrist) d = normalize({ ...d, wrist: st.wrist });
+    if (st.wrist && wanted.caseDiameter == null) d = G.resized(d, G.sizeFor(st.wrist, d).diameter);
+    if (st.budget) d = G.atLevel(autofix(d).design, G.levelFor(autofix(d).design, st.budget));
+    return st.wrist || st.budget ? d : patch;
+  };
+  const ideas = directions(words, mood, wanted, base, current, sizes.thickness != null, kind).map((o) => ({ ...o, design: fitted(o.design) }));
+  const chips = wanted.dialFinish === 'skeleton' ? ['Hand-wound, with gilt bridges', 'Automatic, in rhodium', 'No chapter ring'] : SUGGESTIONS.slice(0, 3);
+  const [opening] = VOICE[kind] ?? VOICE.everyday;
+  const wristLine = st.wrist ? ` Sized for your ${st.wrist} cm wrist: ${G.lugRule(st.wrist)}` : '';
+
+  // The same look at three levels: asked for, or owed because "gold" spans from a coating to a kilo of money.
+  if (G.ASKS_LEVELS.test(words) || (goldLook && !st.budget)) {
+    const look = autofix(normalize({ ...base, ...ideas[0].design })).design;
+    const best = st.budget ? G.levelFor(look, st.budget) : 2;
+    const tiers = G.levels(look, ctx.currency).sort((a, b) => (a.level === best ? -1 : b.level === best ? 1 : a.level - b.level));
+    const drawn = readReply({ message: 'Three levels.', options: tiers.map((t) => ({ name: t.label, story: t.story, concept: `The same watch to the eye, at the ${t.label} level: ${t.line ?? G.LEVELS[t.level].line}.`, why: t.why, design: t.design })), suggestions: [] }, base, '', { iterating: false, plain: true });
+    drawn.options.forEach((o, i) => { o.tier = { level: tiers[i].level, label: tiers[i].label, estimate: G.priced(G.estimate(o.design), ctx.currency) }; });
+    st.asked.level = true;
+    const x = derive(look);
+    const message = [`${lead}${opening}`,
+      `${goldLook ? `I read “gold” as the colour you want, not as a wish for solid 18K gold, so I have not assumed the most expensive metal. ` : ''}Here is the same watch at three levels: identical to the eye (${{ yellow: 'gold-coloured', rose: 'rose-gold-coloured', white: 'white-metal', carbon: 'forged carbon' }[G.hueOf(look)] ?? G.hueOf(look)} case, ${OPTIONS.dialFinish[look.dialFinish].toLowerCase()} dial, ${OPTIONS.handStyle[look.handStyle].toLowerCase()} hands, ${OPTIONS.strap[look.strap].toLowerCase()} strap), ${look.caseDiameter} mm wide and ${x.lugToLug} mm lug to lug, differing only in what drives the cost.`,
+      drawn.options.map((o, i) => `${i + 1}. ${o.name}${i === 0 ? ' (on screen)' : ''}, roughly ${G.rangeText(G.estimate(o.design), ctx.currency)}. ${sentence(G.caseName(o.design))}, ${derive(o.design).caliber.name} (${derive(o.design).caliber.origin}), ${OPTIONS.quality[o.design.quality].toLowerCase()} finishing, ${OPTIONS.crystal[o.design.crystal].toLowerCase()}, ${OPTIONS.strap[o.design.strap].toLowerCase()} strap${G.getNote(o.design, 'Strap') ? ` (${G.getNote(o.design, 'Strap')})` : ''}.`).join('\n'),
+      `Each card lists exactly what it adds over the level below and what that buys. The figures are rough estimates for one piece: the offers watchmakers send you replace them.${wristLine}`,
+      st.budget ? `For ${G.budgetText(st.budget)} the ${G.LEVELS[best].label} level is the one that fits, so it is the one on screen.` : 'Tell me a budget, or which level feels right, and we carry on from there.'].join('\n\n');
+    const short = [goldLook ? 'I read “gold” as the colour, not solid gold.' : null, `Here is the same watch at three price levels, ${look.caseDiameter} mm wide; each card shows what differs and a rough price.`, st.budget ? `The ${G.LEVELS[best].label} level fits your budget, so it is on screen.` : 'Pick one, or tell me a budget.'].filter(Boolean);
+    return close(withFeasibility({ ...drawn, message, short, suggestions: [...drawn.options.slice(1).map((o) => `Take the ${o.name} level`), 'Under $2,000'].slice(0, 3), tiered: true }, checked.items), ctx);
+  }
+  if (G.ASKS_SIZES.test(words)) {
+    const look = autofix(normalize({ ...base, ...ideas[0].design })).design;
+    const list = G.sizes(look, st.wrist ? G.sizeFor(st.wrist, look).diameter : look.caseDiameter);
+    const mid = list[Math.floor(list.length / 2)], order = [mid, ...list.filter((v) => v !== mid)];
+    const drawn = readReply({ message: 'Three sizes.', options: order.map((v) => ({ name: `At ${v.caseDiameter} mm`, story: sizeStory(v, Boolean(st.wrist)), concept: sizeStory(v, Boolean(st.wrist)), why: reasons(v), design: v })), suggestions: [] }, base, '', { iterating: false, plain: true });
+    if (!st.wrist) st.asked.size = true;
+    const message = [`${lead}${opening}`, `Here is the same watch at three sizes, nothing else changed:\n${drawn.options.map((o, i) => `${i + 1}. ${sizeStory(o.design, Boolean(st.wrist))}${i === 0 ? ' (on screen)' : ''}`).join('\n')}`,
+      st.wrist ? `${G.lugRule(st.wrist)} For your wrist I would choose ${mid.caseDiameter} mm.` : `To say which is right for you I need one fact: your wrist measurement (${G.MEASURE}), or a watch you already own and like the size of.`].join('\n\n');
+    const short = [`Here is the same watch at three sizes: ${drawn.options.map((o) => `${o.design.caseDiameter} mm`).join(', ')}.`, st.wrist ? `For your ${st.wrist} cm wrist I would pick ${mid.caseDiameter} mm.` : 'Tell me your wrist size (measure it with a strip of paper) and I pick one for you.'];
+    return close(withFeasibility({ ...drawn, message, short, suggestions: [...drawn.options.slice(1).map((o) => `Make it ${o.design.caseDiameter}`), 'My wrist is 17 cm'].slice(0, 3), sized: true }, checked.items), ctx);
+  }
+
+  const drawn = readReply({ message: 'Three directions.', options: ideas, suggestions: chips }, base, '', { iterating: false, plain: true });
+  // One question at most: when the guide is about to invite a budget or a wrist size, the style question waits.
+  const invites = (!st.budget && !st.asked.level) || (!st.wrist && !st.asked.size);
+  const level = st.budget ? `\n\nI have kept all three at the ${G.LEVELS[G.levelOf(drawn.options[0].design)].label} level for ${G.budgetText(st.budget)}: the first comes to roughly ${G.rangeText(G.estimate(drawn.options[0].design), ctx.currency)}, an estimate that watchmakers’ offers replace. Say “more premium” or “cheaper” to move the level without changing the look.` : '';
+  const d0 = drawn.options[0].design;
+  const short = [`${lead}Here are three different ideas, about ${d0.caseDiameter} mm wide; the first follows your words most closely.`,
+    shorts[0] ?? (st.budget ? `All three are kept at the ${G.LEVELS[G.levelOf(d0)].label} level for your budget (${G.budgetText(st.budget)}).` : st.wrist ? `They are sized for your ${st.wrist} cm wrist.` : null),
+    'Pick one, or tell me what to change.'];
+  return close(withFeasibility({ ...drawn, short, message: `${lead}${consult(wanted, mood, drawn.options, base, kind, !invites)}${[...notes].length ? `\n\n${notes.join(' ')}` : ''}${level}${wristLine ? `\n\n${wristLine.trim()}` : ''}` }, checked.items), ctx);
 }
+const isBuildableHere = (d) => !validate(d).some((i) => i.level === 'error');
 
 // ---------- instant alternatives for one part ----------
 const variants = (key, values) => values.map((v) => ({ [key]: v }));
 export const PARTS = {
   Case: { key: 'caseShape', list: () => variants('caseShape', Object.keys(SHAPES)) },
-  Metal: { key: 'caseMaterial', list: () => variants('caseMaterial', ['gold-rose', 'platinum', 'titanium-5', 'steel-904l', 'gold-yellow', 'bronze', 'steel-316l']) },
+  Metal: { key: 'caseMaterial', list: () => variants('caseMaterial', ['titanium-5', 'bronze', 'gold-rose', 'steel-904l', 'steel-316l', 'gold-yellow', 'platinum']) },
   Crown: { key: 'crownStyle', list: () => variants('crownStyle', ['onion', 'cabochon', 'conical', 'knurled']) },
   Crystal: { key: 'crystalShape', list: () => variants('crystalShape', ['domed', 'box', 'flat']) },
   Bezel: { key: 'bezel', list: () => [{ bezel: 'fluted' }, { bezel: 'gemset', gem: 'lab-diamond' }, { bezel: 'smooth', gem: 'none' }, { bezel: 'dive', gem: 'none', bezelColor: 'black' }] },

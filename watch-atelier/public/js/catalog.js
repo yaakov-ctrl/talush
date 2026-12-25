@@ -21,6 +21,29 @@ export const CALIBERS = {
 
 CALIBERS['peseux-7001'] = cal({ skeletonisable: true, rotatable: true, name: 'ETA/Peseux 7001', type: 'manual', movementD: 23.3, casingD: 23.3, height: 2.5, jewels: 17, vph: 21600, reserve: 42, hands: 'per ETA drawing', handStack: 1.6, complications: ['smallseconds'], subdials: [6], note: 'Very thin hand-wound calibre for dress pieces' });
 
+// More origins and types, so that every origin the client may ask for has an honest option.
+Object.assign(CALIBERS, {
+  'seagull-st2130': cal({ name: 'Seagull ST2130', type: 'automatic', movementD: 25.6, casingD: 25.6, height: 4.6, jewels: 28, vph: 28800, reserve: 40, hands: '1.50 / 0.90 / 0.25', handStack: 1.9, complications: ['date'], datePos: 3, note: 'Chinese high-beat automatic on the classic Swiss layout' }),
+  'seagull-st3600': cal({ skeletonisable: true, rotatable: true, name: 'Seagull ST3600', type: 'manual', movementD: 36.6, casingD: 36.6, height: 4.5, jewels: 17, vph: 21600, reserve: 42, hands: 'per Seagull drawing', handStack: 2.0, complications: ['smallseconds'], subdials: [9], note: 'Large Chinese hand-wound calibre of pocket-watch layout' }),
+  'ronda-715': cal({ name: 'Ronda 715', type: 'quartz', movementD: 25.6, casingD: 26, height: 3.0, jewels: 5, vph: null, reserve: null, hands: '1.20 / 0.70 / 0.20', handStack: 1.5, complications: ['date'], datePos: 3, lowTorque: true, note: 'Swiss quartz with a date, repairable rather than disposable' }),
+});
+
+// Where each calibre is made, a rough trade price for one loose movement in US dollars [low, high], and what
+// ownership is like in plain words. The prices are wide on purpose: they feed a rough estimate, never a quote.
+const JAPAN = 'Dependable and cheap to keep: any watchmaker services it, or simply fits a new one for little money.';
+const SWISS = 'Regulated more closely in the better grades and serviced everywhere, every five to seven years, at a higher bill than a Japanese calibre.';
+const CHINA = 'Honest value. Quality varies more from piece to piece, so your watchmaker checks and regulates it before casing; a failed one is usually replaced rather than repaired.';
+const QUARTZ = 'A few seconds a month, far more accurate than any mechanical watch; a battery every two to three years.';
+const TRADE = {
+  'miyota-2035': ['Japan', [15, 60], `${QUARTZ} When it fails it is replaced, not repaired.`], 'ronda-715': ['Switzerland', [30, 110], `${QUARTZ} It can be repaired.`],
+  'tmi-nh35a': ['Japan', [50, 150], JAPAN], 'tmi-nh38a': ['Japan', [50, 150], JAPAN], 'tmi-nh34a': ['Japan', [70, 200], JAPAN], 'miyota-8215': ['Japan', [50, 140], JAPAN],
+  'miyota-9015': ['Japan', [130, 300], JAPAN], 'miyota-9039': ['Japan', [130, 300], JAPAN],
+  'sellita-sw200-1': ['Switzerland', [250, 550], SWISS], 'sellita-sw300-1': ['Switzerland', [450, 950], SWISS], 'ljp-g100': ['Switzerland', [350, 750], SWISS],
+  'eta-6497-1': ['Switzerland', [250, 600], SWISS], 'peseux-7001': ['Switzerland', [300, 750], SWISS],
+  'seagull-st1901': ['China', [200, 500], CHINA], 'seagull-st2130': ['China', [60, 180], CHINA], 'seagull-st3600': ['China', [50, 160], CHINA],
+};
+for (const [id, [origin, cost, upkeep]] of Object.entries(TRADE)) Object.assign(CALIBERS[id], { origin, cost, upkeep });
+
 /** Case shapes. length = width x ratio. maxWR reflects what shaped gaskets and crystals can reasonably seal. */
 export const SHAPES = {
   round: { name: 'Round', ratio: 1, maxWR: 300 },
@@ -116,12 +139,14 @@ export const DIAL_ART = {
   stone: ['onyx', 'lapis', 'malachite'], marquetry: ['straw', 'wood'],
 };
 
-export const LUG_WIDTHS = [18, 19, 20, 21, 22, 24];
+// Strap widths a strap maker stocks or cuts; wide enough for the smallest and the largest case.
+export const LUG_WIDTHS = [12, 14, 16, 18, 19, 20, 21, 22, 24, 26];
 export const GEM_SIZES = [1.0, 1.3, 1.5, 2.0];
 export const DIAL_COLORS = ['#101114', '#f3efe4', '#1c3a63', '#20452f', '#6e1f28', '#c98d6b', '#8a8d91', '#e9c46a', '#7fb7b2'];
 export const STRAP_COLORS = ['#1b1b1d', '#5a3a26', '#9a6b43', '#1f3150', '#2f4a35', '#6b2430', '#b9b2a3', '#d35b2c'];
 
-export const RANGES = { caseDiameter: [28, 46, 0.5], wrist: [13, 23, 0.5] };
+// Any size is allowed: the range only keeps nonsense out. What is too small for a movement is refused by the engine, with the reason.
+export const RANGES = { caseDiameter: [24, 60, 0.5], wrist: [11, 26, 0.5] };
 
 export const DEFAULT_DESIGN = {
   purpose: 'everyday', wrist: 17, caseShape: 'round', caliber: 'miyota-9015',
