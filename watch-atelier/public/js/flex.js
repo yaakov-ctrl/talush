@@ -17,7 +17,7 @@ const list = (items) => (items.length < 2 ? items.join('') : `${items.slice(0, -
 // ---------- spelling, dictation and Hebrew ----------
 const VOCAB = ('skeleton titanium sapphire bracelet leather automatic chronograph chronometer ceramic platinum bronze silver yellow purple orange turquoise burgundy diamond diamonds crystal crystals numerals numbers markers '
   + 'indices engrave engraving engraved caseback moonphase tourbillon mechanical quartz rubber alligator sunburst guilloche enamel meteorite cushion tonneau rectangle square watch hands strap bezel crown dial steel gold rose green white black '
-  + 'brown lugs buckle clasp stitching movement rotor bridges display domed diver sporty elegant vintage classic minimal carbon forged copper winding wound thicker thinner slimmer bigger smaller lighter darker colour colours color colors remove delete erase change replace engrave bezel crown strap hands dial quartz manual lions teeth stones purple yellow orange white black green silver').split(' ');
+  + 'brown lugs buckle clasp stitching movement rotor bridges display domed diver sporty elegant vintage classic minimal carbon forged copper winding wound thicker thinner slimmer bigger smaller lighter darker colour colours color colors remove delete erase change replace engrave bezel crown strap hands dial quartz manual lions teeth stones purple yellow orange white black green silver sapphires rubies emeralds polish polished brushed').split(' ');
 // verbs and part words are put right from five letters up ("renove", "bezle", "hnads"); longer words of the vocabulary from six
 const SHORT_FIX = new Set('remove delete erase change replace engrave bezel crown strap hands quartz manual lions teeth stones purple yellow orange white black green silver watch steel'.split(' '));
 const NOT_TYPOS = new Set('strip scrap bands lands sands hangs chance charge blank steep steed steer clown crowd crows sliver whine remote witch stoves hinds blacks greed whites strop strapped market marked maker cooper carton stores stoned violent sports quarts handle bridle squire bolder golden facing purely crowns watches handy dials straps steal stole goal cold told sold bold hold rosy role grey great greet while whole write block slack brow brawn bezels hand strip scrap crowd brown diner river maker stone store'.split(' '));
@@ -29,12 +29,22 @@ function near(a, b) { // true when one edit (a change, a missing or extra letter
   const ra = a.slice(i), rb = b.slice(i);
   return ra.slice(1) === rb.slice(1) || ra.slice(1) === rb || ra === rb.slice(1) || (ra.length > 1 && rb.length > 1 && ra[0] === rb[1] && ra[1] === rb[0] && ra.slice(2) === rb.slice(2));
 }
+const he = (forms, to) => [new RegExp(`(?<![\\u0590-\\u05ff])[\u05d4\u05d1\u05dc]?(?:${forms})(?![\\u0590-\\u05ff])`, 'g'), ` ${to} `];
+const HEBREW_PARTS = [
+  he('הלוגו|לוגו', 'logo'), he('המחוגים|מחוגים', 'hands'), he('הכתר|כתר', 'crown'), he('הלוח|לוח השעון|לוח', 'dial'),
+  he('זכוכית מינרלית', 'mineral crystal'), he('זכוכית ספיר', 'sapphire crystal'), he('זכוכית אקרילית|פרספקס', 'acrylic crystal'), he('ספרות רומיות|מספרים רומיים|ספרות רומיים', 'roman numerals'), he('ספרות ערביות|מספרים ערביים', 'arabic numerals'),
+  he('סמני השעות|סימני השעות|סמני שעות|סימני שעות|סמנים|סימנים|אינדקסים', 'hour markers'), he('אבני אודם|אבני רובי|אודמים|אודם|רובי', 'rubies'), he('אבני ספיר|ספירים', 'sapphires'), he('אזמרגדים|אבני אזמרגד|אזמרגד', 'emeralds'),
+  he('תלטש את|תלטש|ללטש את|ללטש|תבריק את', 'polish the'), he('תבריש את|תבריש|להבריש את', 'brush the'), he('תצפה את|תצפה|לצפות את|תצבע את|תצבע', 'coat the'), he('תחליף את|תחליף|להחליף את', 'change the'), he('תוסיף את|תוסיף|להוסיף', 'add'),
+  he('במקום', 'instead of'), he('בלי|ללא', 'no'), he('תאריך|תאריכון', 'date'), he('מארז|גוף השעון', 'case'), he('לונטה|בזל', 'bezel'), he('אבזם', 'buckle'), he('זכוכית', 'glass'), he('גב', 'back'),
+  he('שקוף|שקופה', 'transparent'), he('סגור|סגורה|אטום', 'solid'), he('פלדה|נירוסטה', 'steel'), he('ברונזה', 'bronze'), he('קרמי|קרמיקה', 'ceramic'), he('פלטינה', 'platinum'),
+  he('מלוטש|מלוטשת|מבריק|מבריקה', 'polished'), he('מוברש|מוברשת', 'brushed'), he('מט', 'matte'), he('אדומה', 'red'), he('כתומה', 'orange'), he('רומיות|רומיים', 'roman'),
+];
 const HEBREW = [
-  [/כמה (?:זה |השעון )?(?:עולה|יעלה)|מה המחיר/g, ' how much does it cost '], [/(^|\s)ו(?!רוד)(?=[\u0590-\u05ff]{2})/g, '$1 and '],
+  [/כמה (?:זה |השעון )?(?:עולה|יעלה)|מה המחיר/g, ' how much does it cost '], [/(^|\s)ו(?!רוד)(?=[\u0590-\u05ff]{2})/g, '$1 and '], ...HEBREW_PARTS,
   [/מחוגים|המחוגים|מחוג/g, ' hands '], [/סגול|סגולים/g, ' purple '], [/כחול|כחולים/g, ' blue '], [/אדום|אדומים/g, ' red '], [/לבן|לבנים|לבנה/g, ' white '], [/שחור|שחורים|שחורה/g, ' black '], [/ירוק|ירוקים|ירוקה/g, ' green '],
   [/צהוב|צהובים/g, ' yellow '], [/כתום|כתומים/g, ' orange '], [/ורוד|ורודים/g, ' pink '], [/זהב|מוזהב/g, ' gold '], [/כסף|כסוף/g, ' silver '], [/חום|חומה/g, ' brown '], [/רצועה|הרצועה/g, ' strap '], [/לוח השעון|הלוח|לוח|חוגה|החוגה/g, ' dial '],
   [/עבריות|עבריים|בעברית|עברית/g, ' hebrew '], [/מספרים|המספרים|ספרות/g, ' numbers '], [/אריות/g, ' lions '], [/אריה/g, ' lion '], [/כתר|הכתר/g, ' crown '], [/שעון|השעון/g, ' watch '], [/תעשה את|תעשה|תשנה את|תשנה|עשה/g, ' make the '], [/בצבע|צבע|ל־|ל-/g, ' '], [/יהלומים/g, ' diamonds '],
-  [/קריסטלים|אבנים/g, ' crystals '], [/תוריד את|תוריד|תסיר את|תסיר/g, ' remove the '], [/גדול יותר/g, ' bigger '], [/קטן יותר/g, ' smaller '], [/שלד/g, ' skeleton '], [/עור/g, ' leather '], [/גומי/g, ' rubber '], [/טיטניום/g, ' titanium '],
+  [/קריסטלים|אבנים/g, ' crystals '], [/(?:תורידי|תוריד|להוריד|תסירי|תסיר|להסיר|הסירי|הסירו|הסר|הורד|מחק)(?: את)?/g, ' remove the '], [/גדול יותר/g, ' bigger '], [/קטן יותר/g, ' smaller '], [/שלד/g, ' skeleton '], [/עור/g, ' leather '], [/גומי/g, ' rubber '], [/טיטניום/g, ' titanium '],
   [/בהיר יותר/g, ' lighter '], [/כהה יותר/g, ' darker '], [/ואת|את|של|עם|על|ה(?= )/g, ' '],
 ];
 /** The client's words with dictation slips, common misspellings and simple Hebrew put right. Returns { words, fixed: [[said, read]] }. */
@@ -62,7 +72,7 @@ export function maskSpoken(brief, texts = []) {
 }
 
 // everyday slips too short or too scrambled for the near-word rule
-const SLIPS = { mak: 'make', maek: 'make', dail: 'dial', dila: 'dial', bleu: 'blue', bule: 'blue', blu: 'blue', chnage: 'change', chagne: 'change', cahnge: 'change', rubbr: 'rubber', ruber: 'rubber', rubbre: 'rubber', starp: 'strap', srtap: 'strap', gren: 'green', grene: 'green', blak: 'black', balck: 'black', whit: 'white', wihte: 'white', sliver: 'silver', gol: 'gold', glod: 'gold', hadns: 'hands', hnads: 'hands', bezl: 'bezel', leathr: 'leather', lether: 'leather', remov: 'remove', biger: 'bigger', smaler: 'smaller', thiner: 'thinner', thiker: 'thicker', colr: 'colour' };
+const SLIPS = { mak: 'make', maek: 'make', dail: 'dial', dila: 'dial', bleu: 'blue', bule: 'blue', blu: 'blue', chnage: 'change', chagne: 'change', cahnge: 'change', rubbr: 'rubber', ruber: 'rubber', rubbre: 'rubber', starp: 'strap', srtap: 'strap', gren: 'green', grene: 'green', blak: 'black', balck: 'black', whit: 'white', wihte: 'white', sliver: 'silver', gol: 'gold', glod: 'gold', hadns: 'hands', hnads: 'hands', bezl: 'bezel', leathr: 'leather', lether: 'leather', remov: 'remove', biger: 'bigger', smaler: 'smaller', thiner: 'thinner', thiker: 'thicker', colr: 'colour', teh: 'the', hte: 'the', csae: 'case', caes: 'case', polsh: 'polish', plish: 'polish', poilsh: 'polish', brsh: 'brush', burhs: 'brush', glas: 'glass', galss: 'glass', markrs: 'markers', makers: 'markers', rubys: 'rubies', rubis: 'rubies', crwn: 'crown', bezle: 'bezel', bak: 'back', srtrap: 'strap' };
 export function tidyWords(text) {
   // quoted words are the client's own text: never "corrected"
   const kept = []; let w = String(text ?? '').replace(QUOTED, (m) => `\u0001${kept.push(m) - 1}\u0001`);
@@ -306,7 +316,7 @@ function flexWishOne({ brief, words: given, base, current = true, last = null })
     const cs = word || bare ? colours().filter((c) => { const p = partFor(c, 0, words); return !p || p === 'stones' || p === (hostSaid === 'bezel' ? 'bezelTint' : '') || /^\s*(one|ones|crystals?|stones?)?\b/.test(c.after) && (p === 'stones' || p == null); }) : [];
     const catalogueOn = base.gem !== 'none' && (base.bezel === 'gemset' || base.gemSetting !== 'bezel');
     const negated = word && new RegExp(`\\b(no|without|remove|drop|lose)\\b[^.,;]{0,20}${word[0]}`).test(words);
-    const mine = !negated && (bare || (word && (!CATALOGUE_STONE.test(word[0]) || pattern || cs.length || stoneAt >= 0 || ['flank', 'lugs', 'crown', 'strap'].includes(hostSaid) || /\b(princess|baguette|\d+(\.\d+)? ?mm)\b/.test(words))));
+    const mine = !negated && (bare || (word && (!CATALOGUE_STONE.test(word[0]) || pattern || cs.length || stoneAt >= 0 || ['flank', 'lugs', 'crown', 'strap', 'markers'].includes(hostSaid) || (hostSaid === 'dial' && !/\bpav/.test(words)) || /\b(princess|baguette|\d+(\.\d+)? ?mm)\b/.test(words))));
     if (mine) {
       const uniq = [...new Map(cs.map((c) => [stoneColour(c), c])).values()];
       const cut = /\bbaguettes?\b/.test(words) ? 'baguette' : /\b(princess|square[- ]cut|squares?)\b/.test(words) ? 'princess' : /\b(round|brilliant)\b/.test(words) ? 'round' : null;

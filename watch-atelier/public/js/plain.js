@@ -412,6 +412,15 @@ export function physicsNo(words, base) {
   if (/\b(crystal|glass)\b[^.;]{0,24}\b(steel|metal|gold|titanium|bronze|platinum)\b[^.;]{0,40}\bsee\b|\b(transparent|see[ -]through|clear) (steel|metal|gold|titanium|bronze|platinum)\b|\b(steel|metal|gold|titanium)\b[^.;]{0,16}\b(i can|you can|to) see through\b/.test(w)) {
     return { message: `That cannot be built: metal is opaque, so no light passes through it at any thickness a watch could carry. The clear material nearest to metal in hardness is sapphire${d ? `, which ${d.crystal === 'sapphire' ? 'your crystal already is' : 'I can fit as the crystal'}` : ''}. A sapphire back shows the movement too.`, suggestions: d?.crystal === 'sapphire' ? ['See-through back', 'Domed sapphire crystal'] : ['Sapphire crystal', 'See-through back'] };
   }
+  // what no watch can do, whatever it is made of: said as impossible, never passed to a watchmaker as bespoke work
+  const never = [
+    [/\b(float|floats|floating|hover|hovers|hovering|levitat\w+|fly|flies|flying)\b(?! (?:tourbillon|bridge|lugs?|dial|hour|markers?|numerals?))|\banti[- ]?gravity\b/, 'float in the air: every material has weight, and nothing a wrist can carry cancels gravity'],
+    [/\b(?:tell|tells|show|shows|read|reads|give|gives|know|knows)(?: me)?(?: the)? time (?:by|with|through|from) (?:smell|scent|taste|telepathy|thought|magic)\b|\bsmell the time\b/, 'tell the time by smell: a watch shows the time to the eye (hands and numerals), to the ear (a chime) or to a fingertip (a dial made to be touched)'],
+    [/\b(?:stop|stops|freeze|freezes|reverse|reverses|turn back|turns back) (?:the )?time\b|\btime[- ]?travel\w*\b|\bgo(?:es)? back in time\b/, 'stop or turn back time: it only counts the time that passes'],
+    [/\binvisible (?:watch|case)\b|\b(?:watch|case|it) (?:that is |to be |be |is )?(?:completely |fully |totally )?invisible\b|\bmake (?:it|the watch|the case) invisible\b/, 'be invisible: every material a case can be made of reflects or bends light'],
+    [/\bindestructible\b|\bunbreakable\b|\bcan(?:not|[’']t) (?:ever )?(?:break|scratch)\b|\bnever (?:breaks?|scratch(?:es)?)\b/, 'be unbreakable: sapphire and hardened steel resist scratches, but every material gives way at some force'],
+  ].filter(([re]) => re.test(w)).map(([, why]) => why);
+  if (never.length) return { message: `That is not possible: no watch can ${never.join('; and no watch can ')}.${d ? ' Your watch is unchanged.' : ''}`, suggestions: d ? ['How heavy is it?', 'Bolder ideas'] : [] };
   const grams = w.match(/\b(?:weigh(?:s|ing)?|weight)\b[^.;\d]{0,24}(\d{1,3}(?:\.\d)?) ?(?:g|grams?|gr)\b|\b(\d{1,3}(?:\.\d)?) ?(?:g|grams?)\b/);
   const nothing = /\bweigh(s|ing)? (nothing|zero|0)\b|\bweightless\b|\bno weight\b|\bzero grams?\b/.test(w);
   if (d && (nothing || (grams && /\bweigh|weight|gram|light\b/.test(w)))) {
@@ -445,6 +454,17 @@ export function unclear(brief, words, base) {
     const n = Number(num[1]) * (num[2] === 'k' ? 1000 : 1);
     const size = n >= 24 && n <= 60;
     return { message: `I did not understand “${said}”. Did you mean a budget of about ${G.money(n)}${size ? `, or a case ${n} mm wide` : ''}? Say “yes” for the budget${size ? `, or “${n} mm”` : ''}, or tell me what ${n} refers to.`, suggestions: ['Yes', size ? `${n} mm` : 'How much is it now?'], ask: { kind: 'budget', value: n } };
+  }
+  // a style named without a part: the three things that carry that style on a watch, each one word away, and nothing changed on a guess
+  const STYLE = [
+    [/\b(classic|classical|classier|traditional|timeless|old[- ]school)\b/, 'classic', [['Roman numerals', d?.markers !== 'roman' && d?.markers !== 'breguet'], ['Leaf hands', d?.handStyle !== 'leaf' && d?.handStyle !== 'breguet'], ['A polished case', d?.caseFinish !== 'polished'], ['A leather strap', d && !['calf', 'alligator', 'cordovan', 'lizard', 'ostrich'].includes(d.strap)], ['A domed crystal', d?.crystalShape === 'flat']]],
+    [/\b(sporty|sportier|sportive|rugged|tougher|more robust)\b/, 'sporty', [['A rubber strap', d?.strap !== 'rubber'], ['A brushed case', d?.caseFinish !== 'brushed'], ['Sword hands', d?.handStyle !== 'sword'], ['A dive bezel', d?.bezel !== 'dive'], ['Baton markers', d?.markers !== 'batons']]],
+    [/\b(modern|contemporary|more current|up to date)\b/, 'modern', [['Baton markers', d?.markers !== 'batons'], ['Baton hands', d?.handStyle !== 'baton'], ['A matte dial', d?.dialFinish !== 'matte'], ['No date', d?.dateWindow === true], ['A brushed case', d?.caseFinish !== 'brushed']]],
+  ].find(([re]) => re.test(w));
+  if (STYLE && d && !/\b(dial|case|hands?|strap|bracelet|crown|bezel|back|markers?|numerals?|crystal)\b/.test(w)) {
+    const ways = STYLE[2].filter(([, open]) => open).map(([name]) => name).slice(0, 3);
+    if (!ways.length) return { message: `Your watch already carries what makes a watch ${STYLE[1]} in this drawing. Tell me which part still feels wrong and I change just that.`, suggestions: ['Change the dial colour', 'A different strap'] };
+    return { message: `More ${STYLE[1]}, gladly. What makes a watch ${STYLE[1]} is mostly ${ways.map((n) => n.replace(/^A /, 'a ').replace(/^(Roman|Leaf|Sword|Baton|No)/, (t) => (t === 'Roman' ? t : t.toLowerCase()))).join(', ').replace(/, ([^,]*)$/, ' or $1')}. Which shall I change first?`, suggestions: ways };
   }
   if (/\b(better|nicer|improve|improved|upgrade|more special|more interesting|cooler|prettier|more beautiful)\b/.test(w)) return { message: 'Gladly. Better in which way: finer materials and finishing (one price level up), a bolder look, or a slimmer, lighter watch?', suggestions: ['One level up', 'Bolder', 'Make it thinner'] };
   if (/\bchang(e|ed) my mind\b|\bnot sure\b|\bdifferent colou?r\b|\banother colou?r\b|\bthe colou?r\b/.test(w)) return { message: `Of course. Which colour would you like, and on which part: the dial (now ${d ? G.colourName(d.dialColor) : 'as drawn'}), the strap, the hands or the case?`, suggestions: ['A blue dial', 'Black strap', 'Gold hands'] };

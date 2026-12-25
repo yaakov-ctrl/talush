@@ -485,7 +485,7 @@ export function placeProblem(design, x, index, place) {
 /** Split a line in two at the space nearest its middle (by width); null when it has no space to break at. */
 function halve(text, font) {
   const words = text.split(' ');
-  if (words.length < 2) return null;
+  if (words.length < 2) { const cs = [...text]; return cs.length < 8 ? null : [cs.slice(0, Math.ceil(cs.length / 2)).join(''), cs.slice(Math.ceil(cs.length / 2)).join('')]; } // one long unbroken word continues on the next line: no letter is dropped
   const whole = textWidth(text, font);
   let best = null;
   for (let i = 1; i < words.length; i++) { const head = words.slice(0, i).join(' '), off = Math.abs(textWidth(head, font) - whole / 2); if (!best || off < best.off) best = { off, parts: [head, words.slice(i).join(' ')] }; }
@@ -553,18 +553,22 @@ function backOf(d, f, withMark = false) {
       if (h <= MIN) return { h: Math.min(...set.map((it) => (it.room / Math.max(it.width, 1e-6)) * h)), set };
     }
   };
-  let runs = [...lines], got = lay(runs), wrapped = false;
+  let runs = [...lines], got = lay(runs), wrapped = false, best = got;
   // too long at the smallest letter: the longest run that can be broken continues on the next line
-  while (base.on && got.h < MIN && runs.length < (arc ? 3 : 4)) {
+  while (base.on && got.h < MIN && runs.length < (arc ? 3 : 7)) { // straight lines stack as far as the back is tall: a long dedication keeps every word
     const order = got.set.map((it, i) => [it.width / it.room, i]).sort((p, q) => q[0] - p[0]);
     const at = order.map(([, i]) => i).find((i) => halve(runs[i], font));
     if (at == null) break;
     runs = [...runs.slice(0, at), ...halve(runs[at], font), ...runs.slice(at + 1)];
     const next = lay(runs);
-    if (next.h <= got.h) break;
+    if (arc && next.h <= got.h) break;
+    if (next.h > best.h) best = next; // one more line can cost height before it gains it: every split is tried and the best kept
     got = next; wrapped = true;
   }
+  got = best;
   const ok = !base.on || got.h >= MIN - 1e-9;
+  // words too long to run round the edge are set in straight lines, which hold more: they are never shortened to keep the arc
+  if (!ok && arc) { const flat = backOf({ ...d, engravingLayout: 'straight' }, f, withMark); if (flat.ok) return { ...flat, straightened: true }; }
   const width = arc ? S * r : chord(Rf, 0, MIN);
   const fits = !ok ? Math.max(1, Math.min(...got.set.filter((it) => it.width > it.room).map((it) => lead(it.text, font, it.room)))) : Math.floor(width / (MIN * adv));
   return { ...base, where: 'plate', layout: arc ? 'arc' : 'straight', text: lines.join(' \u00b7 '), length: round1(width), h: Math.round(got.h * 100) / 100, fits, ok, wrapped: wrapped && ok, set: base.on && ok ? got.set : [] };
@@ -604,9 +608,10 @@ export function validatePersonal(d, x, add) {
       add('error', 'back-length', `With a glass back the words run around the ${back.ringW} mm metal ring: ${back.fits} characters fit at the smallest legible size, and yours come to ${count(back.text)}. ${skel ? 'Shorter words fit.' : 'A solid back has room for all of it.'}`, skel ? { engraving: cut(d.engraving, back.fits), engraving2: '', engraving3: '' } : { caseback: 'solid' }, skel ? `Shorten to ${back.fits} characters` : 'Solid back');
     } else add('info', 'back-ring-note', `With a glass back, your words are engraved on the metal ring around the glass, in ${back.h} mm letters.`);
   } else if (back.on && !back.ok) {
-    add('error', 'back-length', `A line on the back of this ${d.caseDiameter} mm watch has ${back.length} mm of room: ${back.fits} characters fit at the smallest legible size (${MIN_LETTER.engraved} mm), and your longest line has ${Math.max(...back.lines.map(count))}.`, Object.fromEntries(['engraving', 'engraving2', 'engraving3'].map((k) => [k, cut(d[k], back.fits)])), `Shorten to ${back.fits} characters`);
+    add('error', 'back-length', `A line on the back of this ${d.caseDiameter} mm watch has ${back.length} mm of room: ${back.fits} characters fit at the smallest legible size (${MIN_LETTER.engraved} mm), and your longest line has ${Math.max(...back.lines.map(count))}. Nothing is cut off for you: every word stays on the sheet until you shorten the text or choose a larger watch.`); // no automatic fix: cutting a dedication at a character count loses words without a word to the client
   }
   if (back.on && back.ok && back.joined) add('info', 'back-joined', 'Your lines are too long to stand apart on the metal ring of the glass back, so they follow one another around it with a dot between them. Shorter lines stand apart, and a solid back stacks them.');
+  if (back.on && back.ok && back.straightened) add('info', 'back-straightened', `Your words are too long to run round the edge of the back of this ${d.caseDiameter} mm watch, so they are set in straight lines across it: every letter is there, ${back.h} mm tall. Shorter words can follow the edge.`);
   if (back.on && back.ok && back.wrapped) add('info', 'back-wrapped', `Your words are long for the back of this ${d.caseDiameter} mm watch, so they continue on the next line: every letter is there, ${back.h} mm tall.`);
   if (back.on && d.caseMaterial === 'bronze' && d.caseback === 'solid') add('info', 'back-metal', 'The back of a bronze watch is steel or titanium, so your engraving is cut into that.');
 
@@ -722,7 +727,7 @@ export function personalCosts(d, x) {
 }
 
 // ---------- honesty: never "Done" for what the drawing does not show ----------
-export const NOT_DRAWN = 'I can note this for the watchmaker, but the drawing cannot show it yet';
+export const NOT_DRAWN = 'Noted for your watchmaker, not drawn';
 /**
  * The guard run on every reply. `changed` is the list of design keys a reply really changed.
  * When the only thing that changed is the watchmaker's notes, any "Done" wording is replaced by the honest sentence.
@@ -899,7 +904,8 @@ export function upgradeNotes(design, x) {
  * `about`: the mark the "Describe your mark" box is open on (its number, or 'new'); the main chat gives none.
  */
 export function readPersonal(brief, design, x, { about = null } = {}) {
-  const raw = String(brief ?? ''), words = raw.toLowerCase(), box = about != null;
+  // what is being replaced is not a wish: "my initials instead of the logo" asks for initials, not for a logo
+  const raw = String(brief ?? ''), words = raw.toLowerCase().replace(/\b(?:instead of|rather than|in place of|replacing|to replace) (?:the |a |my |our |any |its )?(?:logo|emblem|crest|brand(?: name)?|maker[’']?s name|name)\b/g, (m) => ' '.repeat(m.length)), box = about != null;
   const marks = readMarks(design?.marks), last = typeof about === 'number' && about < marks.length ? about : marks.length - 1;
   const f = x?.personal?.frame ?? frame(design, x);
   const place = first(PLACE_WORDS, words), size = first(SIZE_WORDS, words.replace(PLATE_SIZE, ' ')), font = first(FONT_WORDS, words), tech = first(TECH_WORDS, words);
@@ -1018,7 +1024,9 @@ export function readPersonal(brief, design, x, { about = null } = {}) {
   }
 
   // a logo
+  if (!design.markImage && /(תורידי?|תסירי?|הסר|הסירי|להסיר|להוריד|בלי|ללא)( את)? ?ה?לוגו/.test(String(brief ?? ''))) return { patch: {}, focus: -1, lead: 'There is no logo on your watch, so there is nothing to take off.' };
   if (wantsLogo || /\b(my|our|own|the) (logo|emblem|crest|coat of arms|signature mark)\b/.test(words)) {
+    if (!design.markImage && (/\b(remove|delete|erase|drop|lose|take (?:off|away|out)|get rid of|without|no)\b[^.;]{0,16}\b(logo|emblem|crest)\b/.test(words) || /\btake (the|my) (logo|emblem|crest) (off|away|out)\b/.test(words))) return { patch: {}, focus: -1, lead: 'There is no logo on your watch, so there is nothing to take off.' };
     if (!design.markImage) return { patch: {}, focus: -1, needsLogo: true, wants: { kind: 'logo', place: place ?? 'auto', size: size ?? 'medium' }, lead: 'Yes. I need the picture of your logo first: press \u201cPersonalise\u201d under the watch, choose \u201cYour own logo\u201d and upload it (PNG, JPEG or SVG). It must be your own mark. As soon as it is uploaded it is drawn on the watch.' };
     return done([...marks, { kind: 'logo', text: '', symbol: 'star', place: place ?? 'auto', font: 'serif', technique: tech && tech !== 'glass' ? tech : 'printed', size: size ?? 'medium', color: 'auto' }].slice(-MARKS_MAX), Math.min(marks.length, MARKS_MAX - 1));
   }

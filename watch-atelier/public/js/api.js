@@ -11,7 +11,7 @@ const SESSION = 'atelier.demo.user';
 export async function createBackend() {
   const health = await probe();
   return health
-    ? serverBackend(health.ai, typeof health.google === 'string' ? health.google : null, health.visualise === true)
+    ? serverBackend(health.ai, typeof health.google === 'string' ? health.google : null, health.visualise === true, health.artwork === true)
     : demoBackend();
 }
 
@@ -27,7 +27,7 @@ async function probe() {
 }
 
 // ---------- server ----------
-function serverBackend(serverAi, googleClientId, canVisualise) {
+function serverBackend(serverAi, googleClientId, canVisualise, canArtwork = false) {
   // The server's Claude designer needs a session; signed out, `ai` is false and the studio sketches offline.
   let signedIn = false;
   const seen = (user) => { signedIn = Boolean(user); return user; };
@@ -136,6 +136,9 @@ function serverBackend(serverAi, googleClientId, canVisualise) {
     // `model` a still of our 3D model from the same angle; `angle` is 'three-quarter', 'front', 'wrist' or 'back'.
     canVisualise,
     visualise: async ({ design, reference, model, angle, auto } = {}) => http('api/visualise', { design, reference, model, angle, ...(auto && { auto }) }), // `auto`: the ticket for the one photo a round of ideas gets by itself -> {made, why?, url?}
+    /** Dial artwork drawn by the picture service, for a signed-in client: {options:[{id, url}], cached, left}. Each drawing made is one of the day's photos. */
+    canArtwork,
+    artwork: async ({ words, design, reference, surface, technique, coverage, page } = {}) => http('api/artwork', { words, design, ...(reference && { reference }), surface, technique, coverage, page }),
     /** The photos already made of exactly this design: {photos:[{id, url, angle}], left}. Makes nothing. */
     photos: async (design) => http('api/visualise/find', { design }),
   };
@@ -249,6 +252,8 @@ function demoBackend() {
     canVisualise: false,
     visualise: async () => { throw new Error('Photoreal pictures need the live site; they are not available in the demo preview.'); },
     photos: async () => ({ photos: [], left: 0 }),
+    canArtwork: false,
+    artwork: async () => { throw Object.assign(new Error('Sign in to have artwork drawn for your dial'), { status: 401 }); }, // nothing is ever drawn in the demo
     googleNonce: noGoogle,
     loginWithGoogle: noGoogle,
     updateProfile: async (body) => write(market.updateProfile, body),

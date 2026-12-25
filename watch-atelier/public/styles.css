@@ -1421,6 +1421,11 @@ button.build { cursor: pointer; }
 .idea--drawing .tile { overflow: hidden; }
 .idea--drawing .tile svg { transform: scale(2.3); transform-origin: 50% 47%; }
 @media (max-width: 520px) { .drawing-row { grid-template-columns: 44px 1fr; } .drawing-pic { width: 44px; height: 44px; } .drawing-acts { grid-column: 1 / -1; justify-content: flex-start; } }
+/* dial artwork: each option is a large picture of the client's own dial, with the words under it */
+.idea--art .idea-main, .workbench--panel .idea--art .idea-main { grid-template-columns: minmax(0, 1fr); gap: var(--s2); }
+.idea--art .tile--art, .workbench--panel .idea--art .tile--art { width: 100%; height: auto; aspect-ratio: 1; overflow: hidden; border-radius: var(--r3); }
+.idea--art .tile--art svg { display: block; width: 100%; height: 100%; transform: scale(1.7); transform-origin: 50% 50%; }
+@media (max-width: 760px) { .idea--art .idea-main { grid-template-columns: minmax(0, 1fr); } .idea--art .tile--art { width: 100%; height: auto; } }
 /* ---------- My drawings: end ---------- */
 
 /* ==================== Touch targets on a phone: begin ==================== */

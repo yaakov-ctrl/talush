@@ -56,7 +56,7 @@ test('a round of ideas carries one ticket, for its boldest idea, and the ticket 
   const made = await a('/api/visualise', { design: hero, auto: round.heroPhoto.ticket });
   assert.deepEqual([made.status, made.data.made, made.data.cached, calls.length], [200, true, false, 1]);
   assert.match(made.data.url, /^api\/visualise\/[\w-]+$/);
-  assert.equal(made.data.left, 7, 'it counts against the same daily photos as one that is asked for');
+  assert.equal(made.data.left, 19, 'it counts against the same daily photos as one that is asked for');
   // once: the same ticket again makes nothing, even for another idea
   const again = await a('/api/visualise', { design: other, auto: round.heroPhoto.ticket });
   assert.deepEqual([again.data.made, again.data.why, calls.length], [false, 'ticket', 1]);
@@ -125,7 +125,7 @@ test('a failure is silent and costs nothing; without a picture service or a sign
   const failed = await a('/api/visualise', { design: round.options[round.hero].design, auto: round.heroPhoto.ticket });
   assert.deepEqual([failed.status, failed.data.made, failed.data.why], [200, false, 'failed']);
   assert.equal(failed.data.error, undefined, 'nothing for the page to show as an error');
-  assert.equal(failed.data.left, 8, 'a picture that was not made is not counted');
+  assert.equal(failed.data.left, 20, 'a picture that was not made is not counted');
   assert.ok(calls.length >= 1);
 
   // signed out: the designer and the photo both ask for a sign-in, so no ticket can exist

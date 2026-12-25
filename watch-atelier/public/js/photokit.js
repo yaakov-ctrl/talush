@@ -2,6 +2,7 @@
 // model, and the photoreal photo with a small wordmark. Also the fingerprint that says whether a photo
 // still shows the design on screen. The top half is plain arithmetic and text (used by the tests);
 // the lower half needs a browser.
+import { inlineArt } from './artinline.js';
 import { normalize, derive } from './engine.js';
 import { claspOf } from './catalog.js';
 import { detailName } from './details.js';
@@ -261,13 +262,13 @@ const loadImage = async (src) => { const image = new Image(); image.decoding = '
 /** The drawing as a standalone SVG file (a Blob). */
 export async function drawingSvgBlob(design, face = 'front') {
   const plain = drawingSvg(design, { face });
-  return new Blob([drawingSvg(design, { face, fonts: await loadFonts(plain) })], { type: 'image/svg+xml' });
+  return new Blob([await inlineArt(drawingSvg(design, { face, fonts: await loadFonts(plain) }))], { type: 'image/svg+xml' });
 }
 
 /** The drawing on a canvas, its longer side `long` px, on `background` (null: transparent). */
 export async function drawingCanvas(design, { face = 'front', long = 3000, background = '#ffffff' } = {}) {
   const plain = drawingSvg(design, { face, long });
-  const markup = drawingSvg(design, { face, long, fonts: await loadFonts(plain) });
+  const markup = await inlineArt(drawingSvg(design, { face, long, fonts: await loadFonts(plain) })); // the dial artwork is written in: a picture file fetches nothing
   const { width, height } = drawingSize(markup, long);
   const url = URL.createObjectURL(new Blob([markup], { type: 'image/svg+xml' }));
   try {

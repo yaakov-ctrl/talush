@@ -23,6 +23,7 @@
 import { CASE_MATERIALS, BEZELS, OPTIONS, CALIBERS, dateHour } from './catalog.js';
 import { hexOf, isHex, nameOf, colourLabel, rainbow, gradient, lumaOf, mixHex, toHsl } from './colours.js';
 import { FIGURES, FIGURE_IDS, TECHNIQUES, TREATMENTS, cleanPath, figureSvg, ART_MAX } from './figures.js';
+import { CUTS, SETTING_IDS, opticsOf, settingFor, stoneAt, stonesSaid, gemSvg, gemDef, seedOf } from './gems.js'; // gems: real cuts, optics, settings and how a set stone is drawn
 
 const r1 = (n) => Math.round(n * 10) / 10;
 const f = (n) => { const r = Math.round(n * 100) / 100; return Object.is(r, -0) ? 0 : r; };
@@ -99,10 +100,17 @@ export const textOf = (d, id, c) => textsOf(d, c).find((t) => t.id === id) ?? { 
 export const DETAILS_MAX = 24;
 export const DETAIL_KINDS = { inlay: 'Inlay', stones: 'Stone run', figure: 'Figure', stripe: 'Stripe', sector: 'Colour block', text: 'Text', art: 'Dial artwork', custom: 'Custom element' };
 /** How a dial maker makes a full-dial artwork: the name, and the finest line it holds in mm. */
-export const ART_TECHNIQUES = { print: { name: 'Pad print', minLine: 0.08 }, lacquer: { name: 'Lacquer', minLine: 0.15 }, enamel: { name: 'Enamel miniature painting', minLine: 0.12 }, engraving: { name: 'Engraving or guilloché', minLine: 0.1 }, marquetry: { name: 'Marquetry', minLine: 0.6 } };
-export const ART_FITS = { full: 'The whole dial', upper: 'The upper half', lower: 'The lower half', custom: 'A free place' };
+export const ART_TECHNIQUES = { print: { name: 'Pad print', minLine: 0.08 }, lacquer: { name: 'Lacquer', minLine: 0.15 }, enamel: { name: 'Enamel miniature painting', minLine: 0.12 }, engraving: { name: 'Engraving or guilloché', minLine: 0.1, depth: 0.08 }, relief: { name: 'Relief engraving (bas-relief)', minLine: 0.2, depth: 0.25 }, laser: { name: 'Laser etching', minLine: 0.05, depth: 0.03 }, marquetry: { name: 'Marquetry', minLine: 0.6 } };
+export const ART_FITS = { full: 'The whole dial', between: 'Inside the hour markers', medallion: 'A medallion at the centre', upper: 'The upper half', lower: 'The lower half', left: 'The left half', right: 'The right half', custom: 'A free place' };
+/** How a line artwork drawn for the dial is laid on it: '' keeps the picture's own colours. */
+export const ART_INKS = { dark: 'Dark line on the dial', light: 'Light line on the dial', relief: 'Relief in the dial’s own metal' };
+/** What an artwork can be told to stay off. */
+export const ART_CLEAR = { centre: 'the centre hole', markers: 'the hour markers ring', subdials: 'the small dials', date: 'the date window' };
 export const ART_IMAGE_MAX = 160000; // characters of a data URL: about 120 kB of picture
 const ART_IMAGE = /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/]+={0,2}$/;
+/** An artwork the server drew and keeps: a same-origin address and nothing else (never another host, never a path with dots). */
+export const ART_STORED = /^api\/artwork\/[a-f0-9]{32}$/;
+export const artStored = (v) => typeof v === 'string' && ART_STORED.test(v);
 export const HOSTS = { flank: 'case side', bezel: 'bezel', lugs: 'lugs', dial: 'dial', markers: 'hour markers', crown: 'crown', strap: 'strap', back: 'back', rotor: 'rotor', buckle: 'buckle', movement: 'movement' };
 const KIND_HOSTS = {
   inlay: ['flank', 'bezel', 'lugs', 'dial', 'markers', 'crown', 'strap'], stones: ['bezel', 'markers', 'dial', 'flank', 'lugs', 'crown', 'strap'],
@@ -110,9 +118,9 @@ const KIND_HOSTS = {
 };
 export const hostsFor = (kind) => [...(KIND_HOSTS[kind] ?? [])];
 export const INLAY_SHAPES = { teeth: 'Teeth', triangle: 'Triangles', dot: 'Dots', bar: 'Bars', scallop: 'Scallops', stud: 'Studs', square: 'Squares', diamond: 'Lozenges' };
-export const STONE_CUTS = { round: 'Round brilliant', baguette: 'Baguette', princess: 'Princess (square)' };
+export const STONE_CUTS = Object.fromEntries(Object.entries(CUTS).map(([k, v]) => [k, v.name])); // gems.js: round brilliant, baguette, princess, emerald cut, oval, pear, marquise, cabochon
 export const PATTERNS = { solid: 'All one colour', alternate: 'Alternating two colours', gradient: 'Graded from one colour to the other', rainbow: 'Rainbow', nth: 'Every nth in the second colour', sequence: 'A repeating sequence' };
-export const WHERE = { all: 'All twelve hours', quarters: '12, 3, 6 and 9', twelve: 'At 12 only' };
+export const WHERE = { all: 'All twelve hours', quarters: '12, 3, 6 and 9', twelve: 'At 12 only', others: 'Every hour but 12, 3, 6 and 9' };
 export { TECHNIQUES, TREATMENTS, FIGURES, FIGURE_IDS };
 
 /** Stones and stone-like materials by name: default colour, Mohs hardness, rough price per 1.3 mm stone set [low, high] in US dollars. Any other name is taken as written. */
@@ -167,6 +175,13 @@ export function cleanDetail(m, houses = null) {
   } else if (kind === 'stones') {
     out.cut = pick(m.cut, Object.keys(STONE_CUTS), 'round'); out.material = text(m.material, 30) || 'laboratory diamond'; colour(); out.colour ||= stoneOf(out.material).colour;
     if (host === 'markers') out.where = pick(m.where, Object.keys(WHERE), 'all');
+    // gems.js: how it is held, the stones of a mixed set in their order, larger stones at the quarters, the layout it belongs to, mined or grown
+    if (SETTING_IDS.includes(m.setting)) out.setting = m.setting;
+    const mixed = (Array.isArray(m.stones) ? m.stones : []).map((v) => text(v, 30).toLowerCase()).filter(Boolean).slice(0, 12);
+    if (mixed.length) out.stones = mixed;
+    if (m.graded === true) out.graded = true;
+    if (typeof m.layout === 'string' && /^[a-z]{2,12}$/.test(m.layout)) out.layout = m.layout;
+    if (m.origin === 'natural' || m.origin === 'lab') out.origin = m.origin;
   } else if (kind === 'figure') {
     out.figure = m.figure === 'custom' ? 'custom' : pick(m.figure, FIGURE_IDS, 'crown');
     if (out.figure === 'custom') { out.art = cleanPath(m.art, 1); out.artLine = cleanPath(m.artLine, 1); if ((out.art + out.artLine).length > ART_MAX || !(out.art + out.artLine)) return null; }
@@ -183,20 +198,28 @@ export function cleanDetail(m, houses = null) {
     out.text = text(m.text, 40); if (!out.text) return null; colour(); out.x = f(num(m.x, -30, 30)); out.y = f(num(m.y, -30, 30)); out.angle = f(num(m.angle, -180, 180)); out.technique = pick(m.technique, Object.keys(TECHNIQUES), 'printed');
   } else if (kind === 'art') {
     // a picture is a data URL of a re-encoded raster and nothing else (no SVG, no remote address); a drawing is path data and nothing else
-    const image = typeof m.image === 'string' && m.image.length <= ART_IMAGE_MAX && ART_IMAGE.test(m.image) ? m.image : '';
+    const image = artStored(m.image) ? m.image : typeof m.image === 'string' && m.image.length <= ART_IMAGE_MAX && ART_IMAGE.test(m.image) ? m.image : '';
     const art = image ? '' : cleanPath(m.art, 1);
     if (!image && !art) return null;
     if (image) { out.image = image; out.luma = f(num(m.luma, 0, 1, 0.5)); } else out.art = art;
     out.fit = pick(m.fit, Object.keys(ART_FITS), 'full'); out.subject = text(m.subject, 40); out.technique = pick(m.technique, Object.keys(ART_TECHNIQUES), image ? 'print' : 'engraving');
     out.tone = hexOf(m.tone); out.opacity = f(num(m.opacity, 0.15, 1, image ? 1 : 0.9)); out.outline = Boolean(m.outline);
     if (out.fit === 'custom') { out.x = f(num(m.x, -30, 30)); out.y = f(num(m.y, -30, 30)); out.size = f(num(m.size, 2, 60, 12)); out.angle = f(num(m.angle, -180, 180)); }
+    // a line artwork (drawn for the dial by the picture service, or any picture laid as a line): its ink, its depth, what it stays off, and a nudge inside its place
+    const ink = pick(m.ink, Object.keys(ART_INKS), '');
+    if (ink || artStored(image)) {
+      if (ink) out.ink = ink;
+      if (ART_TECHNIQUES[out.technique].depth) out.depth = f(num(m.depth, 0.02, 0.5, ART_TECHNIQUES[out.technique].depth));
+      out.clear = [...new Set((Array.isArray(m.clear) ? m.clear : ['centre']).filter((k) => Object.hasOwn(ART_CLEAR, k)))];
+      if (out.fit !== 'custom') { const dx = f(num(m.x, -30, 30)), dy = f(num(m.y, -30, 30)), turn = f(num(m.angle, -180, 180)), sc = f(num(m.scale, 0.4, 2, 1)); if (dx) out.x = dx; if (dy) out.y = dy; if (turn) out.angle = turn; if (sc !== 1) out.scale = sc; }
+    }
     return out;
   } else if (kind === 'custom') {
     out.text = text(m.text, 80); if (!out.text) return null; colour(); out.x = f(num(m.x, -30, 30)); out.y = f(num(m.y, -30, 30));
   }
   if (['inlay', 'stones'].includes(kind)) {
     out.colour2 = hexOf(m.colour2);
-    out.colours = (Array.isArray(m.colours) ? m.colours : []).map(hexOf).filter(Boolean).slice(0, 8);
+    out.colours = (Array.isArray(m.colours) ? m.colours : []).map(hexOf).filter(Boolean).slice(0, kind === 'stones' ? 12 : 8);
     out.pattern = pick(m.pattern, Object.keys(PATTERNS), 'solid');
     if (out.pattern === 'sequence' && out.colours.length < 2) out.pattern = out.colour2 ? 'alternate' : 'solid';
     if (['alternate', 'gradient', 'nth'].includes(out.pattern) && !out.colour2) out.pattern = 'solid';
@@ -280,10 +303,11 @@ export function artLegible(m, d) {
   const ground = hexOf(d?.dialColor) || '#888888', gl = lumaOf(ground);
   const strength = Number(m.opacity ?? 1);
   // how far the artwork pulls the ground away from its own lightness
-  const artL = m.image ? Number(m.luma ?? 0.5) : lumaOf(m.tone || mixHex(ground, gl > 0.5 ? '#000000' : '#ffffff', 0.22));
-  const under = gl + (artL - gl) * strength; // the mean lightness under the hands
+  const line = Boolean(m.ink); // a line artwork covers about a third of its ground with its ink
+  const artL = line ? (m.ink === 'dark' ? 0.1 : m.ink === 'light' ? 0.92 : gl) : m.image ? Number(m.luma ?? 0.5) : lumaOf(m.tone || mixHex(ground, gl > 0.5 ? '#000000' : '#ffffff', 0.22));
+  const under = gl + (artL - gl) * strength * (line ? 0.35 : 1); // the mean lightness under the hands
   const handL = /black|dark|blued|blue/.test(String(d?.handColor ?? '')) ? 0.12 : 0.82;
-  const busy = m.image ? strength > 0.6 : Math.abs(artL - gl) * strength > 0.45;
+  const busy = line ? false : m.image ? strength > 0.6 : Math.abs(artL - gl) * strength > 0.45;
   const contrast = Math.abs(handL - under), bare = Math.abs(handL - gl);
   // only what the artwork itself takes away is its fault: pale hands on a pale dial were pale before
   if (m.outline || ((contrast >= 0.3 || contrast >= bare - 0.05) && !busy)) return { ok: true, why: '', fix: null };
@@ -342,7 +366,11 @@ export function deriveDetails(d, x) {
       const underLug = (px, py) => Math.abs(px) < lw + 3.0 && Math.abs(py) > B * 0.5;
       const cr = crown ? at(A, crown.at) : null;
       const nearCrown = (px, py) => (cr && Math.hypot(px - cr[0], py - cr[1]) < (crown.dia ?? 6) / 2 + 1.3) || (crown?.pushers ?? []).some((deg) => { const q = at(A, deg); return Math.hypot(px - q[0], py - q[1]) < 2.2; });
-      ring(tracer(d.caseShape, A - 0.62, B - 0.62), size, Math.min(1.1, size * 1.3), { skip: (px, py) => underLug(px, py) || nearCrown(px, py), pitchK: m.kind === 'stones' ? 1.15 : m.shape === 'teeth' || m.shape === 'triangle' || m.shape === 'scallop' ? 1.2 : 1.8, turnIn: false });
+      // words engraved on the left side keep their stretch of the flat clear: no inlay or stone is set under them
+      const words = (x.personal?.marks ?? []).filter((q) => q.ok && q.place === 'flank').map((q) => q.w / 2 + size / 2 + 0.6);
+      const underWords = (px, py) => px < 0 && words.some((half) => Math.abs(py) < half);
+      p.clearOfWords = words.length > 0;
+      ring(tracer(d.caseShape, A - 0.62, B - 0.62), size, Math.min(1.1, size * 1.3), { skip: (px, py) => underLug(px, py) || nearCrown(px, py) || underWords(px, py), pitchK: m.kind === 'stones' ? 1.15 : m.shape === 'teeth' || m.shape === 'triangle' || m.shape === 'scallop' ? 1.2 : 1.8, turnIn: false });
     } else if (run && m.host === 'lugs') {
       const size = clamp(want || 1.4, m.kind === 'stones' ? MIN_STONE : MIN_INLAY, 2.6);
       p.sizeMm = r1(size);
@@ -368,7 +396,7 @@ export function deriveDetails(d, x) {
       for (const sy of [1, -1]) for (let i = 0; i < per; i++) p.items.push({ x: 0, y: f(sy * (y0 + ((y1 - y0) * (i + 0.5)) / per + (sy < 0 ? x.topExtra ?? 0 : 0))), rot: sy < 0 ? 0 : 180, w: f(size), h: f(size), i: k++ });
       p.n = p.items.length; p.items.forEach((it) => { it.colour = colourAt(m, it.i, p.n); });
     } else if ((run || m.kind === 'figure') && m.host === 'markers') {
-      const hours = m.where === 'quarters' ? [0, 3, 6, 9] : m.where === 'twelve' ? [0] : [...Array(12).keys()];
+      const hours = m.where === 'quarters' ? [0, 3, 6, 9] : m.where === 'twelve' ? [0] : m.where === 'others' ? [1, 2, 4, 5, 7, 8, 10, 11] : [...Array(12).keys()];
       const least = m.kind === 'figure' ? minFigure(m) : MIN_STONE;
       const size = clamp(want || (m.kind === 'figure' ? clamp(a * 0.27, 3.6, 6) : clamp(a * 0.1, 1.2, 2)), 0.5, a * 0.5);
       p.sizeMm = r1(size); p.least = least; p.hours = hours.map((h) => h || 12);
@@ -378,6 +406,8 @@ export function deriveDetails(d, x) {
         const deg = h * 30, e = shaped ? Math.min((a - 0.2) / Math.abs(Math.sin(rad(deg)) || 1e-9), (b - 0.9) / Math.abs(Math.cos(rad(deg)) || 1e-9), Math.hypot(a, b) * 0.74) : a;
         const [px, py] = at(e - 1.2 - size / 2, deg);
         p.items.push({ x: f(px), y: f(py), rot: 0, w: f(size), h: f(size), i: k++, hour: h || 12 });
+        // gems.js: a long stone points to the centre; a graded set is larger at 12, 3, 6 and 9, and steps inward by what it grew
+        if (stone) { const it = p.items[p.items.length - 1], long = (CUTS[m.cut]?.aspect ?? 1) > 1.2, big = m.graded && h % 3 === 0 ? Math.min(1.22, Math.max(1, 2.6 / size)) : 1; if (long) it.rot = deg; if (big > 1) { const [qx, qy] = at(e - 1.2 - (size * big) / 2, deg); Object.assign(it, { x: f(qx), y: f(qy), w: f(size * big), h: f(size * big) }); } }
       }
       p.n = p.items.length; p.items.forEach((it) => { it.colour = colourAt(m, it.i, p.n); });
     } else if (run && m.host === 'dial') {
@@ -408,9 +438,23 @@ export function deriveDetails(d, x) {
       p.n = 1;
     } else if (m.kind === 'art') {
       // the box the artwork fills, in mm from the dial centre
-      const R = Math.min(a, b), box = m.fit === 'upper' ? [0, -R / 2, R] : m.fit === 'lower' ? [0, R / 2, R] : m.fit === 'custom' ? [m.x, m.y, clamp(m.size, 2, 2 * R)] : [0, 0, 2 * Math.max(a, b)];
+      const R = Math.min(a, b), ring = R * 0.78, side = m.fit === 'left' || m.fit === 'right';
+      const box = m.fit === 'upper' ? [0, -R / 2, R] : m.fit === 'lower' ? [0, R / 2, R] : m.fit === 'left' ? [-R / 2, 0, 2 * R] : m.fit === 'right' ? [R / 2, 0, 2 * R] : m.fit === 'medallion' ? [0, 0, R * 1.1] : m.fit === 'between' ? [0, 0, 2 * ring] : m.fit === 'custom' ? [m.x, m.y, clamp(m.size, 2, 2 * R)] : [0, 0, 2 * Math.max(a, b)];
       p.sizeMm = r1(box[2]); p.n = 1; p.full = m.fit === 'full';
-      p.items.push({ x: f(box[0]), y: f(box[1]), rot: m.fit === 'custom' ? m.angle ?? 0 : 0, w: f(m.fit === 'upper' || m.fit === 'lower' ? 2 * R : box[2]), h: f(box[2]), i: 0 });
+      if (m.fit === 'medallion' || m.fit === 'between') p.round = true; // its place is a circle, not a box
+      // a line artwork may be nudged, turned and scaled inside its place: the place itself does not move
+      const nudge = m.fit === 'custom' ? null : { dx: m.x ?? 0, dy: m.y ?? 0, turn: m.angle ?? 0, k: m.scale ?? 1 };
+      if (nudge && (nudge.dx || nudge.dy || nudge.turn || nudge.k !== 1)) p.nudge = nudge;
+      p.items.push({ x: f(box[0]), y: f(box[1]), rot: m.fit === 'custom' ? m.angle ?? 0 : 0, w: f(m.fit === 'upper' || m.fit === 'lower' ? 2 * R : side ? R : box[2]), h: f(box[2]), i: 0 });
+      p.areaMm = m.fit === 'full' ? `the whole dial, ${r1(2 * a)} mm${Math.abs(a - b) > 0.05 ? ` by ${r1(2 * b)} mm` : ' across'}` : p.round ? `a circle ${r1(box[2])} mm across at the centre` : m.fit === 'custom' ? `${r1(box[2])} mm tall, ${r1(Math.hypot(m.x, m.y))} mm from the centre` : `the ${m.fit} half of the dial, ${r1(side ? R : 2 * R)} by ${r1(side ? 2 * R : R)} mm`;
+      // what it stays off, in mm from the dial centre: the renderers cut these out of the artwork
+      if (m.clear?.length) {
+        p.keep = [];
+        if (m.clear.includes('centre')) p.keep.push({ k: 'c', x: 0, y: 0, r: f(Math.max(1.5, R * 0.085)), of: 'centre' });
+        if (m.clear.includes('markers')) p.keep.push({ k: 'ring', r: f(ring), of: 'markers' });
+        if (m.clear.includes('subdials')) for (const q of x.subdials?.list ?? []) p.keep.push({ k: 'c', x: f(q.x), y: f(q.y), r: f(q.r + 0.5), of: 'subdials' });
+        if (m.clear.includes('date')) { const h = dateHour(d); if (h) { const dist = Math.min((x.caliber?.movementD ?? 2 * a) / 2 - 3.2, a - 3.2), t = (h * 30 * Math.PI) / 180; p.keep.push({ k: 'r', x: f(dist * Math.sin(t)), y: f(-dist * Math.cos(t)), w: 5.6, h: 4.9, of: 'date' }); } }
+      }
       p.legible = artLegible(m, d);
     } else if (m.kind === 'sector') {
       p.n = 1; p.sizeMm = 0;
@@ -425,18 +469,31 @@ export function deriveDetails(d, x) {
       p.items.push({ x: f(m.x || spot[0]), y: f(m.y || spot[1]), rot: 0, w: 2.4, h: 2.4, i: 0 });
       p.n = 1; p.schematic = true;
     }
-    if (stone) p.stone = stone;
+    if (stone) {
+      p.stone = stone;
+      // gems.js: how the stones are held, and in a mixed set which stone each one is (round the dial by the hour, round a ring by its place)
+      p.setting = m.setting || settingFor(m.host, m.cut, Boolean(stone.opaque));
+      if (m.stones?.length) { p.items.forEach((it) => { const q = stoneAt(m, m.host === 'markers' ? (it.hour ?? 0) % 12 : it.i, p.n); if (q) { it.stone = q.name; it.colour = q.colour; } }); p.mix = stonesSaid(p.items); }
+    }
     return p;
   });
 }
 
+/** A stone by its name, one or many: "ruby" and "rubies", "topaz" and "topazes"; a material that is not counted in English ("jade", "mother-of-pearl") takes "stones". */
+export function stoneWord(material, n) {
+  const st = stoneOf(material), name = st.free ? String(material) : st.name;
+  if (n === 1) return name;
+  if (/(jade|coral|amber|turquoise|malachite|lazuli|onyx|pearl|zirconia|moissanite|topaz|garnet)$/i.test(name) && !/^pearl$/i.test(name)) return /(onyx|topaz)$/i.test(name) ? `${name}es` : /(garnet)$/i.test(name) ? `${name}s` : `${name} stones`;
+  return /[^aeiou]y$/i.test(name) ? `${name.slice(0, -1)}ies` : /(s|x|z|ch|sh)$/i.test(name) ? (st.free ? `${name} stones` : `${name}es`) : `${name}s`;
+}
 /** In plain words, what one detail is: "a ring of 44 white enamel teeth around the case side". */
 export function describeDetail(p) {
   const host = { flank: 'around the case side', bezel: 'around the bezel', lugs: 'on the lugs', dial: 'on the dial', markers: 'as the hour markers', crown: 'in the end of the crown', strap: 'down the strap', back: 'on the back', rotor: 'on the rotor', buckle: 'on the buckle', movement: 'on the movement' }[p.host];
   const colours = p.pattern === 'rainbow' ? 'rainbow' : p.pattern === 'alternate' ? `one ${nameOf(p.colour)}, one ${nameOf(p.colour2)}` : p.pattern === 'gradient' ? `graded from ${nameOf(p.colour)} to ${nameOf(p.colour2)}` : p.pattern === 'nth' ? `${nameOf(p.colour)}, every ${p.nth}${p.nth === 2 ? 'nd' : p.nth === 3 ? 'rd' : 'th'} one ${nameOf(p.colour2)}` : p.pattern === 'sequence' ? p.colours.map(nameOf).join(', ') : nameOf(p.colour);
   const count = p.n ?? p.count ?? 0;
   if (p.kind === 'inlay') return `${count ? `${count} ` : ''}${colours} ${inlayOf(p.material).said || 'enamel'} ${low(INLAY_SHAPES[p.shape])}${p.sizeMm ? `, ${p.sizeMm} mm` : ''}, ${host}`;
-  if (p.kind === 'stones') return `${count ? `${count} ` : ''}${p.cut === 'round' ? '' : `${p.cut}-cut `}${stoneOf(p.material).free ? p.material : stoneOf(p.material).name}${count === 1 ? '' : 's'} (${colours})${p.sizeMm ? `, ${p.sizeMm} mm` : ''}, ${p.host === 'markers' ? (p.where === 'quarters' ? 'at 12, 3, 6 and 9' : p.where === 'twelve' ? 'at 12' : 'as the hour markers') : host}`;
+  if (p.kind === 'stones' && p.mix) return `${count} ${p.cut === 'round' ? 'brilliant-cut' : `${p.cut}-cut`} stones (${p.mix})${p.sizeMm ? `, ${p.sizeMm} mm` : ''}, ${p.host === 'markers' ? 'as the hour markers' : host}`;
+  if (p.kind === 'stones') return `${count ? `${count} ` : ''}${p.cut === 'round' ? '' : `${p.cut}-cut `}${stoneWord(p.material, count)} (${colours})${p.sizeMm ? `, ${p.sizeMm} mm` : ''}, ${p.host === 'markers' ? (p.where === 'quarters' ? 'at 12, 3, 6 and 9' : p.where === 'twelve' ? 'at 12' : 'as the hour markers') : host}`;
   if (p.kind === 'figure') {
     const name = p.figure === 'custom' ? (p.subject || 'your own drawing') : ({ lion: 'lion', 'lion-head': 'lion’s head', 'lion-profile': 'roaring lion’s head', 'lion-rampant': 'rampant lion', wolf: 'howling wolf', 'wolf-head': 'wolf’s head' })[p.figure] ?? low(FIGURES[p.figure].name).split(',')[0];
     const many = /s$/.test(name) ? name : `${name}s`;
@@ -448,7 +505,7 @@ export function describeDetail(p) {
   }
   if (p.kind === 'sector') return `a ${nameOf(p.colour)} ${p.host === 'bezel' ? 'section of the bezel' : p.r0 > 0 || p.r1 < 1 ? 'ring on the dial' : 'block on the dial'}${Math.abs(((p.to - p.from + 360) % 360) - 0) < 0.5 ? '' : `, from ${Math.round(p.from / 30) || 12} to ${Math.round(p.to / 30) || 12} o’clock`}`;
   if (p.kind === 'stripe') return `${p.n > 1 ? `${p.n} ${nameOf(p.colour)} stripes` : `a ${nameOf(p.colour)} stripe`} ${p.host === 'strap' ? 'down the strap' : 'across the dial'}${p.sizeMm ? `, ${p.sizeMm} mm wide` : ''}`;
-  if (p.kind === 'art') return `${p.subject ? `“${p.subject}”` : p.image ? 'your picture' : 'an artwork'} ${p.fit === 'full' ? 'across the whole dial' : p.fit === 'upper' ? 'in the upper half of the dial' : p.fit === 'lower' ? 'in the lower half of the dial' : 'on the dial'}, ${low(ART_TECHNIQUES[p.technique]?.name ?? 'pad print')}, under the markers and hands`;
+  if (p.kind === 'art') return `${p.subject ? `“${p.subject}”` : artStored(p.image) ? 'the artwork drawn for you' : p.image ? 'your picture' : 'an artwork'} ${p.fit === 'full' ? 'across the whole dial' : p.fit === 'between' ? 'inside the hour markers' : p.fit === 'medallion' ? 'as a medallion at the centre of the dial' : ['upper', 'lower', 'left', 'right'].includes(p.fit) ? `in the ${p.fit} half of the dial` : 'on the dial'}, ${low(ART_TECHNIQUES[p.technique]?.name ?? 'pad print')}${p.depth ? ` about ${p.depth} mm deep` : ''}${p.ink ? `, ${p.ink === 'relief' ? 'in the dial’s own metal' : `as a ${p.ink} line`}` : ''}, under the markers and hands${p.keep?.length ? `, clear of ${[...new Set(p.keep.map((q) => ART_CLEAR[q.of]))].join(', ').replace(/, ([^,]*)$/, ' and $1')}` : ''}`;
   if (p.kind === 'text') return `the words “${p.text}” ${host}`;
   return `custom element ${host}: ${p.text}`;
 }
@@ -552,7 +609,7 @@ export function detailCosts(d, x) {
     else if (p.kind === 'figure') { const base = { printed: [60, 260], engraved: [90, 420], applied: [180, 800], enamel: [350, 1800], cutout: [220, 900] }[p.technique], k = (p.host === 'markers' ? 1 + p.n * 0.35 : p.host === 'bezel' ? 1 + p.n * 0.2 : p.full ? 2.2 : 1) * (p.figure === 'custom' ? 1.3 : 1); out.push([`Figure: ${detailName(p)}`, [Math.round(base[0] * k), Math.round(base[1] * k)], `${low(TECHNIQUES[p.technique].name)}, ${HOSTS[p.host]}`]); }
     else if (p.kind === 'sector') out.push([`Colour block, ${HOSTS[p.host]}`, p.host === 'bezel' ? [80, 350] : [40, 220], `${nameOf(p.colour)}`]);
     else if (p.kind === 'stripe') out.push([`Stripe, ${HOSTS[p.host]}`, p.host === 'strap' ? [25, 140] : [30, 160], `${nameOf(p.colour)}`]);
-    else if (p.kind === 'art') out.push(['Dial artwork', { print: [120, 480], lacquer: [200, 900], enamel: [900, 4500], engraving: [300, 1600], marquetry: [1200, 5000] }[p.technique] ?? [120, 480], `${ART_TECHNIQUES[p.technique]?.name ?? 'Pad print'}${p.subject ? `, “${p.subject}”` : ''}`]);
+    else if (p.kind === 'art') out.push(['Dial artwork', { print: [120, 480], lacquer: [200, 900], enamel: [900, 4500], engraving: [300, 1600], relief: [600, 2800], laser: [150, 600], marquetry: [1200, 5000] }[p.technique] ?? [120, 480], `${ART_TECHNIQUES[p.technique]?.name ?? 'Pad print'}${p.subject ? `, “${p.subject}”` : ''}`]);
     else if (p.kind === 'text') out.push(['Dial text', [30, 140], `“${p.text}”`]);
     else if (p.kind === 'custom') out.push(['Custom element', [100, 900], `${p.text} (the watchmaker confirms the price)`]);
   }
@@ -580,16 +637,9 @@ const INLAY_PATH = {
   scallop: 'M-.5-.5H.5A.5 .95 0 0 1-.5-.5Z', square: 'M-.5-.5H.5V.5H-.5Z', diamond: 'M0-.5L.5 0L0 .5L-.5 0Z',
 };
 export const inlayPath = (shape) => INLAY_PATH[shape] ?? INLAY_PATH.dot;
-function stoneDef(id, cut, colour, seat, opaque) {
-  if (opaque) return `<g id="${id}"><circle r=".56" fill="${seat}"/><circle r=".5" fill="${colour}"/><path d="M-.3-.2A.36 .36 0 0 1 .1-.4" fill="none" stroke="#fff" stroke-width=".1" stroke-linecap="round" opacity=".75"/><circle r=".5" fill="none" stroke="#000" stroke-width=".04" opacity=".4"/></g>`;
-  if (cut === 'round') {
-    const o = Array.from({ length: 8 }, (_, k) => at(0.5, k * 45)), t = Array.from({ length: 8 }, (_, k) => at(0.26, k * 45 + 22.5));
-    let g = `<circle r=".56" fill="${seat}"/><circle r=".5" fill="${colour}"/>`;
-    for (let k = 0; k < 8; k++) { const n = (k + 1) % 8, v = [0.75, -0.35, 0.3, -0.5, 0.1, -0.2, 0.55, -0.15][k]; g += `<path d="M${f(o[k][0])} ${f(o[k][1])}L${f(o[n][0])} ${f(o[n][1])}L${f(t[k][0])} ${f(t[k][1])}Z" fill="${v > 0 ? '#fff' : '#000'}" opacity="${Math.abs(v)}"/>`; }
-    return `<g id="${id}">${g}<path d="M${t.map((q) => `${f(q[0])} ${f(q[1])}`).join('L')}Z" fill="${mixHex(colour, '#ffffff', 0.18)}" opacity=".85"/><circle cx="-.15" cy="-.17" r=".07" fill="#fff"/></g>`;
-  }
-  const w = cut === 'baguette' ? 0.34 : 0.5;
-  return `<g id="${id}"><rect x="${-w - 0.05}" y="-.55" width="${2 * w + 0.1}" height="1.1" fill="${seat}"/><rect x="${-w}" y="-.5" width="${2 * w}" height="1" fill="${colour}"/><path d="M${-w}-.5L${-w * 0.5}-.25H${w * 0.5}L${w}-.5Z" fill="#fff" opacity=".6"/><path d="M${-w} .5L${-w * 0.5} .25H${w * 0.5}L${w} .5Z" fill="#000" opacity=".35"/><path d="M${-w}-.5L${-w * 0.5}-.25V.25L${-w} .5Z" fill="#fff" opacity=".22"/><path d="M${w}-.5L${w * 0.5}-.25V.25L${w} .5Z" fill="#000" opacity=".22"/>${cut === 'princess' ? '<path d="M-.25-.25L.25 .25M.25-.25L-.25 .25" stroke="#fff" stroke-width=".04" opacity=".6"/>' : ''}</g>`;
+/** One stone as a definition for <use>, drawn by gems.js: every facet lit, in its setting. `metal` is { base, light, dark }. */
+function stoneDef(id, cut, colour, seat, opaque, more = {}) {
+  return gemDef(id, { cut, colour, stone: more.stone ?? (opaque ? 'onyx' : 'sapphire'), setting: more.setting ?? 'flush', seed: more.seed ?? seedOf(id), metal: more.metal ?? { base: mixHex(seat, '#ffffff', 0.45), dark: seat }, shadow: more.shadow });
 }
 function inlayDef(id, shape, colour, info, edge) {
   const path = inlayPath(shape), pearl = info.pearl ? `<path d="${path}" fill="#f7b8d8" opacity=".22"/><path d="${path}" fill="#9fe8e0" opacity=".16" transform="translate(.06 .08) scale(.8)"/>` : '';
@@ -634,9 +684,14 @@ export function detailLayers(d, x, ctx) {
     let s = '';
     if (p.kind === 'stones') {
       const st = p.stone ?? stoneOf(p.material);
+      // gems.js: each stone drawn facet by facet in its setting. Few stones are each their own; a long run of brilliants shares a handful of drawings.
+      const hostMetal = ctx.metal ?? { base: seat }, shared = p.items.length > 36 && !CUTS[p.cut]?.step, aspect = CUTS[p.cut]?.aspect ?? 1, packed = p.host === 'bezel' || p.host === 'dial' || p.host === 'flank';
       for (const it of p.items) {
-        const id = def(`s${p.cut}${it.colour}${st.opaque ? 'o' : ''}`, (i) => stoneDef(i, p.cut, it.colour, seat, st.opaque));
-        s += useAt(id, it, it.w, p.cut === 'baguette' ? Math.max(it.h, it.w) : it.w);
+        const stone = it.stone ? opticsOf(it.stone, it.colour) : opticsOf(p.material, it.colour), seed = seedOf(`${p.index}:${it.i}:${it.colour}`);
+        const long = p.cut === 'baguette' && p.host !== 'markers' ? Math.max(it.h, it.w) : 0; // a baguette on a ring fills the band it sits in
+        const w = aspect > 1.2 && !long ? it.w / Math.sqrt(aspect) : it.w; // a long stone of "2 mm" has the face of a 2 mm round one
+        if (shared) { const id = def(`g${p.cut}${it.colour}${p.setting}${seed % 3}`, (i) => stoneDef(i, p.cut, it.colour, seat, false, { stone, setting: p.setting, seed, metal: hostMetal, shadow: !packed })); s += `<use href="#${id}" transform="translate(${it.x} ${it.y})${aspect > 1.2 ? ` rotate(${it.rot})` : ''} scale(${f(w)})"/>`; }
+        else s += gemSvg({ id: `${u}g${p.index}_${it.i}`, cut: p.cut, colour: it.colour, stone, w, l: long, rot: it.rot, seed, setting: p.setting, metal: hostMetal, shadow: !packed, attrs: `transform="translate(${it.x} ${it.y})"` });
       }
       if (p.host === 'markers') for (const it of p.items) out.hours.add(it.hour);
     } else if (p.kind === 'inlay') {
@@ -659,11 +714,33 @@ export function detailLayers(d, x, ctx) {
       if (p.host === 'markers') for (const it of p.items) out.hours.add(it.hour);
     } else if (p.kind === 'art') {
       const it = p.items[0], k = Math.max(it.w, it.h) / 2, clipId = `${u}a${p.index}`;
-      out.defs += `<clipPath id="${clipId}"><rect x="${f(it.x - it.w / 2)}" y="${f(it.y - it.h / 2)}" width="${it.w}" height="${it.h}"/></clipPath>`;
+      out.defs += `<clipPath id="${clipId}">${p.round ? `<circle cx="${it.x}" cy="${it.y}" r="${f(it.w / 2)}"/>` : `<rect x="${f(it.x - it.w / 2)}" y="${f(it.y - it.h / 2)}" width="${it.w}" height="${it.h}"/>`}</clipPath>`;
       const turn = it.rot ? ` transform="rotate(${it.rot} ${it.x} ${it.y})"` : '';
       const tone = p.tone || mixHex(ctx.dialBase ?? '#888888', lumaOf(ctx.dialBase ?? '#888888') > 0.5 ? '#000000' : '#ffffff', 0.22);
-      // an <image> may only carry a checked data URL (cleanDetail), a <path> only checked path data
-      const body = p.image ? `<image href="${p.image}" x="${f(it.x - it.w / 2)}" y="${f(it.y - it.h / 2)}" width="${it.w}" height="${it.h}" preserveAspectRatio="xMidYMid slice"/>`
+      // an <image> may only carry a checked data URL or the server's own artwork address (cleanDetail), a <path> only checked path data
+      const n = p.nudge, moved = n ? ` transform="translate(${f(it.x + n.dx)} ${f(it.y + n.dy)}) rotate(${n.turn}) scale(${n.k}) translate(${f(-it.x)} ${f(-it.y)})"` : '';
+      const picture = p.image ? `<image href="${p.image}" x="${f(it.x - it.w / 2)}" y="${f(it.y - it.h / 2)}" width="${it.w}" height="${it.h}" preserveAspectRatio="xMidYMid slice"${moved}/>` : '';
+      // what the artwork stays off is cut out of it, in mm
+      const far = f(2 * Math.max(a, b) + 4);
+      const holes = (p.keep ?? []).map((q) => (q.k === 'c' ? `<circle cx="${q.x}" cy="${q.y}" r="${q.r}"/>` : q.k === 'r' ? `<rect x="${f(q.x - q.w / 2)}" y="${f(q.y - q.h / 2)}" width="${q.w}" height="${q.h}" rx=".5"/>` : `<path fill-rule="evenodd" d="M${-far} ${-far}H${far}V${far}H${-far}ZM${q.r} 0A${q.r} ${q.r} 0 1 0 ${-q.r} 0A${q.r} ${q.r} 0 1 0 ${q.r} 0Z"/>`)).join('');
+      if (p.image && p.ink) {
+        // a line artwork: the picture's dark line becomes a mask, and the dial is cut with it. The lit lip of each cut is the same line a hair lower and to the right.
+        const mask = `${u}am${p.index}`, inv = `${u}ai${p.index}`;
+        out.defs += `<filter id="${inv}" x="0" y="0" width="1" height="1" color-interpolation-filters="sRGB"><feColorMatrix type="matrix" values="-.39 -.76 -.15 0 1.22 -.39 -.76 -.15 0 1.22 -.39 -.76 -.15 0 1.22 0 0 0 1 0"/></filter>`
+          + `<mask id="${mask}" maskUnits="userSpaceOnUse" x="${-far}" y="${-far}" width="${f(2 * far)}" height="${f(2 * far)}" mask-type="luminance"><g filter="url(#${inv})">${picture}</g><g fill="#000">${holes}</g></mask>`;
+        const ground = ctx.dialBase ?? '#888888', gl = lumaOf(ground), step = clamp((p.depth ?? 0.08) * 0.55, 0.025, 0.12);
+        const sheet = (fill, alpha, dx = 0, dy = 0) => `<rect x="${-far}" y="${-far}" width="${f(2 * far)}" height="${f(2 * far)}" fill="${fill}" opacity="${f(alpha)}" mask="url(#${mask})"${dx || dy ? ` transform="translate(${f(dx)} ${f(dy)})"` : ''}/>`;
+        const cut = p.ink === 'relief'
+          ? sheet('#000000', 0.5, step, step * 1.2) + sheet('#ffffff', gl > 0.6 ? 0.9 : 0.6, -step, -step * 1.2) + sheet(mixHex(ground, gl > 0.5 ? '#000000' : '#ffffff', 0.1), 1)
+          : p.ink === 'light' ? sheet('#000000', 0.55, step, step * 1.2) + sheet(p.tone || mixHex(ground, '#ffffff', 0.86), 1)
+            : sheet('#ffffff', gl > 0.6 ? 0.85 : 0.4, step, step * 1.2) + sheet(p.tone || mixHex(ground, '#000000', 0.84), 1);
+        out.dialUnder += `<g data-detail="${p.index}" data-art="1" data-ink="${p.ink}" clip-path="url(#${clipId})" opacity="${p.opacity}"${turn}>${cut}</g>`;
+        if (p.outline || p.legible?.ok === false) out.legibility = true;
+        continue;
+      }
+      let own = picture;
+      if (p.image && holes) { const mask = `${u}am${p.index}`; out.defs += `<mask id="${mask}" maskUnits="userSpaceOnUse" x="${-far}" y="${-far}" width="${f(2 * far)}" height="${f(2 * far)}"><rect x="${-far}" y="${-far}" width="${f(2 * far)}" height="${f(2 * far)}" fill="#fff"/><g fill="#000">${holes}</g></mask>`; own = `<g mask="url(#${mask})">${picture}</g>`; }
+      const body = p.image ? own
         : `<path d="${p.art}" fill="${tone}" fill-rule="evenodd" transform="translate(${it.x} ${it.y}) scale(${f(k)})"/>`;
       out.dialUnder += `<g data-detail="${p.index}" data-art="1" clip-path="url(#${clipId})" opacity="${p.opacity}"${turn}>${body}</g>`;
       if (p.outline || p.legible?.ok === false) out.legibility = true; // render.js may outline markers and hands when this is set
@@ -758,6 +835,8 @@ export function detailsDiff(before, after, xAfter) {
 export function sideDetails(d, x, ctx) {
   let defs = '', svg = '';
   const seat = '#2a2b30';
+  // the left side is the one elevation that is asked for with nothing to skip: words engraved there (drawn at its middle) keep their stretch clear
+  const skips = [...(ctx.skip ?? []), ...((ctx.skip ?? []).length ? [] : (x.personal?.marks ?? []).filter((q) => q.ok && q.place === 'flank').map((q) => [0, q.w / 2 + 0.3]))];
   for (const p of x.details ?? []) {
     if (p.host !== 'flank' || !p.n || !['inlay', 'stones'].includes(p.kind)) continue;
     const w = p.sizeMm, band = ctx.y1 - ctx.y0, stone = p.kind === 'stones';
@@ -767,9 +846,9 @@ export function sideDetails(d, x, ctx) {
     let k = 0, row = '';
     for (let i = 0; i < n; i++) {
       const px = -room / 2 + (i + 0.5) * (room / n);
-      if ((ctx.skip ?? []).some(([sx, r]) => Math.abs(px - sx) < r + wide / 2 + 0.3)) continue;
+      if (skips.some(([sx, r]) => Math.abs(px - sx) < r + wide / 2 + 0.3)) continue;
       const colour = colourAt(p, k++, n), key = `${colour}`;
-      if (!made.has(key)) { const id = `${ctx.u}sd${p.index}_${made.size}`; made.set(key, id); defs += stone ? stoneDef(id, p.cut === 'baguette' ? 'baguette' : p.cut, colour, seat, (p.stone ?? stoneOf(p.material)).opaque) : inlayDef(id, p.shape, colour, inlayOf(p.material), seat); }
+      if (!made.has(key)) { const id = `${ctx.u}sd${p.index}_${made.size}`; made.set(key, id); defs += stone ? stoneDef(id, p.cut, colour, seat, (p.stone ?? stoneOf(p.material)).opaque, { stone: opticsOf(p.material, colour), setting: 'flush', shadow: false }) : inlayDef(id, p.shape, colour, inlayOf(p.material), seat); }
       row += `<use href="#${made.get(key)}" transform="translate(${f(px)} ${f(ctx.y0 + (stone ? band / 2 : tall / 2 + 0.08))}) scale(${f(wide)} ${f(tall)})"/>`;
     }
     svg += `<g data-detail="${p.index}">${row}</g>`;

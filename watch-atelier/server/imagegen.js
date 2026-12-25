@@ -10,7 +10,7 @@
 import { createHash } from 'node:crypto';
 import { CALIBERS, CASE_MATERIALS, GEMS, OPTIONS, markerMakeOf } from '../public/js/catalog.js';
 import { buckleOf, buckleWidthOf, dateHour, strapHolesOf } from '../public/js/catalog.js';
-import { TINTS, FIGURES, INLAY_SHAPES, describeDetail, stoneOf, textsOf } from '../public/js/details.js';
+import { TINTS, FIGURES, INLAY_SHAPES, describeDetail, stoneOf, textsOf, artStored } from '../public/js/details.js';
 import { colourLabel } from '../public/js/colours.js';
 import { derive, normalize } from '../public/js/engine.js';
 import { subdialPrompt } from '../public/js/subdials.js'; // small dials
@@ -18,7 +18,7 @@ import { SYMBOLS, MARK_OPTIONS } from '../public/js/catalog.js';
 import * as market from '../public/js/market.js';
 
 const { MarketError } = market;
-const ENDPOINT = 'https://generativelanguage.googleapis.com/v1beta/models';
+export const ENDPOINT = 'https://generativelanguage.googleapis.com/v1beta/models';
 export const DEFAULT_IMAGE_MODEL = 'gemini-3-pro-image';
 /** Bump when the wording changes, so that stored pictures are made again. */
 export const PROMPT_VERSION = 4; // 4: every small dial is described with its own place, size, colour, finish, ring, scale and hand
@@ -357,11 +357,11 @@ function detailWords(p, shown = false) {
   }
   if (p.kind === 'art') {
     const it = p.items[0] ?? { x: 0, y: 0, rot: 0 }, subject = plain(p.subject, 40);
-    const made = { print: 'pad-printed on the dial', lacquer: 'painted in lacquer on the dial', enamel: 'an enamel miniature painting', engraving: 'engraved into the dial surface', marquetry: 'a marquetry of inlaid pieces' }[p.technique] ?? 'printed on the dial';
-    const fit = { full: 'covering the whole dial from edge to edge', upper: 'filling the upper half of the dial', lower: 'filling the lower half of the dial' }[p.fit] ?? `about ${p.sizeMm} mm tall, ${spot(it.x, it.y)}${it.rot ? `, turned ${Math.round(it.rot)} degrees clockwise` : ''}`;
-    const tone = p.tone ? `, in ${free(p.tone)}` : p.image ? ', in its own colours' : ', tone on tone with the dial colour';
+    const made = { print: 'pad-printed on the dial', lacquer: 'painted in lacquer on the dial', enamel: 'an enamel miniature painting', engraving: 'hand-engraved into the dial surface with a graver: crisp V-shaped cuts whose walls catch the light', relief: 'carved in low relief (bas-relief) standing slightly proud of the dial ground', laser: 'laser-etched into the dial surface in very fine, shallow, matte lines', marquetry: 'a marquetry of inlaid pieces' }[p.technique] ?? 'printed on the dial';
+    const fit = { full: 'covering the whole dial from edge to edge', between: 'filling the dial inside the ring of hour markers', medallion: 'as a round medallion at the centre of the dial, about half the dial across', upper: 'filling the upper half of the dial', lower: 'filling the lower half of the dial', left: 'filling the left half of the dial', right: 'filling the right half of the dial' }[p.fit] ?? `about ${p.sizeMm} mm tall, ${spot(it.x, it.y)}${it.rot ? `, turned ${Math.round(it.rot)} degrees clockwise` : ''}`;
+    const tone = p.ink === 'dark' ? ', its engraved line dark (filled or oxidised) against the dial colour' : p.ink === 'light' ? ', its line bright against the dial colour' : p.ink === 'relief' ? ', in the dial’s own metal and colour, read only by light and shadow' : p.tone ? `, in ${free(p.tone)}` : p.image ? ', in its own colours' : ', tone on tone with the dial colour';
     const strength = p.opacity < 0.5 ? ', faint and translucent over the dial colour' : p.opacity < 0.85 ? ', slightly translucent over the dial colour' : '';
-    return `one dial artwork${subject ? ` showing ${quoted(subject)}` : ''}${asDrawn}: ${made}, ${fit}${tone}${strength}, lying beneath the hour markers and the hands${p.outline ? '; the hour markers and the hands carry a thin contrasting outline so that the time stays easy to read over it' : ''}; a picture only, with no lettering`;
+    return `one dial artwork${subject ? ` showing ${quoted(subject)}` : ''}${asDrawn}: ${made}, ${fit}${tone}${strength}, lying beneath the hour markers and the hands${p.depth ? `, about ${p.depth} mm deep` : ''}${p.keep?.length ? ', leaving the centre and the listed dial features clear' : ''}${p.artworkShown ? '; the attached flat line drawing is this exact artwork: reproduce its composition line for line, as engraving in the dial material, never as a sticker or a print laid on top' : ''}${p.outline ? '; the hour markers and the hands carry a thin contrasting outline so that the time stays easy to read over it' : ''}; a picture only, with no lettering`;
   }
   if (p.kind === 'text') {
     const it = p.items[0] ?? { x: 0, y: 0, rot: 0 };
@@ -424,7 +424,7 @@ function backFeatures(d, x, c) {
  * @param {{reference?:boolean, model?:boolean, angle?:string}} options `reference`: our drawing is attached;
  *   `model`: a still of our 3D model from the same angle is attached; `angle`: one of PHOTO_ANGLES.
  */
-export function buildImagePrompt(design, { reference = false, model = false, angle: asked } = {}) {
+export function buildImagePrompt(design, { reference = false, model = false, artwork = false, angle: asked } = {}) {
   const angle = angleOf(asked), behind = angle === 'back';
   const d = normalize(design), x = derive(d), c = CALIBERS[d.caliber];
   const has = (k) => c.complications.includes(k);
@@ -476,7 +476,7 @@ export function buildImagePrompt(design, { reference = false, model = false, ang
       : model ? 'The attached image is our own 3D model of this watch from the camera angle wanted.' : '';
   const faithful = pictures && `${pictures} Use ${reference && model ? 'them' : 'it'} as the structural reference: keep every element, proportion, colour, numeral, text and mark exactly as shown, in the same place and at the same size: ${behind ? 'caseback outline, window, engraving, crown, lugs and strap' : 'case outline, bezel, dial layout, sub-dial and hand positions, crown, lugs and strap'}. Change only the rendering: make it a real photographed object with real materials, light, reflections and depth, not a drawing and not a computer model. Do not add, remove, move, restyle or recolour anything. The written list is authoritative: the pictures are schematic, so where they simplify, omit or differ from a listed feature, follow the list. Add no feature that is not listed.`;
   const details = seen.length
-    ? `Details the client added to this watch. Each one is a real, made part of the watch and must be shown, exactly as described:\n${seen.map((p, i) => `${i + 1}. ${detailWords(p, reference)}.`).join('\n')}`
+    ? `Details the client added to this watch. Each one is a real, made part of the watch and must be shown, exactly as described:\n${seen.map((p, i) => `${i + 1}. ${detailWords(artwork && p.kind === 'art' && artStored(p.image) ? { ...p, artworkShown: true } : p, reference)}.`).join('\n')}`
     : '';
   const ownText = own.length
     ? `The client's own marks, which are part of this watch and must appear exactly once each, spelled exactly, letter for letter: ${own.join('; ')}.`
@@ -546,12 +546,12 @@ export function designKey(design, { model = DEFAULT_IMAGE_MODEL, angle } = {}) {
 // ---------- calling Google ----------
 
 /** `refund` marks failures for which nothing was generated, so the user's daily budget is returned. */
-const fail = (status, message, refund = false) => Object.assign(new MarketError(status, message), { refund });
+export const fail = (status, message, refund = false) => Object.assign(new MarketError(status, message), { refund });
 
 const REFUSED = new Set(['SAFETY', 'IMAGE_SAFETY', 'PROHIBITED_CONTENT', 'IMAGE_PROHIBITED_CONTENT', 'BLOCKLIST', 'RECITATION', 'IMAGE_RECITATION', 'SPII']);
 const MAGIC = { 'image/png': '\x89PNG', 'image/jpeg': '\xff\xd8\xff', 'image/webp': 'RIFF' };
 
-function readPicture(body) {
+export function readPicture(body) {
   const refused = () => fail(422, 'The picture service declined to draw this design. The technical drawing remains your reference.');
   if (body?.promptFeedback?.blockReason) throw refused();
   const candidate = body?.candidates?.[0];
@@ -570,7 +570,7 @@ function readPicture(body) {
   return { mime, data };
 }
 
-function httpFailure(status, detail) {
+export function httpFailure(status, detail) {
   // Google answers 429 both for a short burst and for a project at its quota or monthly spending cap.
   if (status === 429) {
     const cap = /spend|billing|budget|cap\b|credit|prepay|exceeded your current quota/i.test(String(detail ?? ''));
@@ -602,13 +602,15 @@ export function createVisualiser({
   const clean = (v) => String(v ?? '').replaceAll(key, '[key]').slice(0, 300);
 
   async function generate(design, references, { angle } = {}) {
-    const { drawing = null, model: still = null } = typeof references === 'string' ? { drawing: references } : references ?? {};
+    const { drawing = null, model: still = null, artwork = null } = typeof references === 'string' ? { drawing: references } : references ?? {};
     // the pictures first (drawing, then the 3D still), then the words
     const parts = [drawing, still].filter(Boolean).map((url) => {
       const { mime, base64 } = market.parseImage(url);
       return { inlineData: { mimeType: mime, data: base64 } };
     });
-    parts.push({ text: buildImagePrompt(design, { reference: Boolean(drawing), model: Boolean(still), angle }) });
+    // the dial artwork the client chose, as the flat line drawing we keep: the photo must show this design and no other
+    if (artwork?.data && artwork.mime) parts.push({ inlineData: { mimeType: artwork.mime, data: Buffer.from(artwork.data).toString('base64') } });
+    parts.push({ text: buildImagePrompt(design, { reference: Boolean(drawing), model: Boolean(still), artwork: Boolean(artwork?.data), angle }) });
     // 3:4 at 2K (about 1800 x 2400), like the photographs on the home page
     const imageConfig = { aspectRatio: '3:4', ...(!model.startsWith('gemini-2') && { imageSize: size }) };
     let res, body;

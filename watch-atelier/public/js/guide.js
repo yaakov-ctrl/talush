@@ -818,7 +818,7 @@ export function echo(state) {
 // ---------- colour: any colour, by name, by hex, or by a nudge on the one already there ----------
 // The names the offline reader has always known keep their exact values.
 export const COLOURS = {
-  midnight: '#101a33', navy: '#1c3a63', blue: '#23508c', 'ice blue': '#a9c9da', emerald: '#0f4d3a', green: '#20452f', burgundy: '#5c1621', red: '#8c2027', salmon: '#d39a7c', champagne: '#d8c494', ivory: '#efe8d6', cream: '#efe8d6', white: '#f4f2ec', black: '#0d0e10', grey: '#6f7278', gray: '#6f7278', brown: '#4a2f20', turquoise: '#4fa9a5', purple: '#3d2a55',
+  midnight: '#101a33', navy: '#1c3a63', blue: '#23508c', 'ice blue': '#a9c9da', emerald: '#0f4d3a', green: '#20452f', burgundy: '#5c1621', red: '#b01e28', salmon: '#d39a7c', champagne: '#d8c494', ivory: '#efe8d6', cream: '#efe8d6', white: '#f4f2ec', black: '#0d0e10', grey: '#6f7278', gray: '#6f7278', brown: '#4a2f20', turquoise: '#4fa9a5', purple: '#3d2a55',
   'british racing green': '#0f3b2a', 'racing green': '#0f3b2a', 'forest green': '#1f4a2c', 'bottle green': '#12402f', olive: '#5a5d2c', khaki: '#8a8458', sage: '#8a9a7b', mint: '#a8d5ba', pistachio: '#a9c58a', teal: '#1f6f6b', petrol: '#0f4c5c',
   'sky blue': '#7fb4dc', 'powder blue': '#b4cde0', 'baby blue': '#a9cbe8', 'royal blue': '#1f3fa0', cobalt: '#1d47a8', 'electric blue': '#1463d6', denim: '#3b5b7c', 'steel blue': '#4a6d8c', aqua: '#6fc6c0', cyan: '#3fb6c9', 'tiffany blue': '#7fd8cf', tiffany: '#7fd8cf', 'robin egg blue': '#7fd8cf',
   'burnt orange': '#b5541c', orange: '#d06a1f', tangerine: '#e2812b', terracotta: '#b0583c', rust: '#8f3f1f', copper: '#b0683c', coral: '#e0705a', peach: '#f0b99a', apricot: '#eaa56b',
@@ -883,16 +883,20 @@ export function coloursIn(text) {
   }
   for (const f of found) rest = `${rest.slice(0, f.index)}${' '.repeat(f.len)}${rest.slice(f.index + f.len)}`;
   for (const name of NAMES) {
-    const m = rest.match(new RegExp(`\\b${name}\\b(?![ -]?(gold|plat|pvd|tone))`));
-    if (!m) continue;
-    // "gold" and "silver" are metals unless a coloured part follows; "rose" likewise.
-    if (['gold', 'silver', 'rose', 'copper', 'pearl', 'steel blue'].includes(name) && !/^[ -]?(dial|face|strap|band|leather|stitch)/.test(rest.slice(m.index + name.length))) continue;
-    found.push({ name, hex: COLOURS[name], index: m.index, len: name.length });
-    rest = `${rest.slice(0, m.index)}${' '.repeat(name.length)}${rest.slice(m.index + name.length)}`;
+    const re = new RegExp(`\\b${name}\\b(?![ -]?(gold|plat|pvd|tone))`);
+    // every time it is said: "a blue dial and a blue strap" names two parts
+    for (let m = rest.match(re); m; m = rest.match(re)) {
+      // "gold" and "silver" are metals unless a coloured part follows; "rose" likewise.
+      if (['gold', 'silver', 'rose', 'copper', 'pearl', 'steel blue'].includes(name) && !/^[ -]?(dial|face|strap|band|leather|stitch)/.test(rest.slice(m.index + name.length))) break;
+      found.push({ name, hex: COLOURS[name], index: m.index, len: name.length });
+      rest = `${rest.slice(0, m.index)}${' '.repeat(name.length)}${rest.slice(m.index + name.length)}`;
+    }
   }
   const words = String(text ?? '').toLowerCase();
   return found.sort((a, b) => a.index - b.index).map((f) => ({ name: f.name, hex: f.hex, index: f.index, after: words.slice(f.index + f.len, f.index + f.len + 28).match(/^((?:[ -][a-z]+){0,2})/)?.[1] ?? '', before: words.slice(Math.max(0, f.index - 26), f.index) }));
 }
+/** Every nudge in these words, in the order of the table: [{ kind, amount }]. */
+export const nudgesIn = (text) => { const words = String(text ?? '').toLowerCase(); return NUDGES.filter(([, re]) => re.test(words)).map(([kind]) => ({ kind, amount: AMOUNT_WORD(words) })); };
 /** A nudge asked of the colour already there ("a bit darker", "warmer", "more like the strap"): { kind, amount } or null. */
 export function nudgeIn(text) {
   const words = String(text ?? '').toLowerCase();

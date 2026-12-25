@@ -1458,6 +1458,9 @@ function skeletonMovement(kit, bag, { R, d, vph, engraved, closed, seed = 11 }) 
 
 /* ───────────────────────── dial ───────────────────────── */
 
+/** How strongly the dial's height sheet is read when only an engraved artwork needs one: a relief stands higher than a cut is deep. */
+const p3dArtStrength = (list) => (list.some((p) => p.kind === 'art' && p.technique === 'relief') ? 3.4 : list.some((p) => p.kind === 'art' && p.ink) ? 2.6 : 1.6);
+
 const dialBaseColor = (d) => (d.dialFinish === 'mop' ? mixHex(d.dialColor, '#f6f3f0', 0.42)
   : d.lume !== 'none' && d.lumeDial === 'full' && d.dialFinish !== 'skeleton' ? glowOf(d.lume)[0]
   : d.dialFinish === 'meteorite' ? mixHex(d.dialColor, '#a7a9ad', 0.55)
@@ -1634,7 +1637,7 @@ function dialTextures(info, bag, size) {
 
   // free design: the dial artwork (any drawing or picture) is part of the dial itself: over the finish, under everything printed or applied
   if (info.free?.some((p) => p.kind === 'art')) {
-    if (!height && info.free.some((p) => p.kind === 'art' && p.technique === 'engraving')) needHeight(1.6);
+    if (!height && info.free.some((p) => p.kind === 'art' && ['engraving', 'relief', 'laser'].includes(p.technique))) needHeight(p3dArtStrength(info.free));
     paintArt(x, hx, null, info.free, { a, b, shaped, dialBase: base });
     info.art = true;
   }
@@ -2839,7 +2842,7 @@ function buildWatch(design, { texSize = 2048, motion = true } = {}) {
     const glass = kit.physical({
       color: '#000000', metalness: 0, roughness: 0.015, ior: d.crystal === 'sapphire' ? 1.76 : d.crystal === 'mineral' ? 1.52 : 1.49,
       specularColor: new Color(ar === 'both' ? '#9fb4ff' : ar === 'inside' ? '#e4ebff' : '#ffffff'),
-      envMapIntensity: { none: 0.85, inside: 0.5, both: 0.28 }[ar], side: THREE.FrontSide,
+      envMapIntensity: { none: 0.5, inside: 0.26, both: 0.15 }[ar], side: THREE.FrontSide, // (a black dial stays black under the glass: the veil of the room is kept low, the lamps still show at a slant)
       transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
     });
     const ca = shaped ? a + 0.55 : Math.min(a + 0.75, bA - 0.2), cb = shaped ? b + 0.55 : ca;
@@ -2865,18 +2868,22 @@ function buildWatch(design, { texSize = 2048, motion = true } = {}) {
     mesh(root, loft(dialShape, ca, cb, profile, { corner: shaped ? a * 0.2 : undefined }), glass, { cast: false, receive: false }).renderOrder = 10;
     // studio light (begin): a soft band of the lamp lies across the glass, so the glass is felt and the dial stays readable
     {
-      const streak = cached('glass-streak', () => {
-        const c = canvas(256), x = c.getContext('2d');
-        x.translate(128, 128); x.rotate(-0.62); x.translate(-128, -128);
-        for (const [at, wide, strength] of [[78, 34, 0.5], [118, 9, 0.28]]) {
-          const g = x.createLinearGradient(0, at - wide, 0, at + wide);
-          g.addColorStop(0, 'rgba(255,255,255,0)'); g.addColorStop(0.5, `rgba(255,255,255,${strength})`); g.addColorStop(1, 'rgba(255,255,255,0)');
-          x.fillStyle = g; x.fillRect(-128, at - wide, 512, wide * 2);
+      // (the lamp is seen in the glass where a coated sapphire shows it: a soft crescent along the upper-left edge and a fainter one
+      // opposite, outside the ring where small dials sit; nothing lies across the middle, so black small dials stay equally black)
+      const streak = cached(`glass-sheen-${shaped ? 'shaped' : 'round'}`, () => {
+        const S = 256, c = canvas(S), x = c.getContext('2d'), img = x.createImageData(S, S), p = shaped ? 5 : 2;
+        for (let j = 0; j < S; j++) for (let i = 0; i < S; i++) {
+          const px = (i + 0.5) / S * 2 - 1, py = 1 - (j + 0.5) / S * 2;
+          const r = (Math.abs(px) ** p + Math.abs(py) ** p) ** (1 / p), th = Math.atan2(py, px);
+          const lit = Math.max(0, Math.cos(th - 2.3)), back = Math.max(0, Math.cos(th - 2.3 - Math.PI));
+          const v = 0.62 * Math.exp(-(((r - 0.85) / 0.05) ** 2)) * lit ** 2.2 + 0.2 * Math.exp(-(((r - 0.875) / 0.03) ** 2)) * back ** 3;
+          img.data.set([255, 255, 255, clamp(v, 0, 1) * 255], (j * S + i) * 4);
         }
+        x.putImageData(img, 0, 0);
         return c;
       });
       const R = Math.min(ca, cb) * 0.93;
-      const band = new THREE.MeshBasicMaterial({ map: texture(bag, streak, { srgb: true, wrap: false }), transparent: true, opacity: { none: 0.2, inside: 0.13, both: 0.08 }[ar], blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false });
+      const band = new THREE.MeshBasicMaterial({ map: texture(bag, streak, { srgb: true, wrap: false }), transparent: true, opacity: { none: 0.34, inside: 0.24, both: 0.15 }[ar], blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false });
       bag.push(band);
       const g = new THREE.ShapeGeometry(shapeFrom(outline(dialShape, R * (ca / Math.min(ca, cb)), R * (cb / Math.min(ca, cb)), 0.3)), 48);
       const uv = g.attributes.uv, pos = g.attributes.position;
@@ -2982,11 +2989,20 @@ function wristPath(yStart, z0, length, sign, turn) {
   return path;
 }
 
-/** A padded strap swept along the path. section(s) -> {w, t, pad}. */
-function sweepStrap(path, from, to, section, { grow = 0, steps = 160, ridges = 0, vScale = 1 } = {}) {
+/** How the padding lies across a strap (u: -1 and 1 are the edges): full over the middle, falling to a flat border where the stitching runs. */
+const padAcross = (u) => 1 - smooth(clamp((Math.abs(u) - 0.4) / 0.38, 0, 1));
+/** Where the line of stitching runs, as a share of the half width. */
+const STITCH_AT = 0.86;
+
+/**
+ * A padded strap swept along the path. section(s) -> {w, t, pad}.
+ * `relief(u, s)`: extra height moulded into the top face; `stations`: the places along the path to cut it at (closer where there is detail).
+ */
+function sweepStrap(path, from, to, section, { grow = 0, steps = 160, ridges = 0, vScale = 1, relief = null, stations = null } = {}) {
   const M = 48, pos = [], uv = [], idx = [];
+  if (stations) steps = stations.length - 1;
   for (let i = 0; i <= steps; i++) {
-    const s = lerp(from, to, i / steps), f = path.at(s), { w, t, pad } = section(s);
+    const s = stations ? stations[i] : lerp(from, to, i / steps), f = path.at(s), { w, t, pad } = section(s);
     const hw = w / 2 + grow;
     for (let j = 0; j <= M; j++) {
       const top = j <= M / 2;
@@ -2994,8 +3010,9 @@ function sweepStrap(path, from, to, section, { grow = 0, steps = 160, ridges = 0
       const u = top ? 1 - 2 * q : 2 * q - 1;
       const uu = Math.sin((u * Math.PI) / 2); // denser toward the edges
       const roll = Math.sqrt(Math.max(0, 1 - Math.abs(uu) ** 8));
-      let n = top ? (t / 2) * roll + pad * Math.max(0, 1 - (uu / 0.86) ** 2) : -(t / 2) * roll;
+      let n = top ? (t / 2) * roll + pad * padAcross(uu) : -(t / 2) * roll;
       if (top && ridges) n += ridges * Math.exp(-(((Math.abs(uu) - 0.42) / 0.1) ** 2));
+      if (top && relief) n += relief(uu, s);
       n += top ? grow : -grow;
       const v = f.p.clone().addScaledVector(f.X, uu * hw).addScaledVector(f.N, n);
       pos.push(v.x, v.y, v.z);
@@ -3224,6 +3241,94 @@ export function claspSpot(design, options = { texSize: 1024, motion: false }) {
 }
 // ---------- buckle and clasp (end) ----------
 
+/** Soft lines pressed along a strap's map, mirrored on both sides: [share of the half width, half width in px, colour]. */
+function pressLines(g, W, H, lines) {
+  for (const [u, half, ink] of lines) for (const side of [-1, 1]) {
+    const x = (0.5 + side * u / 2) * W, wash = g.createLinearGradient(x - half, 0, x + half, 0);
+    wash.addColorStop(0, 'rgba(0,0,0,0)'); wash.addColorStop(0.5, ink); wash.addColorStop(1, 'rgba(0,0,0,0)');
+    g.fillStyle = wash; g.fillRect(x - half, 0, half * 2, H);
+  }
+}
+/** The dye of a made strap: burnished darker toward the edges, and never quite even along its length. */
+function burnish(g, W, H, edge = 0.72, seed = 9, blots = 12) {
+  g.globalCompositeOperation = 'multiply';
+  const across = g.createLinearGradient(0, 0, W, 0), dark = Math.round(255 * edge), mid = Math.round(255 * (edge + (1 - edge) * 0.7));
+  for (const [at, v] of [[0, dark], [0.07, mid], [0.2, 255], [0.8, 255], [0.93, mid], [1, dark]]) across.addColorStop(at, `rgb(${v},${v},${v})`);
+  g.fillStyle = across; g.fillRect(0, 0, W, H);
+  const r = noise(seed);
+  for (let i = 0; i < blots; i++) {
+    const px = r() * W, py = r() * H, rr = W * (0.18 + r() * 0.3), light = i % 2 === 0;
+    g.globalCompositeOperation = light ? 'screen' : 'multiply';
+    for (const dy of [-H, 0, H]) {
+      const blot = g.createRadialGradient(px, py + dy, 0, px, py + dy, rr);
+      blot.addColorStop(0, light ? 'rgba(255,255,255,.06)' : 'rgba(0,0,0,.06)'); blot.addColorStop(1, 'rgba(0,0,0,0)');
+      g.fillStyle = blot; g.fillRect(px - rr, py + dy - rr, rr * 2, rr * 2);
+    }
+  }
+  g.globalCompositeOperation = 'source-over';
+}
+/**
+ * A leather strap's own maps: u runs across its whole width, v wraps along it. The grain is laid at its true size; the
+ * channel the stitching lies in and the creased line beside the edge are pressed into it; the dye is burnished.
+ * @returns {{ tint, height, along }} `along`: the length in mm the maps cover
+ */
+function leatherSkin(key, grain, { wide, tile, floor, stitched, crease = true, edge = 0.72, size = 512, nap = false }) {
+  return cached(`skin-${key}-${wide.toFixed(1)}-${stitched}-${size}`, () => {
+    const W = size, T = Math.max(8, Math.round((tile / wide) * W)), H = T * 2, per = W / wide;
+    const height = canvas(W, H), h = height.getContext('2d');
+    for (let x = 0; x < W; x += T) for (let y = 0; y < H; y += T) h.drawImage(grain, x, y, T, T);
+    const tint = canvas(W, H), g = tint.getContext('2d');
+    g.drawImage(height, 0, 0); g.globalCompositeOperation = 'screen'; g.fillStyle = floor; g.fillRect(0, 0, W, H); g.globalCompositeOperation = 'source-over';
+    const lines = [...(stitched ? [[STITCH_AT, 0.62 * per, 'rgba(0,0,0,.8)']] : []), ...(crease ? [[0.945, 0.26 * per, 'rgba(0,0,0,.6)']] : [])];
+    pressLines(h, W, H, lines);
+    pressLines(g, W, H, lines.map(([u, half]) => [u, half * 1.25, 'rgba(0,0,0,.34)']));
+    burnish(g, W, H, edge);
+    if (nap) { // suede: the nap lies this way and that, in soft strokes along the strap
+      const r = noise(57);
+      for (let i = 0; i < 240; i++) {
+        const px = r() * W, py = r() * H, rr = W * (0.05 + r() * 0.12), light = r() > 0.5;
+        g.globalCompositeOperation = light ? 'screen' : 'multiply';
+        for (const dy of [-H, 0, H]) {
+          g.save(); g.translate(px, py + dy); g.scale(0.3, 1);
+          const stroke = g.createRadialGradient(0, 0, 0, 0, 0, rr);
+          stroke.addColorStop(0, light ? 'rgba(255,255,255,.075)' : 'rgba(0,0,0,.11)'); stroke.addColorStop(1, 'rgba(0,0,0,0)');
+          g.fillStyle = stroke; g.fillRect(-rr, -rr, rr * 2, rr * 2); g.restore();
+        }
+      }
+      g.globalCompositeOperation = 'source-over';
+    }
+    return { tint, height, along: tile * 2, scale: T / grain.width }; // `scale`: how much smaller the grain is drawn than its own tile (the relief is cut by the same share)
+  });
+}
+/** A reptile hide made up as a strap: the same hide, with the stitching channel pressed in and the edges burnished. */
+function hideSkin(kind, fine, stitched) {
+  return cached(`hide-skin-${kind}-${fine}-${stitched}`, () => {
+    const hide = hideMaps(kind, fine), W = hide.height.width, H = hide.height.height, per = W / 20;
+    const height = canvas(W, H), h = height.getContext('2d'), tint = canvas(W, H), g = tint.getContext('2d');
+    h.drawImage(hide.height, 0, 0); g.drawImage(hide.tint, 0, 0);
+    const lines = stitched ? [[STITCH_AT, 0.62 * per, 'rgba(0,0,0,.8)']] : [];
+    pressLines(h, W, H, lines);
+    pressLines(g, W, H, lines.map(([u, half]) => [u, half * 1.25, 'rgba(0,0,0,.3)']));
+    burnish(g, W, H, 0.74, 23);
+    return { tint, height, rough: hide.rough };
+  });
+}
+/** Moulded rubber: a fine soft-touch surface, and (not on plain silicone) a groove moulded along each side. */
+function rubberSkin(wide, grooved) {
+  return cached(`rubber-skin-${wide.toFixed(1)}-${grooved}`, () => {
+    const S = 512, per = S / wide, height = canvas(S), h = height.getContext('2d'), img = h.createImageData(S, S), r = noise(311);
+    for (let i = 0; i < img.data.length; i += 4) { const v = 168 + r() * 34; img.data.set([v, v, v, 255], i); }
+    h.putImageData(img, 0, 0);
+    const lines = grooved ? [[0.7, 0.55 * per, 'rgba(0,0,0,.9)']] : [];
+    pressLines(h, S, S, lines);
+    const tint = canvas(S), g = tint.getContext('2d');
+    g.fillStyle = '#fff'; g.fillRect(0, 0, S, S);
+    pressLines(g, S, S, lines.map(([u, half]) => [u, half * 1.3, 'rgba(0,0,0,.42)']));
+    burnish(g, S, S, 0.9, 5, 0);
+    return { tint, height, along: wide };
+  });
+}
+
 function buildStrap({ d, root, kit, bag, lw, B, lug, zStrap, bars, extra: reach = [0, 0], startTop = null, fine = false, free = null, lugOut = lw + 2.4 }) {
   const metalBand = d.strap === 'bracelet' || d.strap === 'milanese';
   const wire = bars.length === 2;
@@ -3338,9 +3443,25 @@ function buildStrap({ d, root, kit, bag, lw, B, lug, zStrap, bars, extra: reach 
     mat = kit.physical({ color: kit.color, map: ao, metalness: 1, roughness: 0.22, normalMap: n, normalScale: new Vector2(1.3, 1.3) });
     section = (s) => ({ w: width(s, sides[0].length), t: 2.0, pad: 0 });
   } else if (kind === 'rubber') {
-    mat = kit.physical({ color, roughness: 0.62, metalness: 0, normalMap: texture(bag, speckNormal(), { repeat: [2, 0.12] }), normalScale: new Vector2(0.35, 0.35), sheen: 0.4, sheenRoughness: 0.6, sheenColor: color.clone().offsetHSL(0, 0, 0.18) });
-    section = (s) => ({ w: width(s, sides[0].length), t: lerp(4.0, 2.6, clamp(s / 45, 0, 1)), pad: lerp(0.7, 0.15, clamp(s / 40, 0, 1)) });
-    extra = d.strap === 'silicone' ? {} : { ridges: 0.45 }; // silicone is moulded smooth
+    // a matt, soft-touch moulding: no gloss, a soft bloom at a slant; grooves along the sides and ribs by the lugs (silicone is moulded smooth)
+    const moulded = d.strap !== 'silicone', skin = rubberSkin(lw * 2, moulded), repeat = [1, 1 / skin.along];
+    mat = kit.physical({
+      color, map: texture(bag, skin.tint, { srgb: true, repeat }), roughness: moulded ? 0.8 : 0.66, metalness: 0, envMapIntensity: 0.85, specularIntensity: 0.6,
+      normalMap: texture(bag, cached(`rubber-n-${lw.toFixed(1)}-${moulded}`, () => normalsFrom(skin.height, 2.2)), { repeat }), normalScale: new Vector2(0.8, 0.8),
+      sheen: 0.55, sheenRoughness: 0.7, sheenColor: color.clone().offsetHSL(0, -0.1, 0.16),
+    });
+    section = (s) => ({ w: width(s, sides[0].length), t: lerp(4.0, 2.5, smooth(clamp(s / 42, 0, 1))), pad: lerp(0.75, 0.12, smooth(clamp(s / 34, 0, 1))) });
+    if (moulded) {
+      const from = 3.2, pitch = 2.5, count = 5, to = from + pitch * count;
+      extra = {
+        relief: (u, s) => { // five ribs across the strap where it leaves the case
+          if (s < from || s > to) return 0;
+          const at = (s - from) % pitch, rib = smooth(clamp(Math.min(at, 1.5 - at) / 0.24, 0, 1));
+          return 0.42 * rib * (1 - smooth(clamp((Math.abs(u) - 0.46) / 0.12, 0, 1)));
+        },
+        ribs: [from - 0.4, to + 0.4],
+      };
+    }
   } else if (kind === 'nato') {
     const n = texture(bag, cached('weave-n', () => normalsFrom(weaveHeight(), 2.5)), { repeat: [lw * 2 / 6, 1 / 6] });
     const stripes = canvas(256, 64), g = stripes.getContext('2d');
@@ -3350,35 +3471,38 @@ function buildStrap({ d, root, kit, bag, lw, B, lug, zStrap, bars, extra: reach 
       g.fillStyle = mixHex(d.strapColor, '#000000', 0.45); for (const px of [76, 172]) g.fillRect(px, 0, 8, 64);
     }
     g.globalAlpha = 0.45; g.drawImage(weaveHeight(), 0, 0, 256, 64);
+    g.globalAlpha = 1; pressLines(g, 256, 64, [[0.965, 7, 'rgba(0,0,0,.3)']]); // the selvedge: the edge is woven tighter and reads a shade darker
     mat = kit.physical({ map: texture(bag, stripes, { srgb: true, repeat: [1, 0.2] }), color: '#e8e8e8', roughness: 0.75, normalMap: n, normalScale: new Vector2(0.9, 0.9), sheen: 0.5, sheenColor: color.clone().offsetHSL(0, 0, 0.2), sheenRoughness: 0.5 });
     section = () => ({ w: lw * 2 - 0.2, t: 1.35, pad: 0 });
   } else {
     const spec = {
-      calf: { height: () => cached('pebble', () => pebbleHeight()), repeat: [lw / 5, 1 / 10], depth: 1.7, roughness: 0.5, clearcoat: 0.1, floor: '#a6a6a6' }, // (a fine, even grain: deep pebbles read as noise at a distance)
+      calf: { height: () => cached('pebble', () => pebbleHeight()), repeat: [lw / 3.75, 1 / 7.5], depth: 1.35, roughness: 0.52, clearcoat: 0.1, floor: '#a6a6a6' }, // (a fine, even grain: deep pebbles read as noise at a distance)
       cordovan: { height: () => cached('pebble', () => pebbleHeight()), repeat: [lw / 5, 1 / 10], depth: 0.35, roughness: 0.3, clearcoat: 0.8, floor: '#ddd' },
       ostrich: { height: () => cached('ostrich', ostrichHeight), repeat: [lw / 8, 1 / 16], depth: 3.4, roughness: 0.5, clearcoat: 0.1, floor: '#909090' },
       suede: { height: speckCanvas, repeat: [lw / 3, 1 / 6], depth: 1.4, roughness: 0.95, clearcoat: 0, floor: '#999' },
     }[kind] ?? { height: () => cached('pebble', () => pebbleHeight()), repeat: [lw / 5, 1 / 10], depth: 2, roughness: 0.5, clearcoat: 0.1, floor: '#888' };
     const sheenTone = color.clone().lerp(new Color('#ffffff'), 0.35);
+    const stitched = d.stitching !== 'none';
     if (kind === 'alligator' || kind === 'lizard') {
       // one hide, as long as three strap widths, so no scale repeats within sight
-      const hide = hideMaps(kind, fine), repeat = [1, 1 / (lw * 6)];
+      const hide = hideSkin(kind, fine, stitched), repeat = [1, 1 / (lw * 6)];
       mat = kit.physical({
         color, map: texture(bag, hide.tint, { srgb: true, repeat }), metalness: 0, envMapIntensity: 1.1,
-        normalMap: texture(bag, cached(`hide-n-${kind}-${fine}`, () => normalsFrom(hide.height, (kind === 'alligator' ? 3.4 : 3.0) * (fine ? 2 : 1))), { repeat }), normalScale: new Vector2(0.9, 0.9),
+        normalMap: texture(bag, cached(`hide-n-${kind}-${fine}-${stitched}`, () => normalsFrom(hide.height, (kind === 'alligator' ? 3.4 : 3.0) * (fine ? 2 : 1))), { repeat }), normalScale: new Vector2(0.9, 0.9),
         roughness: kind === 'alligator' ? 1 : 0.72, roughnessMap: texture(bag, hide.rough, { repeat }),
         clearcoat: kind === 'alligator' ? 0.22 : 0.35, clearcoatRoughness: 0.35,
         sheen: 0.55, sheenRoughness: 0.5, sheenColor: sheenTone,
       });
     } else {
-      const height = spec.height();
-      const normal = texture(bag, cached(`${kind}-n`, () => normalsFrom(height, spec.depth)), { repeat: spec.repeat });
-      // creases are darker than the crowns of the grain
-      const tint = cached(`${kind}-c`, () => { const c = canvas(height.width, height.height), g = c.getContext('2d'); g.drawImage(height, 0, 0); g.globalCompositeOperation = 'screen'; g.fillStyle = spec.floor; g.fillRect(0, 0, c.width, c.height); return c; });
+      // the grain at its own size across the whole strap, creases darker than the crowns; the stitching channel and the creased edge line pressed in
+      const size = fine ? 1024 : 512;
+      const skin = leatherSkin(kind, spec.height(), { wide: lw * 2, tile: 1 / spec.repeat[1], floor: spec.floor, stitched, crease: kind !== 'suede', edge: kind === 'suede' ? 0.88 : 0.8, size, nap: kind === 'suede' });
+      const repeat = [1, 1 / skin.along];
+      const normal = texture(bag, cached(`skin-n-${kind}-${lw.toFixed(1)}-${stitched}-${size}`, () => normalsFrom(skin.height, spec.depth * skin.scale)), { repeat });
       mat = kit.physical({
-        color, map: texture(bag, tint, { srgb: true, repeat: spec.repeat }), normalMap: normal, metalness: 0, envMapIntensity: 1.1,
+        color, map: texture(bag, skin.tint, { srgb: true, repeat }), normalMap: normal, metalness: 0, envMapIntensity: 1.1,
         roughness: spec.roughness, clearcoat: spec.clearcoat, clearcoatRoughness: 0.3,
-        sheen: kind === 'suede' ? 1 : 0.4, sheenRoughness: kind === 'suede' ? 0.45 : 0.5, sheenColor: kind === 'suede' ? color.clone().offsetHSL(0, -0.05, 0.22) : sheenTone,
+        sheen: kind === 'suede' ? 1 : 0.4, sheenRoughness: kind === 'suede' ? 0.85 : 0.5, ...(kind === 'suede' && { specularIntensity: 0.25, envMapIntensity: 0.7 }), sheenColor: kind === 'suede' ? color.clone().offsetHSL(0, -0.05, 0.22) : sheenTone,
       });
     }
     section = (s) => ({ w: width(s, sides[0].length), t: lerp(3.2, 1.9, clamp(s / 40, 0, 1)), pad: lerp(1.25, 0.25, smooth(clamp(s / 40, 0, 1))) });
@@ -3399,7 +3523,15 @@ function buildStrap({ d, root, kit, bag, lw, B, lug, zStrap, bars, extra: reach 
     };
     // the end rounds over where it folds round the spring bar
     const wrapped_ = (s) => { const q = sec(Math.max(0, s)); if (s < 0) { const k = Math.sqrt(Math.max(0.04, 1 - (s / -1.9) ** 2)); q.t *= k; q.pad *= k; } return q; };
-    mesh(root, sweepStrap(path, leather ? -1.9 : 0, length, wrapped_, { ...extra, steps: 200 }), mat);
+    const { ribs, ...shaping } = extra;
+    let stations = null;
+    if (ribs) { // cut close where the ribs are moulded, as far apart as before elsewhere
+      stations = [];
+      for (let s = 0; s < ribs[0]; s += 0.6) stations.push(s);
+      for (let s = ribs[0]; s < ribs[1]; s += 0.16) stations.push(s);
+      for (let i = 0, n = Math.ceil((length - ribs[1]) / (length / 170)); i <= n; i++) stations.push(lerp(ribs[1], length, i / n));
+    }
+    mesh(root, sweepStrap(path, leather ? -1.9 : 0, length, wrapped_, { ...shaping, steps: 200, stations }), mat);
     if (free) strapDetails({ x: free, root, bag, length, base: mat, point: (s, across, lift) => { const q = sec(s); return onStrap(path, s, across, q.t / 2 + (q.pad ?? 0) + lift).p; }, // free design: stripes and studs follow the strap's own curve
       sweep: (width, lift) => sweepStrap(path, 1.2, length - (tip ? 12 : 1.5), (s) => { const q = sec(s); return { ...q, w: Math.min(width, q.w * 0.94), t: q.t + 2 * lift, pad: (q.pad ?? 0) + 0.06 }; }, { steps: 120 }) });
     if (leather || d.strap === 'canvas') {
@@ -3426,14 +3558,14 @@ function buildStrap({ d, root, kit, bag, lw, B, lug, zStrap, bars, extra: reach 
       const stitches = [];
       for (const sx of [-1, 1]) for (let s = 2.5; s < end; s += pitch) stitches.push([s, sx]);
       if (!tip) for (let k = -3; k <= 3; k++) stitches.push([end + 0.8, k / 3.6, true]);
-      const inst = new THREE.InstancedMesh(byHand ? new THREE.CapsuleGeometry(0.33, 1.7, 6, 10) : new THREE.CapsuleGeometry(0.24, 1.15, 6, 10), thread, stitches.length);
+      // a stitch is a short length of thread pulled down into its channel: half of it shows, its ends dive into the leather
+      const inst = new THREE.InstancedMesh(byHand ? new THREE.CapsuleGeometry(0.27, 1.95, 6, 10) : new THREE.CapsuleGeometry(0.2, 1.4, 6, 10), thread, stitches.length);
       if (partNow) inst.userData.part = partNow; // picking
       const o = new THREE.Object3D(), slant = new THREE.Quaternion();
       stitches.forEach(([s, sx, cross], i) => {
-        const q = sec(s), hw = Math.max(0, q.w / 2 - 1.45);
-        const uu = (sx * hw) / (q.w / 2);
-        const n = (q.t / 2) * Math.sqrt(1 - Math.abs(uu) ** 8) + q.pad * Math.max(0, 1 - (uu / 0.86) ** 2) + 0.04;
-        const { f, p } = onStrap(path, s, sx * hw, n);
+        const q = sec(s), uu = sx * STITCH_AT;
+        const n = (q.t / 2) * Math.sqrt(1 - Math.abs(uu) ** 8) + q.pad * padAcross(uu) + (leather ? (byHand ? 0 : -0.03) : 0.05);
+        const { f, p } = onStrap(path, s, uu * (q.w / 2), n);
         basis(o, f, p);
         slant.setFromAxisAngle(f.N, cross ? Math.PI / 2 : sign * (byHand ? 0.62 : 0.3) * Math.sign(sx));
         o.quaternion.premultiply(slant);

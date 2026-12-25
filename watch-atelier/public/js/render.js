@@ -4,6 +4,7 @@
 import { hourLayout, dialObstacles, numeralPaint } from './hourmarks.js'; // hour numerals: one layout for the drawing and the 3D model
 import { subdialArt } from './subdialart.js'; // small dials
 import { CASE_MATERIALS, GEMS, OPTIONS, CALIBERS, BEZELS, SHAPES } from './catalog.js';
+import { gemSvg } from './gems.js'; // gems: a cut stone, facet by facet
 import { derive, normalize } from './engine.js';
 import { markerMakeOf, dateHour } from './catalog.js';
 import { buckleOf, buckleWidthOf } from './catalog.js';
@@ -1416,7 +1417,7 @@ function drawTop(design, { crop = false, detail = 'full', parts = false, outer =
 
   // ---------- gem setting ----------
   const stone = d.gem === 'none' ? null : GEMS[d.gem].color;
-  if (stone) defs += brilliant(`${u}gem`, stone, M.dark(0.8));
+  if (stone) defs += `<g id="${u}gem"><circle r="1.1" fill="${M.dark(0.8)}"/><g transform="scale(2)">${gemSvg({ id: `${u}gm`, cut: 'round', stone: GEMS[d.gem].name, colour: stone, setting: 'none', shadow: false, seed: 7 })}</g></g>`; // gems.js: the brilliant drawn facet by facet
   if (x.gemCount) {
     const ga = a + x.bezelWidth / 2, gb = b + x.bezelWidth / 2;
     const room = shaped ? 3.9 * (ga + gb) : 2 * Math.PI * Math.min(ga, A - d.gemSize / 2 - 0.2);

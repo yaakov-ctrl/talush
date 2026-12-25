@@ -8,6 +8,8 @@ import * as market from './public/js/market.js';
 import { VERIFIED_FILE } from './server/verify-maker.js';
 import { createGoogleVerifier } from './server/google.js';
 import { createVisualiser, designKey, angleOf } from './server/imagegen.js';
+import { createArtist, artworkKey, artworkWords, surfaceOf, techniqueOf, coverOf, ARTWORK_OPTIONS, ARTWORK_BUSY } from './server/artwork.js';
+import { readDetails, artStored } from './public/js/details.js';
 import { demoPayments, paymentsFromEnv } from './server/payments.js';
 import { createOrders } from './server/orders.js';
 import { createMailer, mailerFromEnv } from './server/mail.js';
@@ -38,9 +40,10 @@ const DEFAULT_LIMITS = {
   unusedUploads: 5, unusedMs: 3600 * 1000, // uploads no commission shows: how many per user, and for how long
   sessions: 5, // SESSIONS_PER_USER
   registrations: 200, registrationsPerIp: 20, // per day: REGISTRATIONS_PER_DAY, REGISTRATIONS_PER_IP
-  imagePerUser: 8, imageGlobal: 40, imageConcurrency: 2, // photos made per day: IMAGE_DAILY_PER_USER, MAX_PHOTOS_PER_DAY (or IMAGE_DAILY_GLOBAL), IMAGE_CONCURRENCY
+  imagePerUser: 20, imageGlobal: 150, imageConcurrency: 2, // photos and dial artworks made per day (design quality first; each is paid for): IMAGE_DAILY_PER_USER, MAX_PHOTOS_PER_DAY (or IMAGE_DAILY_GLOBAL), IMAGE_CONCURRENCY
   heroPhotos: 1, heroKeepUser: 2, heroKeepGlobal: 10, // the photo the boldest idea of a round gets by itself: HERO_PHOTOS=0 switches it off; it never takes a client's last two photos of the day or the site's last ten: HERO_KEEP_PER_USER, HERO_KEEP_GLOBAL
   rendersPerUser: 20, renderBytes: 1024 * 1024 * 1024, // stored pictures: RENDERS_PER_USER, RENDER_GLOBAL_BYTES
+  artworkOptions: ARTWORK_OPTIONS, artworksPerUser: 90, // drawings made for one artwork request (each is one of the day's photos): ARTWORK_OPTIONS; drawings kept per user that no saved design uses: ARTWORKS_PER_USER
   messages: 20, uploads: 20, pay: 10, // per minute: messages sent, photos stored, payments started
 };
 const ENV_LIMITS = {
@@ -49,7 +52,7 @@ const ENV_LIMITS = {
   SESSIONS_PER_USER: 'sessions', REGISTRATIONS_PER_DAY: 'registrations', REGISTRATIONS_PER_IP: 'registrationsPerIp',
   IMAGE_DAILY_PER_USER: 'imagePerUser', IMAGE_DAILY_GLOBAL: 'imageGlobal', MAX_PHOTOS_PER_DAY: 'imageGlobal', IMAGE_CONCURRENCY: 'imageConcurrency', // MAX_PHOTOS_PER_DAY is the cost guard: each photo is paid for
   HERO_PHOTOS: 'heroPhotos', HERO_KEEP_PER_USER: 'heroKeepUser', HERO_KEEP_GLOBAL: 'heroKeepGlobal',
-  RENDERS_PER_USER: 'rendersPerUser', RENDER_GLOBAL_BYTES: 'renderBytes',
+  RENDERS_PER_USER: 'rendersPerUser', RENDER_GLOBAL_BYTES: 'renderBytes', ARTWORK_OPTIONS: 'artworkOptions', ARTWORKS_PER_USER: 'artworksPerUser',
 };
 /** Google's sign-in script is allowed only when a client ID is configured. */
 const csp = (google) => {
@@ -67,11 +70,11 @@ const referrerPolicy = (google, host) => {
   return /^(localhost|127\.0\.0\.1)(:\d+)?$/.test(host) ? 'no-referrer-when-downgrade' : 'strict-origin-when-cross-origin';
 };
 
-/** A private image: never cached by others, never able to run anything. */
-async function sendImage(res, file, mime) {
+/** A private image: never cached by others, never able to run anything. `keep`: one that never changes may be kept by the browser that asked. */
+async function sendImage(res, file, mime, keep = false) {
   const data = await readFile(file).catch(() => { throw new MarketError(404, 'Image not found'); });
   res.writeHead(200, {
-    'content-type': mime, 'cache-control': 'private, no-store', 'x-content-type-options': 'nosniff',
+    'content-type': mime, 'cache-control': keep ? 'private, max-age=31536000, immutable' : 'private, no-store', 'x-content-type-options': 'nosniff',
     'content-security-policy': "default-src 'none'; sandbox", 'cross-origin-resource-policy': 'same-origin',
   });
   res.end(data);
@@ -164,7 +167,7 @@ function checkSameOrigin(req) {
  * `trustProxy` is the number of reverse proxies in front, each appending to X-Forwarded-For.
  */
 export async function createApp({
-  dataFile = join(root, 'data', 'db.json'), uploadDir, designer = null, visualiser = null, limits = {},
+  dataFile = join(root, 'data', 'db.json'), uploadDir, designer = null, visualiser = null, artist = null, limits = {},
   openMakers = false, trustProxy = 0, allowedHosts = [], googleClientId = '', fetchJwks,
   payments = demoPayments(), feePercent = market.RULES.feePercent, payoutHoldDays = market.RULES.payoutHoldDays, ownerEmail = '', ownerPassword = '', publicUrl = '', galleryAuto = false, mailer = createMailer(),
 } = {}) {
@@ -177,6 +180,8 @@ export async function createApp({
   const renders = join(dirname(dataFile), 'renders'); // generated pictures, apart from clients' own uploads
   const db = await loadDb(dataFile);
   if (!Array.isArray(db.renders)) db.renders = [];
+  const artworks = join(dirname(dataFile), 'artworks'); // drawings made for a dial: the flat artwork alone
+  if (!Array.isArray(db.artworks)) db.artworks = [];
   if (!Array.isArray(db.resets)) db.resets = []; // password reset links: {hash, userId, expires}; the link itself is never stored
   Object.defineProperty(db, 'openMakers', { value: openMakers }); // not enumerable, so never saved
   // Orders: the fee and the payment provider are settings, and the audit trail goes to a file of its own. None is saved with the data.
@@ -539,7 +544,7 @@ export async function createApp({
     await save();
     let picture;
     try {
-      picture = await visualiser.generate(design, references, { angle });
+      picture = await visualiser.generate(design, { ...references, artwork: await artworkOf(design) }, { angle });
     } catch (err) {
       if (err.refund && db.usage.day === day) {
         for (const key of counts) db.usage.counts[key] -= 1;
@@ -556,6 +561,89 @@ export async function createApp({
     await sweepRenders();
     return record;
   }
+
+  // artwork (begin): the drawing for a dial, made by the picture service as flat line art, three options at a time.
+  // Each drawing made is one of the day's photos (the same two budgets); a round that exists is found again, free.
+  /** The stored drawing a design's dial artwork points at, for the photo of that design: {mime, data} or null. */
+  async function artworkOf(design) {
+    const m = readDetails(design?.details).find((q) => q.kind === 'art' && artStored(q.image));
+    const record = m && db.artworks.find((r) => r.id === m.image.slice(-32));
+    const data = record && await readFile(join(artworks, record.id)).catch(() => null);
+    return data ? { mime: record.mime, data } : null;
+  }
+  const artAnswer = (records, cached, user) => ({ options: records.map((r) => ({ id: r.id, url: `api/artwork/${r.id}` })), cached, left: photosLeft(user) });
+  /** Keep each user's newest drawings; one that a saved design or a commission uses is never dropped. */
+  async function sweepArtworks() {
+    const count = new Map();
+    let used = null;
+    const drop = new Set([...db.artworks].reverse().filter((r) => {
+      const n = (count.get(r.ownerId) ?? 0) + 1;
+      count.set(r.ownerId, n);
+      if (n <= max.artworksPerUser) return false;
+      used ??= JSON.stringify([db.designs ?? [], db.commissions ?? [], db.gallery ?? []]);
+      return !used.includes(r.id);
+    }));
+    if (!drop.size) return;
+    db.artworks = db.artworks.filter((r) => !drop.has(r));
+    await save();
+    await Promise.all([...drop].map((r) => unlink(join(artworks, r.id)).catch(() => {})));
+  }
+  async function drawRound(user, request, hash) {
+    const want = Math.min(Math.max(1, max.artworkOptions), photosLeft(user));
+    const mine = max.imagePerUser - (today()[`image:${user.id}`] ?? 0) <= 0;
+    if (want < 1) throw Object.assign(new MarketError(429, mine ? `You have used today’s ${max.imagePerUser} pictures. Please come back tomorrow; the simple marks in the library are always there.` : 'Pictures have reached their limit for today for everyone. Please come back tomorrow; the simple marks in the library are always there.'), { code: 'art_budget' });
+    const counts = today(), day = db.usage.day;
+    for (const key of [`image:${user.id}`, 'image']) counts[key] = (counts[key] ?? 0) + want;
+    await save();
+    const started = Date.now();
+    const drawn = await Promise.allSettled(Array.from({ length: want }, (_, i) => artist.draw(request, request.page * max.artworkOptions + i)));
+    const good = drawn.filter((r) => r.status === 'fulfilled').map((r) => r.value), bad = drawn.filter((r) => r.status === 'rejected').map((r) => r.reason);
+    // a drawing that was not made is not paid for from the day's pictures
+    if (bad.length && db.usage.day === day) for (const key of [`image:${user.id}`, 'image']) db.usage.counts[key] -= bad.length;
+    const records = [];
+    for (const [i, picture] of good.entries()) {
+      const record = { id: randomBytes(16).toString('hex'), ownerId: user.id, hash, n: i, mime: picture.mime, size: picture.data.length, createdAt: new Date().toISOString() };
+      await writeSafely(join(artworks, record.id), picture.data);
+      db.artworks.push(record); records.push(record);
+    }
+    await save();
+    // the cost log: who, how many, how long and what it cost; never the words or the picture
+    console.log('artwork', JSON.stringify({ user: user.id, made: good.length, failed: bad.length, ms: Date.now() - started, model: artist.model, usd: Math.round(good.length * (artist.costUsd ?? 0) * 1000) / 1000 }));
+    if (!records.length) {
+      for (const err of bad) if (!(err instanceof MarketError)) console.error('Artwork failed:', err?.message);
+      const declined = bad.every((err) => err?.status === 422);
+      throw Object.assign(new MarketError(declined ? 422 : 502, declined ? 'The artwork service would not draw that. Describe it another way and try again.' : ARTWORK_BUSY), { code: declined ? 'art_declined' : 'art_busy' });
+    }
+    await sweepArtworks();
+    return records;
+  }
+  async function artwork(req, user) {
+    if (!user) throw new MarketError(401, 'Sign in to have artwork drawn for your dial');
+    if (!artist) throw Object.assign(new MarketError(503, 'Artwork drawing is not switched on for this site yet: the owner has to add the picture key (GEMINI_API_KEY)'), { code: 'art_off' });
+    imageLimit(user.id);
+    const body = await readBody(req, IMAGE_BODY + SMALL_BODY);
+    const said = artworkWords(words(body.words));
+    if (!said) throw new MarketError(400, 'Say what the artwork should show');
+    if (!body.design || typeof body.design !== 'object' || Array.isArray(body.design)) throw new MarketError(400, 'A design is required');
+    const reference = body.reference ?? null;
+    if (reference !== null) market.parseImage(reference);
+    const page = Number.isInteger(body.page) && body.page >= 0 && body.page <= 40 ? body.page : 0;
+    const request = { words: said, design: body.design, surface: surfaceOf(body.surface), technique: techniqueOf(body.technique), coverage: coverOf(body.coverage), page, reference };
+    // Kept per user: the reference is whatever the browser sent, so it must never shape another's drawings.
+    const hash = artworkKey({ ...request, model: artist.model });
+    const stored = [];
+    for (const r of db.artworks.filter((q) => q.ownerId === user.id && q.hash === hash)) if (await stat(join(artworks, r.id)).catch(() => null)) stored.push(r);
+    if (stored.length) return artAnswer(stored, true, user);
+    const key = `art:${user.id}:${hash}`;
+    let job = picturing.get(key);
+    if (!job) {
+      if (picturing.size >= max.imageConcurrency) throw Object.assign(new MarketError(429, ARTWORK_BUSY), { code: 'art_busy' });
+      job = drawRound(user, request, hash).finally(() => picturing.delete(key));
+      picturing.set(key, job);
+    }
+    return artAnswer(await job, false, user);
+  }
+  // artwork (end)
 
   // photos (begin): a photoreal picture of a design, made on request and kept per user, design and angle
   const photoAnswer = (record, cached) => ({ id: record.id, url: `api/visualise/${record.id}`, angle: record.angle ?? 'three-quarter', cached });
@@ -665,7 +753,7 @@ export async function createApp({
     let match;
 
     if (path === '/api/health' && m === 'GET') {
-      return send(200, { ai: Boolean(designer), ...((orders.ownerState() !== 'no-email' || query?.has('owner')) && { owner: orders.ownerState() }), ...(aiIssue && { aiIssue }), ...(visualiser && { visualise: true }), ...(mailer.live && { mail: true }), ...(mailer.issue() && { mailIssue: mailer.issue() }), ...(clientId && { google: clientId }) });
+      return send(200, { ai: Boolean(designer), ...((orders.ownerState() !== 'no-email' || query?.has('owner')) && { owner: orders.ownerState() }), ...(aiIssue && { aiIssue }), ...(visualiser && { visualise: true }), ...(artist && { artwork: true }), ...(mailer.live && { mail: true }), ...(mailer.issue() && { mailIssue: mailer.issue() }), ...(clientId && { google: clientId }) });
     }
     if (path === '/api/google/nonce' && m === 'GET' && clientId) {
       nonceLimit(clientIp(req));
@@ -679,6 +767,7 @@ export async function createApp({
     if (path === '/api/design' && m === 'POST') return send(200, await design(req, user));
     if (path === '/api/visualise' && m === 'POST') return send(200, await visualise(req, user));
     if (path === '/api/visualise/find' && m === 'POST') return send(200, await findPhotos(req, user));
+    if (path === '/api/artwork' && m === 'POST') return send(200, await artwork(req, user));
     if (path === '/api/me' && m === 'GET') return send(200, { user: market.publicUser(user) });
     if ((path === '/api/register' || path === '/api/login') && m === 'POST') {
       authLimit(clientIp(req));
@@ -747,6 +836,12 @@ export async function createApp({
       const record = market.getUpload(db, user, match[1]);
       return sendImage(res, join(files, record.id), record.mime);
     }
+    // A drawing is shown wherever the design that uses it is shown (a maker's bench, a shared piece), so its long random id is its key.
+    if ((match = path.match(/^\/api\/artwork\/([a-f0-9]{32})$/)) && m === 'GET') {
+      const record = db.artworks.find((r) => r.id === match[1]);
+      if (!record) throw new MarketError(404, 'Image not found');
+      return sendImage(res, join(artworks, record.id), record.mime, true);
+    }
     if ((match = path.match(/^\/api\/visualise\/([\w-]+)$/)) && m === 'GET') {
       if (!user) throw new MarketError(401, 'Please sign in');
       const record = db.renders.find((r) => r.id === match[1] && r.ownerId === user.id);
@@ -803,6 +898,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   }
   // Behind a proxy, Node's fetch also needs NODE_USE_ENV_PROXY=1.
   const visualiser = process.env.GEMINI_API_KEY ? createVisualiser() : null;
+  const artist = process.env.GEMINI_API_KEY && process.env.ARTWORK !== 'off' ? createArtist() : null; // the dial artwork drawn by the same service: ARTWORK=off switches it off
   const port = Number(process.env.PORT) || 3000;
   const host = process.env.HOST || '127.0.0.1';
   const dataFile = process.env.DATA_DIR ? join(resolve(process.env.DATA_DIR), 'db.json') : undefined;
@@ -822,8 +918,8 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   console.log(`Payments: ${paying.note}. E-mail: ${mailer.live ? 'on' : 'off (intended mail is written to mail.log in the data folder; set RESEND_API_KEY and MAIL_FROM to send it)'}.`);
   const options = {
     payments: paying.provider, ...(fee && { feePercent: Number(fee) }), ...(hold && { payoutHoldDays: Number(hold) }), galleryAuto: process.env.GALLERY_AUTO_APPROVE === '1', ownerEmail: process.env.OWNER_EMAIL, ownerPassword: process.env.OWNER_PASSWORD, publicUrl: process.env.PUBLIC_URL,
-    designer, visualiser, mailer, dataFile, limits, googleClientId: process.env.GOOGLE_CLIENT_ID, openMakers: process.env.OPEN_MAKERS === '1',
+    designer, visualiser, artist, mailer, dataFile, limits, googleClientId: process.env.GOOGLE_CLIENT_ID, openMakers: process.env.OPEN_MAKERS === '1',
     trustProxy: Number(process.env.TRUST_PROXY) || 0, allowedHosts: [process.env.ALLOWED_HOSTS, process.env.RENDER_EXTERNAL_HOSTNAME].filter(Boolean).join(',').split(','),
   };
-  (await createApp(options)).listen(port, host, () => console.log(`http://${host}:${port}  (AI: ${designer ? 'on' : 'off'}, photo view: ${visualiser ? visualiser.model : 'off'})`));
+  (await createApp(options)).listen(port, host, () => console.log(`http://${host}:${port}  (AI: ${designer ? 'on' : 'off'}, photo view: ${visualiser ? visualiser.model : 'off'}, dial artwork: ${artist ? artist.model : 'off'})`));
 }

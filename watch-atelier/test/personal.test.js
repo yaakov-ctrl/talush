@@ -245,7 +245,7 @@ test('the model’s marks: a complete list replaces, "keep" leaves them alone, a
   assert.doesNotMatch(text, /data:image/);
   assert.match(text, /"logoUploaded":true/);
   assert.match(text, /otherPlacesForTheLastMark/);
-  assert.match(instructions(), /I can note this for the watchmaker, but the drawing cannot show it yet/);
+  assert.ok(instructions().includes(NOT_DRAWN)); // the model is told the same honest sentence the guard writes (the wording itself was changed at the client's request: see test/e2e-reader.test.js)
   const { replySchema } = await import('../server/ai.js');
   const design = replySchema().properties.options.items.properties.design.properties;
   for (const k of ['engraving2', 'engraving3', 'engravingFont', 'engravingLayout', 'marksAction', 'marks']) assert.ok(design[k], k);

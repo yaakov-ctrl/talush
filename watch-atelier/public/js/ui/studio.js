@@ -22,6 +22,7 @@ import { watches } from '../market.js';
 import { properName, followName, versionNote } from './catalogue.js';
 import { confirmDrawings, drawingTurn, useDrawing } from '../drawings.js'; // drawings: candidates first, placed only when chosen
 import { drawingsPanel, myDrawings } from './drawings.js';
+import { artworkTurn } from './artwork.js'; // dial artwork drawn by the picture service: options first, on the client's own dial
 import { partPanel, whichPanel, choiceButtons, priceRange, partName, partNoun, partLabels, lockNames, isKept, lockIcon, OVERALL } from './parts.js';
 
 const MAX_PHOTOS = 2;
@@ -33,6 +34,8 @@ const blankMark = '<svg viewBox="-60 -60 120 120" aria-hidden="true" fill="none"
 const thumb = (design) => { const art = svg(renderTop(design, { crop: true, detail: 'thumb' })); art.setAttribute('aria-hidden', 'true'); return art; }; // a picture: never read aloud as its button's name
 /** The same small drawing on the watch's own ground. */
 const tile = (design) => ground(el('span', { class: 'tile', 'aria-hidden': 'true' }, thumb(design)), design);
+/** A large picture of the dial, drawn in full: for an artwork that is chosen by eye. */
+const artTile = (design) => { const art = svg(renderTop(design, { crop: true })); art.setAttribute('aria-hidden', 'true'); return ground(el('span', { class: 'tile tile--art', 'aria-hidden': 'true' }, art), design); };
 
 /**
  * One journey: the conversation, every watch that was on screen, and what the designer must be told again with each message.
@@ -155,6 +158,9 @@ const SIGNED_OUT = 'Sign in for the full designer. Until then a simple offline r
 
 async function compose(brief, photos, history, signal, local = null) {
   // drawings: words that answer the waiting candidates are settled here, whoever reads the rest; and no reader may place a new drawing unasked
+  // dial artwork: a whole-dial engraving or "like this photo" is drawn by the picture service, as options on this dial
+  const art = local ? null : await artworkTurn({ brief, photos, api: session.api, user: session.user, current: current(), state: journey.state ?? {}, reference: journey.reference ?? null });
+  if (art) return art;
   const waiting = journey.state?.ask?.kind === 'drawing' && current() && !local ? drawingTurn(brief, journey.state.ask, current()) : null;
   if (waiting) return { ...waiting, state: { ...journey.state, ask: waiting.ask ?? null, ...(waiting.placed && { last: { kind: 'drawing' } }) } };
   const reply = await composeReply(brief, photos, history, signal, local);
@@ -267,6 +273,7 @@ function present(reply, { fresh = false, part = false, side = false } = {}) {
     ...(typeof o.special === 'string' && o.special.trim() && { special: o.special.trim().slice(0, 200) }), ...(typeof o.cost === 'string' && o.cost.trim() && { cost: o.cost.trim().slice(0, 240) }),
     ...(o.surprise === true && { surprise: true, ...(typeof o.reason === 'string' && o.reason.trim() && { reason: o.reason.trim().slice(0, 200) }) }),
     ...(Number.isInteger(reply.hero) && i === reply.hero && (!reply.inPlace || i > 0) && { hero: true }),
+    ...(o.art === true && { art: true }), ...(Array.isArray(o.next) && { next: list(o.next, 4) }), // dial artwork: a large preview, and what can be said next
   })).filter((o, i, all) => all.findIndex((x) => same(x.design, o.design)) === i && !(side && same(o.design, current()))); // the same drawing twice is one idea
   // Their own watch keeps its name when only a detail changed.
   if (revised && ideas[0]) ideas[0].name = followName(revised.name, revised.design, ideas[0].design); // a name made from the watch follows the watch
@@ -1223,7 +1230,8 @@ const ideaFacts = (o) => [o.tier && [o.tier.label, priceRange(o.tier.estimate)].
 function ideasColumn() {
   const version = currentVersion();
   const ideas = journey.ideas ?? [];
-  const cards = ideas.some((o) => same(o.design, current())) ? ideas : [{ name: ideas.some((o) => o.name === version.name) ? 'Your watch now' : version.name /* never two cards with one name */, story: '', design: version.design, tier: version.tier, fit: version.fit }, ...ideas];
+  const listed = ideas.some((o) => same(o.design, current())) ? ideas : [{ name: ideas.some((o) => o.name === version.name) ? 'Your watch now' : version.name /* never two cards with one name */, story: '', design: version.design, tier: version.tier, fit: version.fit }, ...ideas];
+  const cards = listed.some((o) => o.art) ? [...listed.filter((o) => o.art), ...listed.filter((o) => !o.art)] : listed; // dial artwork: the drawings to choose from come first
   return el('aside', { class: 'ideas', 'aria-label': 'Ideas' },
     el('h3', {}, 'Ideas'),
     el('div', { class: 'ideas-actions' },
@@ -1232,14 +1240,14 @@ function ideasColumn() {
       el('button', { type: 'button', class: 'btn small ideas-surprise', title: 'Three ideas you did not ask for, each from something your watch or your words gave away. Your watch stays as it is.', onclick: () => ideaRoundOf('surprise') }, 'Surprise me')),
     el('div', { class: 'ideas-list' }, cards.map((o) => {
       const on = same(o.design, current()), facts = o.price ? [o.price] : o.special ? ideaFacts({ tier: o.tier }) : ideaFacts(o); // an idea speaks for itself: its size is the watch's own
-      const tryIt = () => { if (on) return; show(o); if (o.pick) { say('house', o.pick); journey.state = { ...journey.state, ask: null, last: { kind: 'drawing' } }; journey.suggestions = ['Make it bigger', 'Move it lower', 'Engraved instead']; } save(); drawStudio(); };
+      const tryIt = () => { if (on) return; show(o); if (o.pick) { say('house', o.pick); journey.state = { ...journey.state, ask: null, last: { kind: o.art ? 'artwork' : 'drawing' } }; journey.suggestions = o.next ?? ['Make it bigger', 'Move it lower', 'Engraved instead']; } save(); drawStudio(); };
       const photo = o.photo?.url && o.photo.show !== false;
       // what would change on the client's own watch, in plain words: the part and what it becomes
       const moves = on ? [] : (o.changes ?? []).filter((c) => c.label && c.to).slice(0, 7).map((c) => `${String(c.label).charAt(0).toUpperCase()}${String(c.label).slice(1)}: ${c.to}`);
       const flip = o.photo?.url && el('button', { type: 'button', class: 'idea-flip', 'aria-pressed': String(photo), onclick: () => { o.photo.show = !photo; save(); redrawIdeas(); } }, photo ? 'Show the drawing' : 'Show the photo');
-      return el('div', { class: `idea${o.pick ? ' idea--drawing' : ''}${on ? ' idea--on' : ''}${on && cards.length > 1 && cards.some((x) => x.special) ? ' idea--own' : ''}${o.special ? ' idea--concept' : ''}${o.surprise ? ' idea--surprise' : ''}` },
+      return el('div', { class: `idea${o.pick ? ' idea--drawing' : ''}${o.art ? ' idea--art' : ''}${on ? ' idea--on' : ''}${on && cards.length > 1 && cards.some((x) => x.special) ? ' idea--own' : ''}${o.special ? ' idea--concept' : ''}${o.surprise ? ' idea--surprise' : ''}` },
         el('button', { type: 'button', class: 'idea-main', 'aria-pressed': String(on), title: on ? `${o.name} is on screen` : `Try ${o.name} on your watch`, onclick: tryIt },
-          photo ? el('span', { class: 'tile tile--photo' }, el('img', { src: o.photo.url, alt: `A photo of ${o.name}`, loading: 'lazy', decoding: 'async', onerror: () => { delete o.photo; save(); redrawIdeas(); } })) : tile(o.design),
+          photo ? el('span', { class: 'tile tile--photo' }, el('img', { src: o.photo.url, alt: `A photo of ${o.name}`, loading: 'lazy', decoding: 'async', onerror: () => { delete o.photo; save(); redrawIdeas(); } })) : o.art ? artTile(o.design) : tile(o.design),
           el('span', { class: 'idea-text' },
             o.surprise && el('span', { class: 'idea-tag' }, 'A surprise'),
             el('strong', {}, o.name), o.story && el('span', { class: 'idea-story' }, o.story),

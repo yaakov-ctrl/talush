@@ -154,14 +154,14 @@ test('POST api/visualise: who may ask, what may be sent, one photo per design an
   assert.equal((await a('/api/visualise', { design: {}, model: WEBP })).status, 400, 'the 3D still is a PNG or JPEG');
   assert.equal((await a('/api/visualise', { design: {}, model: 'x' })).status, 400);
   assert.equal((await a('/api/visualise/find', {})).status, 400);
-  assert.deepEqual((await a('/api/visualise/find', { design: {} })).data, { photos: [], left: 8 });
+  assert.deepEqual((await a('/api/visualise/find', { design: {} })).data, { photos: [], left: 20 });
   assert.equal(calls.length, 0);
 
   const first = await a('/api/visualise', { design: {}, reference: PNG, model: JPEG });
-  assert.deepEqual([first.status, first.data.angle, first.data.cached, first.data.left], [200, 'three-quarter', false, 7]);
+  assert.deepEqual([first.status, first.data.angle, first.data.cached, first.data.left], [200, 'three-quarter', false, 19]);
   // the same design again costs nothing, with or without the pictures, and from any wrist
   const again = await a('/api/visualise', { design: { wrist: 19 }, angle: 'three-quarter' });
-  assert.deepEqual([again.data.id, again.data.cached, again.data.left], [first.data.id, true, 7]);
+  assert.deepEqual([again.data.id, again.data.cached, again.data.left], [first.data.id, true, 19]);
   assert.equal(calls.length, 1);
   // another angle is another photo
   const front = await a('/api/visualise', { design: {}, angle: 'front' });
@@ -174,7 +174,7 @@ test('POST api/visualise: who may ask, what may be sent, one photo per design an
 
   const found = await a('/api/visualise/find', { design: {} });
   assert.deepEqual(found.data.photos.map((p) => [p.angle, p.id]), [['three-quarter', first.data.id], ['front', front.data.id]]);
-  assert.equal(found.data.left, 5);
+  assert.equal(found.data.left, 17);
   assert.deepEqual((await b('/api/visualise/find', { design: {} })).data.photos, [], 'photos are private to who made them');
   assert.equal(calls.length, 3, 'looking never makes a photo');
 });

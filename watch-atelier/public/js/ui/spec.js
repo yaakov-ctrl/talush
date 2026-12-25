@@ -1,4 +1,5 @@
 // The specification sheet, at-a-glance facts and buildability checks of one design.
+import { inlineArtNow } from '../artinline.js';
 import { CASE_MATERIALS, BEZELS, GEMS, OPTIONS, DEFAULT_DESIGN } from '../catalog.js';
 import { derive, validate, autofix } from '../engine.js';
 import { renderSide } from '../render.js';
@@ -29,8 +30,8 @@ export function colourName(hex) {
   }
   return best;
 }
-/** In build text the screen value stays beside the name, as a reference for the maker. */
-const namedColours = (text) => (typeof text === 'string' ? text.replace(/#[0-9a-fA-F]{6}\b/g, (hex) => `${colourName(hex)} (screen value ${hex.toLowerCase()})`) : text);
+/** In build text the screen value stays beside the name, as a reference for the maker. A value the sheet already names ("orange (#f07a1c)") is left as written: one name per colour. */
+const namedColours = (text) => (typeof text === 'string' ? text.replace(/(?<!\w \()#[0-9a-fA-F]{6}\b/g, (hex) => `${colourName(hex)} (screen value ${hex.toLowerCase()})`) : text);
 
 /** A metal band takes the case's metal, never a leather colour left over from an earlier strap. */
 const METAL_BANDS = ['bracelet', 'milanese'];
@@ -171,7 +172,8 @@ function personalFigures(d, title) {
     el('div', { class: 'sheet-figure-scroll own-views', tabindex: 0, role: 'group', 'aria-label': 'The client’s words and marks' }, views.map(([name, markup]) => drawingImage(markup, `${name}: the client’s words and marks on ${title}`))),
     el('figcaption', {}, el('strong', {}, 'Drawing 5. The client’s words and marks.'), ' Exactly as the client approved them on screen. Sizes and positions in millimetres are in the summary above; the uploaded logo, if any, is supplied as a separate picture.'));
 }
-const drawingImage = (markup, alt) => el('img', { class: 'sheet-drawing', alt, src: `data:image/svg+xml;charset=utf-8,${encodeURIComponent(markup)}` });
+const svgSrc = (markup) => `data:image/svg+xml;charset=utf-8,${encodeURIComponent(markup)}`;
+const drawingImage = (markup, alt) => { const img = el('img', { class: 'sheet-drawing', alt }); img.src = svgSrc(inlineArtNow(markup, (full) => { img.src = svgSrc(full); })); return img; }; // a picture fetches nothing: the dial artwork is written in
 
 export function printSheet(sheet) {
   for (const part of sheet.querySelectorAll('details')) part.open = true;

@@ -6,6 +6,8 @@ import * as THREE from '../vendor/three.module.js';
 import { TECHNIQUES, figureArt } from './figures.js';
 import { sectorPath, figureInk, inlayPath, stoneOf, inlayOf, readDetails } from './details.js';
 import { mixHex, lumaOf } from './colours.js';
+import { opticsOf, CUTS } from './gems.js';
+import { gemGeometry, gemMaterial, gemLift, cutFor, settingGeometry, settingMaterial, settingMetal } from './gems3d.js'; // gems: faceted stones that light is followed through, in metal settings
 
 const rad = (deg) => (deg * Math.PI) / 180;
 
@@ -21,16 +23,56 @@ const artUrls = (design) => readDetails(design?.details).filter((m) => m.kind ==
 export const artReady = (design) => Promise.all(artUrls(design).map((url) => { const img = pictureOf(url); return decoded(img) ? null : new Promise((done) => { img.addEventListener('load', done, { once: true }); img.addEventListener('error', done, { once: true }); }); }));
 /** Call `then` once when a picture of the dial artwork that was not yet decoded becomes ready (the model is then built again with it). */
 export function whenArt(design, then) { for (const url of artUrls(design)) { const img = pictureOf(url); if (!decoded(img)) img.addEventListener('load', then, { once: true }); } }
+/** The dark line of a picture as a sheet of ink: white where the picture is dark, clear where it is light. Kept per picture. */
+const lineSheets = new Map();
+function lineSheet(img) {
+  if (lineSheets.has(img)) return lineSheets.get(img);
+  const side = Math.min(2048, Math.max(img.naturalWidth, img.naturalHeight)), k = side / Math.max(img.naturalWidth, img.naturalHeight);
+  const c = document.createElement('canvas'); c.width = Math.max(1, Math.round(img.naturalWidth * k)); c.height = Math.max(1, Math.round(img.naturalHeight * k));
+  const g = c.getContext('2d', { willReadFrequently: true });
+  g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.drawImage(img, 0, 0, c.width, c.height);
+  let sheet = c;
+  try {
+    const px = g.getImageData(0, 0, c.width, c.height), q = px.data;
+    for (let i = 0; i < q.length; i += 4) { const l = (0.3 * q[i] + 0.59 * q[i + 1] + 0.11 * q[i + 2]) / 255; q[i] = q[i + 1] = q[i + 2] = 255; q[i + 3] = Math.max(0, Math.min(255, Math.round((1.22 - 1.3 * l) * 255))); }
+    g.putImageData(px, 0, 0);
+  } catch { sheet = null; } // a picture the page may not read is laid as it is
+  lineSheets.set(img, sheet); if (lineSheets.size > 8) lineSheets.delete(lineSheets.keys().next().value);
+  return sheet;
+}
+/** One layer of a line artwork, the size of its place: the ink in `fill`, moved as asked, with what it keeps clear cut out. `px` pixels per mm. */
+function inkLayer(sheet, p, it, fill, px) {
+  const c = document.createElement('canvas'); c.width = Math.max(2, Math.round(it.w * px)); c.height = Math.max(2, Math.round(it.h * px));
+  const g = c.getContext('2d');
+  g.setTransform(px, 0, 0, px, c.width / 2, c.height / 2); // mm, origin at the centre of the place
+  g.save();
+  const n = p.nudge; if (n) { g.translate(n.dx, n.dy); g.rotate(rad(n.turn)); g.scale(n.k, n.k); }
+  const s = Math.max(it.w / sheet.width, it.h / sheet.height), w = sheet.width * s, h = sheet.height * s;
+  g.imageSmoothingEnabled = true; g.imageSmoothingQuality = 'high';
+  g.drawImage(sheet, -w / 2, -h / 2, w, h);
+  g.restore();
+  g.globalCompositeOperation = 'destination-out'; g.fillStyle = '#000';
+  for (const q of p.keep ?? []) {
+    g.beginPath();
+    if (q.k === 'c') g.arc(q.x - it.x, q.y - it.y, q.r, 0, Math.PI * 2);
+    else if (q.k === 'r') g.rect(q.x - it.x - q.w / 2, q.y - it.y - q.h / 2, q.w, q.h);
+    else { g.rect(-it.x - 99, -it.y - 99, 198, 198); g.arc(-it.x, -it.y, q.r, 0, Math.PI * 2, true); }
+    g.fill('evenodd');
+  }
+  if (fill) { g.setTransform(1, 0, 0, 1, 0, 0); g.globalCompositeOperation = 'source-in'; g.fillStyle = fill; g.fillRect(0, 0, c.width, c.height); }
+  return c;
+}
 /**
  * Paint the dial artwork into the dial's own texture: over the base finish, under the printing, the markers and the hands.
  * `g` the colour sheet, `hx` the height sheet (or null) and `mx` the metal mask (or null), all scaled so 1 unit is 1 mm, y down.
  * Under a printed, lacquered or enamelled artwork the dial's pattern is covered (no guilloche shows through, the ink is not metal);
- * an engraved one is cut into the dial instead.
+ * an engraved one is cut into the dial instead: its line is sunk in the height sheet (so the model's light catches the walls of
+ * each cut) and darkened in the colour sheet (the shadow at the bottom of a cut); a relief is raised and left in the dial's own metal.
  */
 export function paintArt(g, hx, mx, list, { a, b, shaped, dialBase }) {
   for (const p of list ?? []) {
     if (p.kind !== 'art' || p.ok === false || !p.items?.length) continue;
-    const it = p.items[0], k = Math.max(it.w, it.h) / 2, engraved = p.technique === 'engraving';
+    const it = p.items[0], k = Math.max(it.w, it.h) / 2, engraved = p.technique === 'engraving' || p.technique === 'laser' || p.technique === 'relief';
     const img = p.image ? pictureOf(p.image) : null;
     if (p.image && !decoded(img)) continue;
     const body = p.image ? null : new Path2D(p.art);
@@ -39,14 +81,36 @@ export function paintArt(g, hx, mx, list, { a, b, shaped, dialBase }) {
       ctx.save();
       ctx.beginPath(); if (shaped) ctx.rect(-a, -b, 2 * a, 2 * b); else ctx.arc(0, 0, a, 0, Math.PI * 2); ctx.clip();
       ctx.translate(it.x, it.y); if (it.rot) ctx.rotate(rad(it.rot));
-      ctx.beginPath(); ctx.rect(-it.w / 2, -it.h / 2, it.w, it.h); ctx.clip();
+      ctx.beginPath(); if (p.round) ctx.arc(0, 0, it.w / 2, 0, Math.PI * 2); else ctx.rect(-it.w / 2, -it.h / 2, it.w, it.h); ctx.clip();
       paint(ctx);
       ctx.restore();
     };
+    const sheet = img && (p.ink || p.keep?.length) ? lineSheet(img) : null;
+    if (sheet && p.ink) {
+      // a line artwork: pixels per mm of the sheet it is laid on, so the line is as fine as the dial texture can hold
+      const pxOf = (ctx) => { const t = ctx.getTransform(); return Math.min(2048 / Math.max(it.w, it.h), Math.max(8, Math.hypot(t.a, t.b))); };
+      const put = (ctx, fill, alpha, dx = 0, dy = 0) => { const layer = inkLayer(sheet, p, it, fill, pxOf(ctx)); lay(ctx, (c) => { c.globalAlpha = alpha; c.imageSmoothingEnabled = true; c.imageSmoothingQuality = 'high'; c.drawImage(layer, -it.w / 2 + dx, -it.h / 2 + dy, it.w, it.h); }); };
+      const ground = dialBase ?? '#888888', gl = lumaOf(ground), strength = p.opacity ?? 1, deep = Math.min(1, 0.55 + (p.depth ?? 0.08) * 2.2);
+      if (p.ink === 'relief') {
+        put(g, mixHex(ground, gl > 0.5 ? '#000000' : '#ffffff', 0.12), strength * 0.55);
+        if (hx) put(hx, '#ffffff', deep); // stands proud of the dial
+      } else {
+        const lip = 0.02; // the lit lip of each cut, then the cut itself
+        if (p.ink === 'dark') put(g, '#ffffff', (gl > 0.6 ? 0.5 : 0.22) * strength, lip, lip * 1.3);
+        put(g, p.ink === 'light' ? p.tone || mixHex(ground, '#ffffff', 0.9) : p.tone || mixHex(ground, '#000000', 0.94), strength);
+        if (hx) put(hx, engraved ? '#000000' : '#808080', engraved ? deep : Math.min(1, strength * 1.15)); // cut below the dial, or flat ink over its pattern
+        // ink, lacquer and enamel are not metal; a dark engraved line is filled or oxidised, so it does not mirror the room either
+        if (mx && (!engraved || p.ink === 'dark')) put(mx, '#000', engraved ? 0.85 * strength : Math.min(1, strength * 1.15));
+      }
+      continue;
+    }
     const shape = (ctx, fill, alpha) => { ctx.globalAlpha = alpha; ctx.fillStyle = fill; if (img) ctx.fillRect(-it.w / 2, -it.h / 2, it.w, it.h); else { ctx.scale(k, k); ctx.fill(body, 'evenodd'); } };
     lay(g, (ctx) => {
       ctx.globalAlpha = p.opacity ?? 1;
       if (img) {
+        // what it keeps clear is cut out of the place before the picture is laid
+        if (p.keep?.length) { ctx.beginPath(); ctx.rect(-it.w / 2 - 1, -it.h / 2 - 1, it.w + 2, it.h + 2); for (const q of p.keep) { if (q.k === 'c') { ctx.moveTo(q.x - it.x + q.r, q.y - it.y); ctx.arc(q.x - it.x, q.y - it.y, q.r, 0, Math.PI * 2, true); } else if (q.k === 'r') ctx.rect(q.x - it.x + q.w / 2, q.y - it.y - q.h / 2, -q.w, q.h); } ctx.clip('evenodd'); for (const q of p.keep) if (q.k === 'ring') { ctx.beginPath(); ctx.arc(-it.x, -it.y, q.r, 0, Math.PI * 2); ctx.clip(); } }
+        const n = p.nudge; if (n) { ctx.translate(n.dx, n.dy); ctx.rotate(rad(n.turn)); ctx.scale(n.k, n.k); }
         // cover the box, keeping the picture's own proportions; drawn at the sheet's full resolution
         const s = Math.max(it.w / img.naturalWidth, it.h / img.naturalHeight), w = img.naturalWidth * s, h = img.naturalHeight * s;
         ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high';
@@ -209,12 +273,15 @@ export function addDetails(o) {
   for (const p of list) {
     if (!['stones', 'inlay'].includes(p.kind) || !p.items.length || p.host === 'strap') continue;
     const stone = p.kind === 'stones', info = stone ? (p.stone ?? stoneOf(p.material)) : inlayOf(p.material);
-    const geo = keep(stone ? (info.opaque ? new THREE.SphereGeometry(0.5, 16, 8, 0, Math.PI * 2, 0, Math.PI / 2).rotateX(Math.PI / 2).scale(1, 1, 0.6) : stoneGeometry(p.cut)) : inlayGeometry(p.shape));
+    // gems.js: a stone is its real cut, facet by facet; an opaque one is a cabochon. Each sits in a setting of the case's metal.
+    const optics0 = stone ? opticsOf(p.material) : null, gemCut = stone ? cutFor(p.cut, optics0) : '', setting = stone ? (optics0.opaque && p.setting === 'claw' ? 'bezel' : p.setting) : '', lift = stone ? gemLift(setting) : 0, aspect = stone ? CUTS[gemCut].aspect : 1;
+    const holds = stone && p.host !== 'crown' ? settingGeometry(gemCut, setting) : null, holdMat = holds ? keep(settingMaterial(settingMetal(d))) : null;
+    const geo = stone ? gemGeometry(gemCut) : keep(inlayGeometry(p.shape));
     const byColour = new Map();
     for (const it of p.items) { if (!byColour.has(it.colour)) byColour.set(it.colour, []); byColour.get(it.colour).push(it); }
     for (const [colour, items] of byColour) {
-      const mat = keep(stone && !info.opaque
-        ? new THREE.MeshPhysicalMaterial({ color: colour, metalness: 0, roughness: 0.1, clearcoat: 0.6, clearcoatRoughness: 0.05, envMapIntensity: 1.3, flatShading: true, emissive: colour, emissiveIntensity: 0.42, ior: 2.4, reflectivity: 0.8 }) // a stone reads by its own colour first, its sparkle second
+      const mat = keep(stone
+        ? gemMaterial(gemCut, colour, opticsOf(items[0].stone ?? p.material, colour), settingMetal(d))
         : new THREE.MeshPhysicalMaterial({ color: colour, metalness: info.metal ? 1 : 0, roughness: info.metal ? 0.15 : 0.6 - (info.gloss ?? 0.4) * 0.7, clearcoat: info.metal ? 0 : 0.8, ...(info.pearl && { iridescence: 1, iridescenceIOR: 1.5 }) }));
       const inst = new THREE.InstancedMesh(geo, mat, items.length);
       items.forEach((it, i) => {
@@ -222,26 +289,31 @@ export function addDetails(o) {
         dummy.rotation.set(0, 0, 0); dummy.scale.set(it.w, it.w, it.w);
         if (p.host === 'flank') {
           // on the wall itself: the item faces outward and hangs from the top edge of the side
-          dummy.position.set(it.x + nx * 0.6, -it.y + ny * 0.6, o.zFlank + (stone ? 0 : (o.flankTall - p.tall) / 2 - 0.1));
+          dummy.position.set(it.x + nx * (0.6 + lift * it.w), -it.y + ny * (0.6 + lift * it.w), o.zFlank + (stone ? 0 : (o.flankTall - p.tall) / 2 - 0.1));
           dummy.up.set(0, 0, 1); dummy.lookAt(dummy.position.x + nx, dummy.position.y + ny, dummy.position.z);
           dummy.scale.set(it.w, stone ? it.w : p.tall, stone ? it.w : 1);
         } else if (p.host === 'bezel') {
           if (!bezelZ.has(p.index)) bezelZ.set(p.index, topAt(p.items[0].x, -p.items[0].y, o.zBezel));
-          dummy.position.set(it.x, -it.y, bezelZ.get(p.index) + (stone ? it.w * 0.12 : -0.02));
+          dummy.position.set(it.x, -it.y, bezelZ.get(p.index) + (stone ? it.w * lift : -0.02));
           dummy.rotation.z = -rad(it.rot);
-          dummy.scale.set(it.w, stone ? (p.cut === 'baguette' ? Math.max(it.h, it.w) : it.w) : it.h, stone ? it.w : 1);
+          dummy.scale.set(it.w, stone ? (p.cut === 'baguette' ? Math.max(it.h, it.w) / aspect : it.w) : it.h, stone ? it.w : 1);
           if (!stone && !['dot', 'stud', 'square', 'diamond'].includes(p.shape)) dummy.rotation.z += Math.PI; // teeth point to the dial
         } else if (p.host === 'lugs') {
           const t = Math.min(1, Math.max(0, (Math.abs(it.y) - o.B * 0.6) / Math.max(1, o.lug - o.B * 0.6)));
-          dummy.position.set(it.x, -it.y, o.lugTop(t) + 0.02);
+          dummy.position.set(it.x, -it.y, o.lugTop(t) + 0.02 + lift * it.w);
         } else if (p.host === 'crown') {
           dummy.position.set(o.crownTip[0], o.crownTip[1], o.zCrown);
           dummy.up.set(0, 0, 1); dummy.lookAt(o.crownTip[0] * 2, o.crownTip[1] * 2, o.zCrown);
-        } else dummy.position.set(it.x, -it.y, o.zDial + 0.05); // dial and hour markers
+        } else {
+          // dial and hour markers. gems.js: a long stone has the face of a round one of its size and points where the engine turned it
+          const w = stone && aspect > 1.2 ? it.w / Math.sqrt(aspect) : it.w;
+          dummy.position.set(it.x, -it.y, o.zDial + 0.03 + (stone ? lift * w : 0.02)); if (stone) { dummy.scale.set(w, w, w); dummy.rotation.z = aspect > 1.2 ? -rad(it.rot) : (it.i * 0.61) % (Math.PI / 4); } // a round stone is turned a little from its neighbour, so no two flash alike
+        }
         dummy.updateMatrix(); inst.setMatrixAt(i, dummy.matrix);
       });
-      inst.instanceMatrix.needsUpdate = true; inst.castShadow = false; inst.receiveShadow = true; inst.userData.detail = p.index;
+      inst.instanceMatrix.needsUpdate = true; inst.castShadow = stone; inst.receiveShadow = true; inst.userData.detail = p.index;
       root.add(inst);
+      if (holds) { const set = new THREE.InstancedMesh(holds, holdMat, items.length); set.instanceMatrix.copy(inst.instanceMatrix); set.instanceMatrix.needsUpdate = true; set.castShadow = true; set.receiveShadow = true; set.userData.settingOf = p.index; root.add(set); } // the setting is part of the same detail, counted once with its stones
     }
   }
 }
