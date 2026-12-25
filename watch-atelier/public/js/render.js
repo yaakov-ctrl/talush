@@ -8,6 +8,7 @@ import { buckleOf, buckleWidthOf } from './catalog.js';
 import { frontMarks } from './personalart.js';
 import { movementTurn } from './consequences.js'; // knock-on effects: how far the movement is turned for the crown
 import { detailLayers, drawnView, openTones, textOf, userAttr } from './details.js'; // free design: any colour on any part, placed details, editable texts
+import { nameOf as freeColourName } from './colours.js';
 
 let serial = 0; // gradient ids must be unique across many watches on one page
 const f = (n) => Math.round(n * 100) / 100;
@@ -42,7 +43,8 @@ function metalFor(d) {
   const warm = rgb(base)[0] - rgb(base)[2] > 40, dim = luma(base) < 0.3;
   const hiTo = warm ? '#fff6da' : dim ? '#c9ced8' : '#ffffff';
   const loTo = warm ? '#2a1804' : '#07080b';
-  const [hi, lo] = { polished: [0.9, 0.7], mixed: [0.78, 0.55], brushed: [0.52, 0.36], beadblast: [0.2, 0.18] }[d.caseFinish];
+  // free design: a coloured coating shows its colour, not a mirror: ceramic coatings and anodising are matt, lacquer and coloured PVD a little glossier
+  const [hi, lo] = d.caseTint ? (['lacquer', 'pvd'].includes(d.caseTintKind) ? [0.36, 0.26] : [0.2, 0.2]) : { polished: [0.9, 0.7], mixed: [0.78, 0.55], brushed: [0.52, 0.36], beadblast: [0.2, 0.18] }[d.caseFinish];
   return {
     base, hi, lo, finish: d.caseFinish,
     light: (t) => mix(base, hiTo, t * hi * (dim ? 0.7 : 1)),
@@ -388,7 +390,7 @@ export const partFields = (key) => (Object.hasOwn(PART_FIELDS, key) ? [...PART_F
 const esc = (t) => String(t).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
 // catalogue labels are written as titles; inside a sentence only proper names keep their capital
 const plain = (t) => (/^[A-Z][a-z\u00e9-]+(\s|$)/.test(t) && !/^(Breguet|Arabic|Roman|Hebrew|Mercedes|Milanese|Clous)\b/.test(t) ? t[0].toLowerCase() + t.slice(1) : t);
-const say = (field, value, drop) => { const t = plain(OPTIONS[field][value] ?? String(value)); return drop ? t.replace(drop, '') : t; };
+const say = (field, value, drop) => { const t = plain(OPTIONS[field][value] ?? (/^#[0-9a-f]{6}$/i.test(String(value)) ? freeColourName(String(value)) : String(value))); return drop ? t.replace(drop, '') : t; }; // free design: a free colour is said by its name
 
 // ---------- buckle and clasp (begin) ----------
 /** "Buckle: pin buckle, rounded, 18K yellow gold, mirror polished, 18 mm". */

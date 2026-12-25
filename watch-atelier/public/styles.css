@@ -1268,4 +1268,10 @@ button.build { cursor: pointer; }
 .free .free-detail { display: flex; align-items: center; justify-content: space-between; gap: var(--s3); font-size: 14px; }
 .free .free-hint { margin: var(--s3) 0 0; font-size: 13px; color: var(--soft); }
 .free .free-dot .opt-dot { width: 32px; height: 32px; }
+/* the buckle laid flat, in the Back and Side views: a chip that opens it, so nothing lies over the case back */
+.viewer .strap-chip { position: absolute; left: var(--s3); bottom: var(--s3); z-index: 2; }
+.viewer .strap-chip > summary { list-style: none; cursor: pointer; display: inline-flex; align-items: center; min-height: 44px; padding: 0 var(--s4); border-radius: 999px; background: var(--paper); border: 1px solid var(--hair); font-size: 15px; font-weight: 600; box-shadow: 0 2px 10px rgb(0 0 0 / 0.08); }
+.viewer .strap-chip > summary::-webkit-details-marker { display: none; }
+.viewer .strap-chip[open] > summary::after { content: ': close'; font-weight: 400; }
+.viewer .strap-chip .strap-flat--inset { position: absolute; left: 0; bottom: calc(100% + var(--s2)); width: min(300px, 70vw); pointer-events: none; }
 /* ==================== Free design: end ==================== */

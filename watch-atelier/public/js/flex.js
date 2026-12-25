@@ -37,8 +37,32 @@ const HEBREW = [
   [/בהיר יותר/g, ' lighter '], [/כהה יותר/g, ' darker '], [/ואת|את|של|עם|על|ה(?= )/g, ' '],
 ];
 /** The client's words with dictation slips, common misspellings and simple Hebrew put right. Returns { words, fixed: [[said, read]] }. */
+// ---------- the client's own text is never an instruction ----------
+const QUOTED = /"[^"]{1,80}"|\u201c[^\u201d]{1,80}\u201d|\u2018[^\u2019]{1,80}\u2019|(?<![\w])'[^']{1,80}'(?![\w])/g;
+/**
+ * Words inside quotation marks, and the words being engraved or printed, are text: "Gold 44 mm" on the back is neither gold nor a size.
+ * They are swapped for a neutral token before any reader runs. `hide(s)` masks a sentence, `show(v)` puts the words back
+ * in whatever a reader returns (strings, at any depth).
+ */
+export function maskSpoken(brief, texts = []) {
+  const held = [];
+  const token = (inner) => { let i = held.indexOf(inner); if (i < 0) i = held.push(inner) - 1; return `zq${String.fromCharCode(97 + (i % 26))}x`; };
+  for (const m of String(brief ?? '').matchAll(QUOTED)) token(m[0].slice(1, -1));
+  const loose = texts.map((t) => String(t ?? '').trim()).filter((t) => t.length > 1);
+  const esc = (t) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const hide = (s) => {
+    let out = String(s ?? '').replace(QUOTED, (m) => { const i = held.findIndex((h) => h.toLowerCase() === m.slice(1, -1).toLowerCase()); return i < 0 ? `"${token(m.slice(1, -1))}"` : `"${token(held[i])}"`; });
+    for (const t of loose) out = out.replace(new RegExp(`(?<![\\w"])${esc(t)}(?![\\w"])`, 'gi'), () => `"${token(t)}"`);
+    return out;
+  };
+  const one = (v) => v.replace(/zq([a-z])x/gi, (m, c) => { const inner = held[c.toLowerCase().charCodeAt(0) - 97]; return inner == null ? m : m === m.toUpperCase() && inner === inner.toLowerCase() ? inner.toUpperCase() : inner; });
+  const show = (v) => (typeof v === 'string' ? one(v) : Array.isArray(v) ? v.map(show) : v && typeof v === 'object' && Object.getPrototypeOf(v) === Object.prototype ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, show(x)])) : v);
+  return { hide, show, any: held.length > 0 || loose.length > 0 };
+}
+
 export function tidyWords(text) {
-  let w = String(text ?? '');
+  // quoted words are the client's own text: never "corrected"
+  const kept = []; let w = String(text ?? '').replace(QUOTED, (m) => `\u0001${kept.push(m) - 1}\u0001`);
   const fixed = [];
   if (/[\u0590-\u05ff]/.test(w)) { const before = w; for (const [re, to] of HEBREW) w = w.replace(re, to); w = w.replace(/[\u0590-\u05ff]+/g, ' ').replace(/\s+/g, ' ').trim(); if (w) fixed.push([before.trim(), w]); }
   w = w.replace(/\b[a-zA-Z]{3,}\b/g, (tok) => {
@@ -54,7 +78,7 @@ export function tidyWords(text) {
     if (hit && hit !== t) { fixed.push([tok, hit]); return hit; }
     return tok;
   });
-  return { words: w, fixed };
+  return { words: w.replace(/\u0001(\d+)\u0001/g, (m, i) => kept[+i]), fixed };
 }
 
 // ---------- parts a colour can be meant for ----------
@@ -391,6 +415,8 @@ export function flexWish({ brief, words: given, base, current = true, last = nul
       }
       if (part === 'case') {
         if (METAL_NAMES.test(c.name) || /^\s*-?\s*gold\b/.test(c.after)) continue;
+        // "a blue steel watch" is a steel watch with blue on it (the dial), not a blue-coated case: a named metal keeps the case that metal
+        if (!/\b(case|coat\w*|cerakote|pvd|lacquer\w*|paint\w*|anodi[sz]\w*)\b/.test(words) && /\b(steel|titanium|gold|bronze|platinum|silver|brass|carbon|ceramic)\b/.test(words)) continue;
         tint('caseTint', c.hex); patch.caseTintKind = /\banodi[sz]/.test(words) ? 'anodised' : /\bpvd\b/.test(words) ? 'pvd' : /\b(lacquer|paint)/.test(words) ? 'lacquer' : 'cerakote';
         if (/\bwatch\b/.test(c.after.split(/[,.;]/)[0]) && !/\bcase\b/.test(c.after.split(/[,.;]/)[0])) { patch.dialColor = c.hex; if (!['bracelet', 'milanese'].includes(base.strap)) patch.strapColor = c.hex; named.push(`the case, dial and strap are ${c.name}`); } else named.push(`the case is ${c.name}`);
       } else if (part === 'tips') { tint('handTipTint', c.hex); named.push(`the hand tips are ${c.name}`); }

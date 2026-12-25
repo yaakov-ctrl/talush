@@ -167,7 +167,9 @@ async function compose(brief, photos, history, signal, local = null) {
     const made = base && local ? local(base) : null; // Similar and Bolder ideas are worked out from the watch itself
     if (made) return { ...applyLocks(made, base, locks), local: true };
     const reply = applyLocks(sketch({ brief, current: base, imageCount: photos.length, locks, state }), base, locks);
-    return { ...reply, note: [why, photos.length && NO_PHOTO].filter(Boolean).join(' '), signin };
+    // said once per conversation, under the first answer, not under every bubble
+    const told = why === OFFLINE && (history ?? []).some((h) => h && h.who !== 'me' && h.role !== 'user');
+    return { ...reply, note: [!told && why, photos.length && NO_PHOTO].filter(Boolean).join(' '), signin };
   };
   if (!sample) {
     // The server has Claude, but only for people who are signed in.
@@ -1009,7 +1011,8 @@ function watchView(d) {
     const stage = zoomView(content, { state: stageZoom, label: face === 'back' ? 'Your watch, from the back' : face === 'side' ? 'Your watch, from its sides' : 'Your watch, from the front. Click a part to change it', key: 'studio', again: () => drawing(), onChange: placePanel, onPick: (t, at) => onPick(t, at) });
     box.append(stage);
     // the buckle is under the wrist: the Back and Side views carry it laid flat in a corner, so it is seen without 3D (buckleart.js)
-    if (face !== 'front') box.append(el('figure', { class: 'strap-flat strap-flat--inset', 'data-flat-for': face }, svg(renderStrapFlat(d))));
+    // it never lies over the watch: a small "Buckle" chip in the corner opens it, and it closes again on a second press
+    if (face !== 'front') box.append(el('details', { class: 'strap-chip', 'data-flat-for': face }, el('summary', {}, 'Buckle'), el('figure', { class: 'strap-flat strap-flat--inset' }, svg(renderStrapFlat(d)))));
     if (face === 'front' && editing) onPick = wireParts(box, content.querySelector('svg'), d);
     if (editing && face !== 'side') wireMarkDrag(box, content.querySelector('svg'), dragMark); // the client's own marks are dragged where they are wanted
     fullMark = keepFull(box, stage);

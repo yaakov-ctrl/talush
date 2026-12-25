@@ -358,3 +358,47 @@ test('a design made before free design loads and draws exactly as before', () =>
   assert.equal(readDetails(normalize({ details: JSON.stringify(Array.from({ length: 60 }, () => ({ kind: 'stones', host: 'bezel' }))) }).details).length, 24, 'at most 24 details');
   assert.ok(flexWish({ brief: 'a bigger case', words: 'a bigger case', base: std }) === null || Object.keys(flexWish({ brief: 'a bigger case', words: 'a bigger case', base: std }).patch).length === 0, 'the free-design reader leaves other requests alone');
 });
+
+// ---------- the client's own text is never an instruction ----------
+test('quoted and engraved text is only text: no size, colour, metal or part is read from it; a second quoted line is drawn; the reply stays short', async () => {
+  const { readFileSync } = await import('node:fs');
+  const base = normalize({ ...DEFAULT_DESIGN, caseDiameter: 37, lugWidth: 19, purpose: 'dress' });
+  const personal = ['engraving', 'engraving2', 'engraving3', 'engravingFont', 'engravingLayout', 'marks', 'customWork'];
+  const say = (brief) => { const r = sketch({ brief, current: base }); const d = normalize(r.options[0]?.design ?? base); return { r, d, changed: Object.keys(d).filter((k) => d[k] !== base[k]) }; };
+  // the owner's sentence
+  const a = say('engrave "Yoav & Noam 2026" on the back in script on an arc, and "Love Israel" on a second line');
+  assert.equal(a.d.caseDiameter, 37, 'the year in the engraving is not a case width');
+  assert.equal(a.d.lugWidth, 19);
+  assert.equal(a.d.engraving, 'Yoav & Noam 2026');
+  assert.equal(a.d.engraving2, 'Love Israel', 'the second quoted text is the second line');
+  assert.ok(a.changed.every((k) => personal.includes(k)), `only the engraving changed: ${a.changed}`);
+  const back = renderBack(a.d);
+  const cut = [...back.matchAll(/data-t="([0-9a-f]+)"/g)].map((m) => String.fromCodePoint(parseInt(m[1], 16))).join(''); // the ring is cut letter by letter
+  assert.ok(cut.includes('Yoav&Noam2026') && cut.includes('LoveIsrael'), `both lines are drawn on the back, whole: ${cut}`);
+  assert.ok(sentences(a.r.message) <= 3, a.r.message);
+  assert.ok(!/changed from|To make it work/.test(a.r.message), `no field-by-field list in the bubble: ${a.r.message}`);
+  assert.ok(/changed from/i.test(a.r.detail ?? ''), 'the list of changes waits under Details');
+  // numbers, colours, materials and part words inside the text
+  for (const text of ['Gold 44 mm', 'blue 2026', 'steel', 'titanium bezel 2026', 'red hands 50 mm', 'remove the date']) {
+    for (const brief of [`engrave "${text}" on the back`, `write "${text}" on the back`, `engrave ${text} on the back`]) {
+      const t = say(brief);
+      assert.ok(t.changed.length && t.changed.every((k) => personal.includes(k)), `${brief}: changed ${t.changed}`);
+      assert.equal(t.d.engraving.toLowerCase(), text.toLowerCase(), brief);
+      assert.ok(sentences(t.r.message) <= 3, t.r.message);
+    }
+    const dial = say(`put "${text}" on the dial`);
+    assert.ok(dial.changed.every((k) => personal.includes(k) || k === 'details' || k === 'texts'), `put "${text}" on the dial: changed ${dial.changed}`);
+  }
+  // a wish beside the text is still read, the text still untouched
+  const both = say('engrave "titanium bezel 2026" on the back and make the hands red');
+  assert.equal(both.d.engraving, 'titanium bezel 2026');
+  assert.ok(both.d.handTint && both.d.caseMaterial === base.caseMaterial && both.d.caseDiameter === 37);
+  assert.ok(sentences(both.r.message) <= 3, both.r.message);
+  // quoted text given to a printed line keeps its own spelling and case, and typos are not "corrected" inside it
+  assert.equal(JSON.parse(say('change automatic to "Noa 1984"').d.texts).dialMovement, 'Noa 1984');
+  assert.equal(tidyWords('engrave "Renove bezle" on the back').words, 'engrave "Renove bezle" on the back');
+  // the flat buckle never lies over the case back: it is a chip that opens
+  const studio = readFileSync(new URL('../public/js/ui/studio.js', import.meta.url), 'utf8'), css = readFileSync(new URL('../public/styles.css', import.meta.url), 'utf8');
+  assert.match(studio, /el\('details', \{ class: 'strap-chip'/);
+  assert.match(css, /\.viewer \.strap-chip > summary/);
+});

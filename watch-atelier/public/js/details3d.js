@@ -85,6 +85,16 @@ export function addDetails(o) {
     skin.position.z = o.zDial + 0.028; skin.renderOrder = 2; skin.userData.detail = 'dial';
     root.add(skin);
   }
+  // where the top of the bezel really is under a stone: one ray from above, through the glass, onto the first solid surface (a domed or stepped bezel is not at one nominal height)
+  const topAt = (px, py, fallback) => {
+    try {
+      root.updateMatrixWorld(true);
+      const local = new THREE.Vector3(px, py, o.zBezel + 30), ray = new THREE.Raycaster(root.localToWorld(local.clone()), root.localToWorld(new THREE.Vector3(px, py, o.zBezel - 30)).sub(root.localToWorld(local.clone())).normalize(), 0, 200);
+      const hit = ray.intersectObjects(root.children, true).find((h) => !h.object.userData.detail && ![].concat(h.object.material).some((m) => m?.transparent || m?.transmission > 0));
+      const z = hit ? root.worldToLocal(hit.point.clone()).z : NaN;
+      return Number.isFinite(z) && Math.abs(z - fallback) < 3 ? z : fallback;
+    } catch { return fallback; }
+  };
   // ----- painted on the bezel (colour sections, figures) and labelled elements anywhere on the front: a clear skin level with the top of the bezel -----
   // ----- and what the back carries (a figure, a word, a labelled element): a clear skin just under the back, read from behind -----
   const skinOf = (items, R, z, back, tag) => {
@@ -99,10 +109,11 @@ export function addDetails(o) {
     root.add(skin);
   };
   const onTop = list.filter((p) => p.items?.length && ((p.host === 'bezel' && ['sector', 'figure', 'text'].includes(p.kind)) || (p.kind === 'custom' && !['dial', 'markers', 'back', 'rotor', 'movement'].includes(p.host))));
-  if (onTop.length || list.some((p) => p.host === 'bezel' && p.kind === 'sector')) skinOf(list.filter((p) => onTop.includes(p) || (p.host === 'bezel' && p.kind === 'sector')), Math.max(o.A, o.B, ...onTop.flatMap((p) => p.items.map((it) => Math.hypot(it.x, it.y)))) + 3, o.zBezel + 0.03, false, 'top');
+  if (onTop.length || list.some((p) => p.host === 'bezel' && p.kind === 'sector')) skinOf(list.filter((p) => onTop.includes(p) || (p.host === 'bezel' && p.kind === 'sector')), Math.max(o.A, o.B, ...onTop.flatMap((p) => p.items.map((it) => Math.hypot(it.x, it.y)))) + 3, Math.max(o.zBezel, ...[0.15, 0.5, 0.85].map((t) => { const r = (o.a + 0.32 + (Math.min(o.a + (x.bezelWidth ?? 0), o.A - 0.4) - o.a - 0.32) * t) * Math.SQRT1_2; return topAt(r, r, o.zBezel); })) + 0.04, false, 'top'); // just over the highest point of the bezel's own profile
   const onBack = list.filter((p) => ['back', 'rotor', 'movement'].includes(p.host) && ['figure', 'text', 'custom'].includes(p.kind) && p.items?.length);
   if (onBack.length && o.zBack != null) skinOf(onBack, Math.max(o.A, o.B), o.zBack - 0.06, true, 'back');
   // ----- set into the watch: one small body per stone or inlay -----
+  const bezelZ = new Map();
   const dummy = new THREE.Object3D();
   for (const p of list) {
     if (!['stones', 'inlay'].includes(p.kind) || !p.items.length || p.host === 'strap') continue;
@@ -112,7 +123,7 @@ export function addDetails(o) {
     for (const it of p.items) { if (!byColour.has(it.colour)) byColour.set(it.colour, []); byColour.get(it.colour).push(it); }
     for (const [colour, items] of byColour) {
       const mat = keep(stone && !info.opaque
-        ? new THREE.MeshPhysicalMaterial({ color: colour, metalness: 0, roughness: 0.03, clearcoat: 1, clearcoatRoughness: 0, envMapIntensity: 2.6, flatShading: true, emissive: colour, emissiveIntensity: 0.12, ior: 2.4, reflectivity: 1 })
+        ? new THREE.MeshPhysicalMaterial({ color: colour, metalness: 0, roughness: 0.1, clearcoat: 0.6, clearcoatRoughness: 0.05, envMapIntensity: 1.3, flatShading: true, emissive: colour, emissiveIntensity: 0.42, ior: 2.4, reflectivity: 0.8 }) // a stone reads by its own colour first, its sparkle second
         : new THREE.MeshPhysicalMaterial({ color: colour, metalness: info.metal ? 1 : 0, roughness: info.metal ? 0.15 : 0.6 - (info.gloss ?? 0.4) * 0.7, clearcoat: info.metal ? 0 : 0.8, ...(info.pearl && { iridescence: 1, iridescenceIOR: 1.5 }) }));
       const inst = new THREE.InstancedMesh(geo, mat, items.length);
       items.forEach((it, i) => {
@@ -124,7 +135,8 @@ export function addDetails(o) {
           dummy.up.set(0, 0, 1); dummy.lookAt(dummy.position.x + nx, dummy.position.y + ny, dummy.position.z);
           dummy.scale.set(it.w, stone ? it.w : p.tall, stone ? it.w : 1);
         } else if (p.host === 'bezel') {
-          dummy.position.set(it.x, -it.y, o.zBezel - 0.03 + (stone ? 0.0 : -0.04));
+          if (!bezelZ.has(p.index)) bezelZ.set(p.index, topAt(p.items[0].x, -p.items[0].y, o.zBezel));
+          dummy.position.set(it.x, -it.y, bezelZ.get(p.index) + (stone ? it.w * 0.12 : -0.02));
           dummy.rotation.z = -rad(it.rot);
           dummy.scale.set(it.w, stone ? (p.cut === 'baguette' ? Math.max(it.h, it.w) : it.w) : it.h, stone ? it.w : 1);
           if (!stone && !['dot', 'stud', 'square', 'diamond'].includes(p.shape)) dummy.rotation.z += Math.PI; // teeth point to the dial
@@ -155,7 +167,7 @@ export function strapDetails({ x, root, bag, sweep, point, length, base }) {
       // n stripes as nested bands: the widest in the stripe's colour, the gap in the strap's own colour over it, and so on inward
       const w = p.sizeMm, gap = w * 0.7, paint = keep(new THREE.MeshPhysicalMaterial({ color: p.colour, roughness: 0.6, metalness: 0, side: THREE.DoubleSide })); paint.userData.detail = p.index; // the strap is merged by material later, so the tag rides on the material
       let k = 0;
-      for (let width = p.n * w + (p.n - 1) * gap; width > 0.05; k++) { root.add(new THREE.Mesh(keep(sweep(width, 0.03 + k * 0.03)), k % 2 ? base : paint)); width -= k % 2 ? 2 * gap : 2 * w; if (p.n % 2 === 0 && width <= gap + 0.01 && k % 2 === 0) { root.add(new THREE.Mesh(keep(sweep(gap, 0.03 + (k + 1) * 0.03)), base)); break; } }
+      for (let width = p.n * w + (p.n - 1) * gap; width > 0.05; k++) { root.add(new THREE.Mesh(keep(sweep(width, 0.08 + k * 0.04)), k % 2 ? base : paint)); width -= k % 2 ? 2 * gap : 2 * w; if (p.n % 2 === 0 && width <= gap + 0.01 && k % 2 === 0) { root.add(new THREE.Mesh(keep(sweep(gap, 0.08 + (k + 1) * 0.04)), base)); break; } }
     } else if (p.kind === 'stones' || p.kind === 'inlay') {
       const half = p.items.filter((it) => it.y > 0), geo = keep(new THREE.SphereGeometry(0.5, 14, 10));
       half.forEach((it, i) => {

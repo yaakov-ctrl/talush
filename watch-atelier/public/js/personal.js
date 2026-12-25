@@ -922,13 +922,16 @@ export function readPersonal(brief, design, x, { about = null } = {}) {
   }
 
   const frontTalk = /\b(front|face|dial|glass|plate|plaque|middle|centre|center)\b/.test(words);
-  const asks = box || /\b(engrav|inscri|monogram|initials?|dedicat|personali[sz]e|emboss|stamp|carv|etch)\w*|\b(put|add|place|write|print|apply)\b[^.]{0,40}\b(letters?|word|name|text|date|symbol|sign|mark|star|heart|anchor|cross|crescent|hamsa|infinity)\b/.test(words) || (Boolean(text) && frontTalk && /\b(put|add|place|print|apply|want|like)\b/.test(words));
+  const asks = box || /\b(engrav|inscri|monogram|initials?|dedicat|personali[sz]e|emboss|stamp|carv|etch)\w*|\b(put|add|place|write|print|apply)\b[^.]{0,40}\b(letters?|word|name|text|date|symbol|sign|mark|star|heart|anchor|cross|crescent|hamsa|infinity)\b/.test(words) || (Boolean(text) && frontTalk && /\b(put|add|place|print|apply|want|like)\b/.test(words)) || (Boolean(quoted(raw)) && place === 'back' && /\b(write|put|add|place|print|cut|want|like)\b/.test(words)); // 'write "blue steel" on the back' is words for the back
   if (!asks) return null;
 
   // words for the back: a dedication, a date, a sentence
   const long = text && (count(text) > TEXT_LIMITS.mark || (place === 'back' && (count(text) > 3 || /[ ,]/.test(text))));
   if (text && (long || (place === 'back' && !symbol && count(text) > 2) || (!place && /\b(dedicat|inscri)/.test(words)))) {
     let lines = text.split(/\s*[/|]\s*/).slice(0, 3);
+    // several quoted texts in one sentence are several lines: "Yoav & Noam 2026" ... and "Love Israel" on a second line
+    const each = [...raw.matchAll(/["\u201c]([^"\u201c\u201d]{1,60})["\u201d]/g)].map((m) => cleanText(m[1], 60)).filter(Boolean);
+    if (each.length > 1 && each[0] === text) lines = each.slice(0, 3);
     // "add ... under it", "a second line": the words already there stay, and these follow them
     const had = [design.engraving, design.engraving2, design.engraving3].filter(Boolean);
     if (had.length && had.length < 3 && /\b(add|also|too|as well|second line|third line|another line|under (it|that|them)|below (it|that|them)|next line)\b/.test(words)) lines = [...had, ...lines].slice(0, 3);

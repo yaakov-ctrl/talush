@@ -3283,7 +3283,7 @@ function buildStrap({ d, root, kit, bag, lw, B, lug, zStrap, bars, extra: reach 
     const wrapped_ = (s) => { const q = sec(Math.max(0, s)); if (s < 0) { const k = Math.sqrt(Math.max(0.04, 1 - (s / -1.9) ** 2)); q.t *= k; q.pad *= k; } return q; };
     mesh(root, sweepStrap(path, leather ? -1.9 : 0, length, wrapped_, { ...extra, steps: 200 }), mat);
     if (free) strapDetails({ x: free, root, bag, length, base: mat, point: (s, across, lift) => { const q = sec(s); return onStrap(path, s, across, q.t / 2 + (q.pad ?? 0) + lift).p; }, // free design: stripes and studs follow the strap's own curve
-      sweep: (width, lift) => sweepStrap(path, 1.2, length - (tip ? 12 : 1.5), (s) => { const q = sec(s); return { ...q, w: Math.min(width, q.w * 0.94), t: q.t + 2 * lift, pad: (q.pad ?? 0) * Math.min(1, width / q.w) + 0 }; }, { steps: 120 }) });
+      sweep: (width, lift) => sweepStrap(path, 1.2, length - (tip ? 12 : 1.5), (s) => { const q = sec(s); return { ...q, w: Math.min(width, q.w * 0.94), t: q.t + 2 * lift, pad: (q.pad ?? 0) + 0.06 }; }, { steps: 120 }) });
     if (edgeMat) {
       for (const s of [1, -1]) {
         const curve = [];
