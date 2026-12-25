@@ -29,7 +29,7 @@ const SUBJECTS = {
  * @param {{db:object, save:() => Promise<void>, dataDir:string, payments:object, limiter:Function, limits:object,
  *   ownerEmail?:string, ownerPassword?:string, hashPassword:Function, publicUrl?:string, syncVerified:() => Promise<void>}} deps
  */
-export function createOrders({ db, save, dataDir, payments, limiter, limits, ownerEmail = '', ownerPassword = '', hashPassword, publicUrl = '', syncVerified }) {
+export function createOrders({ db, save, dataDir, payments, limiter, limits, ownerEmail = '', ownerPassword = '', hashPassword, publicUrl = '', syncVerified, mailer = null }) {
   const owner = String(ownerEmail ?? '').trim().toLowerCase();
   const messageLimit = limiter(limits.messages);
   const uploadLimit = limiter(limits.uploads);
@@ -56,7 +56,11 @@ export function createOrders({ db, save, dataDir, payments, limiter, limits, own
     const events = Array.isArray(db.audit) ? db.audit.splice(0) : [];
     if (!events.length) return;
     await append(AUDIT_FILE, events);
-    await append(MAIL_FILE, events.flatMap(intendedMail)); // EMAIL STUB: replace this line with a real mail provider
+    const mails = events.flatMap(intendedMail);
+    // Sent when a mail provider is configured; written down either way.
+    const site = publicUrl.replace(/\/+$/, '');
+    if (mailer?.live) for (const mail of mails) mail.sent = await mailer.send({ to: mail.to, subject: mail.subject, text: `${mail.subject}.${site ? `\n\nSee it on Trait: ${site}/` : ''}` });
+    await append(MAIL_FILE, mails);
   }
 
   /** Tell the payment provider about releases and refunds the ledger has made. A failure is logged and tried again later. */

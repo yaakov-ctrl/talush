@@ -10,6 +10,7 @@ import { createGoogleVerifier } from './server/google.js';
 import { createVisualiser, designKey, angleOf } from './server/imagegen.js';
 import { demoPayments, paymentsFromEnv } from './server/payments.js';
 import { createOrders } from './server/orders.js';
+import { createMailer, mailerFromEnv } from './server/mail.js';
 
 const { MarketError } = market;
 const root = dirname(fileURLToPath(import.meta.url));
@@ -163,7 +164,7 @@ function checkSameOrigin(req) {
 export async function createApp({
   dataFile = join(root, 'data', 'db.json'), uploadDir, designer = null, visualiser = null, limits = {},
   openMakers = false, trustProxy = 0, allowedHosts = [], googleClientId = '', fetchJwks,
-  payments = demoPayments(), feePercent = market.RULES.feePercent, payoutHoldDays = market.RULES.payoutHoldDays, ownerEmail = '', ownerPassword = '', publicUrl = '', galleryAuto = false,
+  payments = demoPayments(), feePercent = market.RULES.feePercent, payoutHoldDays = market.RULES.payoutHoldDays, ownerEmail = '', ownerPassword = '', publicUrl = '', galleryAuto = false, mailer = createMailer(),
 } = {}) {
   const clientId = String(googleClientId ?? '').trim() || null;
   const verifyGoogle = clientId && createGoogleVerifier({ clientId, fetchJwks });
@@ -224,7 +225,7 @@ export async function createApp({
   };
   const imageLimit = limiter(max.design);
   const picturing = new Map(); // owner and design hash -> the request in flight, so a double click pays once
-  const orders = createOrders({ db, save, dataDir: dirname(dataFile), payments, limiter, limits: max, ownerEmail, ownerPassword, hashPassword, publicUrl, syncVerified });
+  const orders = createOrders({ db, save, dataDir: dirname(dataFile), payments, limiter, limits: max, ownerEmail, ownerPassword, hashPassword, publicUrl, syncVerified, mailer });
 
   const clientIp = (req) => (trustProxy > 0
     && String(req.headers['x-forwarded-for'] ?? '').split(',').map((v) => v.trim()).filter(Boolean).at(-trustProxy))
@@ -411,6 +412,7 @@ export async function createApp({
       db.resets = [...db.resets.filter((r) => r.userId !== user.id && r.expires > now), { hash: sha(token), userId: user.id, expires: now + RESET_MS }]; // one live link per account
       await save();
       const mail = { at: new Date(now).toISOString(), sent: false, to: email, subject: 'Choose a new Trait password', link: `${siteOrigin(req)}/?reset=${token}#reset`, expires: new Date(now + RESET_MS).toISOString() };
+      mail.sent = await mailer.send({ to: email, subject: mail.subject, text: `Someone asked to choose a new password for your Trait account.\n\nOpen this link within one hour to choose it:\n${mail.link}\n\nIf this was not you, ignore this message: your password stays as it is.` });
       await mkdir(dirname(dataFile), { recursive: true });
       await appendFile(join(dirname(dataFile), 'mail.log'), `${JSON.stringify(mail)}\n`, { mode: 0o600 }); // EMAIL STUB: replace this line with a real mail provider
     }
@@ -627,7 +629,7 @@ export async function createApp({
     let match;
 
     if (path === '/api/health' && m === 'GET') {
-      return send(200, { ai: Boolean(designer), ...((orders.ownerState() !== 'no-email' || query?.has('owner')) && { owner: orders.ownerState() }), ...(aiIssue && { aiIssue }), ...(visualiser && { visualise: true }), ...(clientId && { google: clientId }) });
+      return send(200, { ai: Boolean(designer), ...((orders.ownerState() !== 'no-email' || query?.has('owner')) && { owner: orders.ownerState() }), ...(aiIssue && { aiIssue }), ...(visualiser && { visualise: true }), ...(mailer.live && { mail: true }), ...(mailer.issue() && { mailIssue: mailer.issue() }), ...(clientId && { google: clientId }) });
     }
     if (path === '/api/google/nonce' && m === 'GET' && clientId) {
       nonceLimit(clientIp(req));
@@ -780,10 +782,11 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   if (hold !== undefined && hold !== '' && !(/^\d+(\.\d+)?$/.test(hold) && Number(hold) <= 30)) throw new Error('PAYOUT_HOLD_DAYS must be a number from 0 to 30');
   const fee = process.env.PLATFORM_FEE_PERCENT;
   if (fee !== undefined && fee !== '' && !(/^\d+(\.\d+)?$/.test(fee) && Number(fee) <= 50)) throw new Error('PLATFORM_FEE_PERCENT must be a number from 0 to 50');
-  console.log(`Payments: ${paying.note}. E-mail notifications: off (intended mail is written to mail.log in the data folder).`);
+  const mailer = mailerFromEnv();
+  console.log(`Payments: ${paying.note}. E-mail: ${mailer.live ? 'on' : 'off (intended mail is written to mail.log in the data folder; set RESEND_API_KEY and MAIL_FROM to send it)'}.`);
   const options = {
     payments: paying.provider, ...(fee && { feePercent: Number(fee) }), ...(hold && { payoutHoldDays: Number(hold) }), galleryAuto: process.env.GALLERY_AUTO_APPROVE === '1', ownerEmail: process.env.OWNER_EMAIL, ownerPassword: process.env.OWNER_PASSWORD, publicUrl: process.env.PUBLIC_URL,
-    designer, visualiser, dataFile, limits, googleClientId: process.env.GOOGLE_CLIENT_ID, openMakers: process.env.OPEN_MAKERS === '1',
+    designer, visualiser, mailer, dataFile, limits, googleClientId: process.env.GOOGLE_CLIENT_ID, openMakers: process.env.OPEN_MAKERS === '1',
     trustProxy: Number(process.env.TRUST_PROXY) || 0, allowedHosts: [process.env.ALLOWED_HOSTS, process.env.RENDER_EXTERNAL_HOSTNAME].filter(Boolean).join(',').split(','),
   };
   (await createApp(options)).listen(port, host, () => console.log(`http://${host}:${port}  (AI: ${designer ? 'on' : 'off'}, photo view: ${visualiser ? visualiser.model : 'off'})`));
