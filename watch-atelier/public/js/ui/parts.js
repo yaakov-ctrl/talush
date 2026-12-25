@@ -431,7 +431,7 @@ export function partPanel(ctx) {
     const suits = (id) => { const c = CALIBERS[id]; return (d.dateWindow && !c.datePos ? 50 : 0) + (slim ? c.height * 10 : Math.round(mid(c) / 50) * 5 - c.jewels / 10); };
     /** The ids, best first: the engine accepts it, it keeps what the watch has, it moves the least, it suits the case. */
     const ranked = (ids, keep = {}) => {
-      const far = (id) => { const c = CALIBERS[id], t = tryOn(id); return (t.refused ? 1e6 : 0) + (keep.type && c.type !== now.type ? 2000 : 0) + (keep.origin && c.origin !== now.origin ? 1000 : 0) + (keep.extra && extraOf(c) !== extraOf(now) ? 1500 : 0) + t.moved.length * 100 + suits(id); };
+      const far = (id) => { const c = CALIBERS[id], t = tryOn(id); return (t.refused ? 1e6 : 0) + (keep.type && c.type !== now.type ? 2000 : 0) + (keep.origin && c.origin !== now.origin ? 1000 : 0) + (keep.extra && extraOf(c) !== extraOf(now) ? 1500 : 0) + t.moved.length * 1200 + suits(id); };
       return [...ids].sort((a, b) => far(a) - far(b));
     };
     const price = (id) => deltaText(deltaOf(before, estimate(tryOn(id).design), ctx.currency ?? 'USD'));
