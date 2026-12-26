@@ -361,7 +361,7 @@ export function deriveDetails(d, x) {
       // the side wall: seen from above as the inlays' upper ends on the shoulder; seen whole in the side view and the model
       const wall = x.wall, depth = m.kind === 'stones' ? 0.6 : 0.35;
       const tall = Math.max(1.2, x.thickness - x.stack.find((s) => s.key === 'crystal').mm - 2.2);
-      const size = clamp(want || (m.kind === 'stones' ? 1.5 : 1.8), m.kind === 'stones' ? MIN_STONE : MIN_INLAY, 6);
+      const size = clamp(want || (m.kind === 'stones' ? 2 : 1.8), m.kind === 'stones' ? MIN_STONE : MIN_INLAY, 6); // gems.js: a stone on the case side is large enough to read as a stone
       p.sizeMm = r1(size); p.wall = wall; p.seat = r1(m.kind === 'stones' ? size * depth : depth); p.tall = r1(Math.min(tall, m.kind === 'stones' ? size : size * 1.5));
       const underLug = (px, py) => Math.abs(px) < lw + 3.0 && Math.abs(py) > B * 0.5;
       const cr = crown ? at(A, crown.at) : null;
@@ -372,7 +372,7 @@ export function deriveDetails(d, x) {
       p.clearOfWords = words.length > 0;
       ring(tracer(d.caseShape, A - 0.62, B - 0.62), size, Math.min(1.1, size * 1.3), { skip: (px, py) => underLug(px, py) || nearCrown(px, py) || underWords(px, py), pitchK: m.kind === 'stones' ? 1.15 : m.shape === 'teeth' || m.shape === 'triangle' || m.shape === 'scallop' ? 1.2 : 1.8, turnIn: false });
     } else if (run && m.host === 'lugs') {
-      const size = clamp(want || 1.4, m.kind === 'stones' ? MIN_STONE : MIN_INLAY, 2.6);
+      const size = clamp(want || (m.kind === 'stones' ? 1.8 : 1.4), m.kind === 'stones' ? MIN_STONE : MIN_INLAY, 2.6);
       p.sizeMm = r1(size);
       const per = m.count ? clamp(Math.round(m.count / 4), 1, 5) : Math.max(1, Math.min(3, Math.floor((lug - B * 0.78) / (size * 1.25))));
       let k = 0;
@@ -686,7 +686,10 @@ export function detailLayers(d, x, ctx) {
       const st = p.stone ?? stoneOf(p.material);
       // gems.js: each stone drawn facet by facet in its setting. Few stones are each their own; a long run of brilliants shares a handful of drawings.
       const hostMetal = ctx.metal ?? { base: seat }, shared = p.items.length > 36 && !CUTS[p.cut]?.step, aspect = CUTS[p.cut]?.aspect ?? 1, packed = p.host === 'bezel' || p.host === 'dial' || p.host === 'flank';
-      for (const it of p.items) {
+      // gems.js: seen from above, a stone on the case side shows on the shoulder of the case: drawn wholly inside the metal, never hanging over its edge
+      const inward = (it) => { if (p.host !== 'flank') return [it.x, it.y]; const k = Math.max(0, it.w * 0.62 + 0.3 - 0.62), r = (it.rot * Math.PI) / 180; return [f(it.x - Math.sin(r) * k), f(it.y + Math.cos(r) * k)]; };
+      for (const it0 of p.items) {
+        const [ix, iy] = inward(it0), it = ix === it0.x && iy === it0.y ? it0 : { ...it0, x: ix, y: iy };
         const stone = it.stone ? opticsOf(it.stone, it.colour) : opticsOf(p.material, it.colour), seed = seedOf(`${p.index}:${it.i}:${it.colour}`);
         const long = p.cut === 'baguette' && p.host !== 'markers' ? Math.max(it.h, it.w) : 0; // a baguette on a ring fills the band it sits in
         const w = aspect > 1.2 && !long ? it.w / Math.sqrt(aspect) : it.w; // a long stone of "2 mm" has the face of a 2 mm round one

@@ -21,6 +21,10 @@ import { addDetails, paintArt, artReady, whenArt, strapDetails, detailHours } fr
 import { drawnView, openTones, textOf } from './details.js'; // free design: any colour on any part
 import { inlineUserText } from './personalart.js';
 import { lightStudio, TONE, LAMPS, PHOTO_VIEWS, finishStill, GLOW as STUDIO_GLOW } from './studio3d.js'; // studio light: the hooks are marked "studio light" below
+import { buildStrapClosure, buildBandClosure } from './clasps3d.js'; // buckles and clasps as they are made
+import { crystalGlass, crystalEdge } from './crystal3d.js'; // the glass: coatings and the edge of each shape
+import { strapSurface, dialSurface, dialGround, mixColour } from './colour3d.js'; // strap and dial colours as on the Front
+import { buildBackMovement } from './movement3d.js'; // the movement behind a glass back, per calibre (movementspec.js is shared with the flat Back drawing)
 
 const { Vector2, Vector3, Color } = THREE;
 const TAU = Math.PI * 2;
@@ -962,7 +966,7 @@ function materialKit(d, bag) {
     if (finish === 'brushed' || finish === 'brushed-round') {
       const tex = brushCanvas(finish === 'brushed' ? 'v' : 'h');
       m = physical({ color: hex, metalness: 1, roughness: 0.42, roughnessMap: texture(bag, tex, { repeat: 1.2 }), anisotropy: 0.55, anisotropyRotation: finish === 'brushed' ? 0 : Math.PI / 2, ...opts });
-    } else if (finish === 'bead') m = physical({ color: hex, metalness: 1, roughness: 0.55, normalMap: texture(bag, speckNormal(), { repeat: 3 }), normalScale: new Vector2(0.45, 0.45), ...opts });
+    } else if (finish === 'bead') m = physical({ color: mixHex(hex, '#000000', 0.38), metalness: 1, roughness: 0.66, envMapIntensity: 0.8, normalMap: texture(bag, speckNormal(), { repeat: 5 }), normalScale: new Vector2(0.6, 0.6), ...opts }); // (blasted metal is a matt mid-grey that swallows the lamps: at the metal's own lightness it read as chalk)
     else if (finish === 'satin') m = physical({ color: hex, metalness: 1, roughness: 0.24, ...opts });
     else m = physical({ color: hex, metalness: 1, roughness: 0.06, ...opts });
     if (id) made.set(id, m);
@@ -985,7 +989,7 @@ function materialKit(d, bag) {
     return metal(color, finish);
   };
   const [top, side, bevel] = {
-    polished: ['polished', 'polished', 'polished'], mixed: ['brushed', 'polished', 'polished'],
+    polished: ['polished', 'polished', 'polished'], mixed: ['brushed', 'brushed-round', 'polished'], // mixed: brushed faces and flanks, the chamfers and the bezel left bright
     brushed: ['brushed', 'brushed-round', 'satin'], beadblast: ['bead', 'bead', 'bead'],
   }[d.caseFinish];
   return {
@@ -1347,6 +1351,9 @@ function backMovement(kit, bag, { R, depth, gilt, auto, vph, engraved, rotorTint
   return g;
 }
 
+/** The tools of this file that movement3d.js builds with, so its surfaces are the watch's own. */
+const movementTools = () => ({ THREE, mesh, slab, lathe, moving, texture, normalsFrom, canvas, cached, noise, gearShape, mixHex, engrave, jeweller, wheelMaker, balanceAssembly, palletFork, perlageCanvas, brushCanvas, speckNormal, SANS });
+
 /**
  * The openworked movement seen from the front: the dial of a skeleton watch. Radius R is the
  * opening, faces descend from z = 0: scrollwork or bridges, then wheels, then the main plate.
@@ -1461,7 +1468,7 @@ function skeletonMovement(kit, bag, { R, d, vph, engraved, closed, seed = 11 }) 
 /** How strongly the dial's height sheet is read when only an engraved artwork needs one: a relief stands higher than a cut is deep. */
 const p3dArtStrength = (list) => (list.some((p) => p.kind === 'art' && p.technique === 'relief') ? 3.4 : list.some((p) => p.kind === 'art' && p.ink) ? 2.6 : 1.6);
 
-const dialBaseColor = (d) => (d.dialFinish === 'mop' ? mixHex(d.dialColor, '#f6f3f0', 0.42)
+const dialBaseColor = (d) => dialGround(d) ?? (d.dialFinish === 'mop' ? mixHex(d.dialColor, '#f6f3f0', 0.42)
   : d.lume !== 'none' && d.lumeDial === 'full' && d.dialFinish !== 'skeleton' ? glowOf(d.lume)[0]
   : d.dialFinish === 'meteorite' ? mixHex(d.dialColor, '#a7a9ad', 0.55)
     : d.dialFinish === 'stone' ? { onyx: '#08080a', lapis: '#14307e', malachite: '#0f6b48' }[d.dialArt] ?? d.dialColor
@@ -2372,7 +2379,7 @@ function buildWatch(design, { texSize = 2048, motion = true } = {}) {
   if (!roundInSquare) mesh(root, loft(shape, A, B, [[Math.max(0.7, rimIn + 0.05), zCase + 0.02], [Math.max(0.75, rimIn + 0.1), zCase - 0.3]], { planar: false }), kit.dark);
 
   /* lugs */
-  const tipOut = lw + clamp(A * 0.13, 2.0, 2.9);
+  const tipOut = lw + clamp(A * 0.15, 2.4, 3.3); // (a lug is a solid horn, near 3 mm wide)
   const caseOutline = outline(shape, A, B);
   const caseXAt = (y) => {
     let best = 0;
@@ -2395,7 +2402,7 @@ function buildWatch(design, { texSize = 2048, motion = true } = {}) {
   // on a shaped watch the bezel fills the case, so the lugs begin where it ends
   const yStart = shaped ? bB - 0.6 : shape === 'round' ? (G.slender ? Math.max(A * 0.5, Math.min(A * 0.97, Math.sqrt(Math.max(A * A - (tipOut + 1.4) ** 2, 0)))) : A * 0.5) : B * 0.55; // slender where a crown or pusher stands beside the lug
   const lugTop = (t) => lerp(zCase - 0.28, zTipTop, Math.max(0, (t - 0.18) / 0.82) ** 1.9);
-  const lugH = (t) => lerp(Math.min(4.6, (zCase - zLow) * 0.8), 2.0, smooth(t));
+  const lugH = (t) => lerp(Math.min(4.8, (zCase - zLow) * 0.85), 2.8, smooth(t));
   const lugStations = (side, up, end) => {
     const N = 28, st = [], teardrop = d.lugStyle === 'teardrop', integrated = d.lugStyle === 'integrated';
     for (let i = 0; i <= N; i++) {
@@ -2416,7 +2423,7 @@ function buildWatch(design, { texSize = 2048, motion = true } = {}) {
       const leaves = Math.sqrt(Math.max(B * B * 0.94 - (lw + 1.4) ** 2, 0)); // about where the lug comes out of the case
       const root = integrated ? 0 : 1 - smooth(clamp((y - leaves + 1.2) / 5.5, 0, 1));
       zt -= root * 0.35; h += root * 2.4; xo += 4 * root * (1 - root) * 0.35; // its walls run down into the case and its foot spreads
-      const ch = lerp(Math.min(teardrop ? 1.2 : 0.75, (xo - xi) * 0.34, h * 0.3), Math.min(1.7, (xo - xi) * 0.5, h * 0.4), root), ci = 0.18;
+      const ch = lerp(Math.min(teardrop ? 1.2 : 0.95, (xo - xi) * 0.36, h * 0.32), Math.min(1.7, (xo - xi) * 0.5, h * 0.4), root), ci = 0.18;
       // cross section, clockwise from the inner top corner
       const sec = [[xi, zt - ci], [xi + ci, zt], [xo - ch, zt], [xo, zt - ch], [xo, zt - h + 0.35], [xo - 0.35, zt - h], [xi + ci, zt - h], [xi, zt - h + ci]];
       st.push(sec.map(([px, pz]) => [px * side, y * up, pz]));
@@ -2548,14 +2555,18 @@ function buildWatch(design, { texSize = 2048, motion = true } = {}) {
     mesh(root, new THREE.ShapeGeometry(flat, 64), kit.top, { position: [0, 0, zBack] });
     mesh(root, lathe([[window_ + 0.5, zBack], [window_ + 0.15, zBack - 0.12], [window_, zBack + 0.2], [window_, zBack + 0.8]], 128), kit.polished);
     if (mech && !skeleton) {
-      const back = backMovement(kit, bag, { R: Math.min(mR, br - 1), depth: Math.min(2.2, c.height * 0.5), gilt, auto: c.type === 'automatic', vph: c.vph, engraved: carveOn.movement ? engraved : null, rotorTint: d.rotorTint, decor: d.movementDecor });
+      const back = buildBackMovement(movementTools(), { kit, bag, c, key: d.caliber, R: Math.min(mR, br - 1), depth: Math.min(2.2, c.height * 0.5), engraved: carveOn.movement ? engraved : null, rotorTint: d.rotorTint, decor: d.movementDecor, texSize }); // movement3d.js
       back.rotation.y = Math.PI;
       back.position.z = zBack + 1.75;
       back.userData.moving = true;
       root.add(back); if (motion) tickers.push(back.userData.tick);
       back.traverse((o) => { o.userData.part = 'movement'; }); // picking: seen through the glass back
     } else if (!mech) {
-      mesh(root, new THREE.CircleGeometry(mR, 64).rotateY(Math.PI), kit.metal('#b9bcc4', 'brushed'), { position: [0, 0, zBack + 1.2] });
+      // a battery movement: holder, cell, coil and circuit (movement3d.js)
+      const back = buildBackMovement(movementTools(), { kit, bag, c, key: d.caliber, R: Math.min(mR, br - 1), depth: 1.0, decor: 'plain', texSize });
+      back.rotation.y = Math.PI; back.position.z = zBack + 1.75; back.userData.moving = true;
+      root.add(back);
+      back.traverse((o) => { o.userData.part = 'movement'; });
     }
     const glass = kit.physical({ color: '#000000', roughness: 0.02, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, envMapIntensity: 0.45, side: THREE.FrontSide });
     mesh(root, new THREE.CircleGeometry(window_, 96).rotateY(Math.PI), glass, { cast: false, receive: false, position: [0, 0, zBack + 0.05] });
@@ -2610,17 +2621,7 @@ function buildWatch(design, { texSize = 2048, motion = true } = {}) {
     if (oh) dialOutline.holes.push(circlePath(oh.x, oh.y, oh.r));
     if (date) { const h = new THREE.Path(); h.moveTo(date.x - date.w / 2, date.y - date.h / 2); h.lineTo(date.x - date.w / 2, date.y + date.h / 2); h.lineTo(date.x + date.w / 2, date.y + date.h / 2); h.lineTo(date.x + date.w / 2, date.y - date.h / 2); h.closePath(); dialOutline.holes.push(h); }
     const tx = dialTextures(info, bag, texSize);
-    const finish = {
-      matte: { metalness: 0.05, roughness: 0.68, envMapIntensity: 0.8 },
-      sunburst: { metalness: 0.72, roughness: 0.34, envMapIntensity: 1.15 },
-      guilloche: { metalness: 0.6, roughness: 0.3 },
-      enamel: { metalness: 0, roughness: 0.34, clearcoat: 1, clearcoatRoughness: 0.03, envMapIntensity: 0.85 },
-      meteorite: { metalness: 0.9, roughness: 0.4, envMapIntensity: 1.1 },
-      mop: { metalness: 0.25, roughness: 0.16, clearcoat: 1, iridescence: 1, iridescenceIOR: 1.6, iridescenceThicknessMinimum: 180, iridescenceThicknessMaximum: 520 },
-      lacquer: { metalness: 0, roughness: 0.22, clearcoat: 1, clearcoatRoughness: 0.02, envMapIntensity: 0.9 },
-      stone: { metalness: 0.05, roughness: 0.18, clearcoat: 1, clearcoatRoughness: 0.03, envMapIntensity: 0.8 },
-      marquetry: { metalness: d.dialArt === 'straw' ? 0.35 : 0.05, roughness: 0.36, clearcoat: 0.5 },
-    }[d.dialFinish] ?? { metalness: 0.3, roughness: 0.35 };
+    const finish = dialSurface(d); // colour3d.js: how each finish takes the light, held to the Front's colours by test/colour3d.test.js
     const dialMat = kit.physical({ map: tx.map, side: THREE.FrontSide, ...finish });
     if (finish.metalness > 0.3) dialMat.metalnessMap = tx.mask;
     if (tx.normal) { dialMat.normalMap = tx.normal; if (info.cut) dialMat.normalScale = new Vector2(info.cut, info.cut); }
@@ -2839,12 +2840,7 @@ function buildWatch(design, { texSize = 2048, motion = true } = {}) {
   /* crystal */
   {
     const ar = d.arCoating;
-    const glass = kit.physical({
-      color: '#000000', metalness: 0, roughness: 0.015, ior: d.crystal === 'sapphire' ? 1.76 : d.crystal === 'mineral' ? 1.52 : 1.49,
-      specularColor: new Color(ar === 'both' ? '#9fb4ff' : ar === 'inside' ? '#e4ebff' : '#ffffff'),
-      envMapIntensity: { none: 0.5, inside: 0.26, both: 0.15 }[ar], side: THREE.FrontSide, // (a black dial stays black under the glass: the veil of the room is kept low, the lamps still show at a slant)
-      transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
-    });
+    const glass = crystalGlass(THREE, kit, d); // crystal3d.js: the coating decides how much of the room the glass mirrors, and in which colour
     const ca = shaped ? a + 0.55 : Math.min(a + 0.75, bA - 0.2), cb = shaped ? b + 0.55 : ca;
     const rise = { flat: 0.12, domed: Math.max(1.2, mm.crystal - 0.4), box: mm.crystal }[d.crystalShape];
     const z0 = zBezel - 0.15;
@@ -2894,6 +2890,7 @@ function buildWatch(design, { texSize = 2048, motion = true } = {}) {
     // the ground edge of the glass catches a thin line of light
     const rimMat = kit.physical({ color: '#aab8c8', metalness: 1, roughness: 0.04, transparent: true, opacity: 0.5, depthWrite: false });
     mesh(root, loft(dialShape, ca, cb, [[0.0, z0], [0.0, z0 + 0.22], [0.16, z0 + 0.3]], { planar: false, corner: shaped ? a * 0.2 : undefined }), rimMat, { cast: false });
+    crystalEdge({ THREE, mesh, loft, kit }, { root, d, dialShape, ca, cb, profile, z0, corner: shaped ? a * 0.2 : undefined }); // crystal3d.js: the edge tells flat, domed and box apart
   }
 
   part('strap');
@@ -3060,6 +3057,14 @@ function buildBuckle({ d, root, kit, twelve, six, section, usual }) {
   const s = twelve.length + 0.5, w = section(twelve.length).w / 2 + 1.7;
   const end = twelve.path.at(twelve.length);
   const at = (x2, ds, n = 0) => onStrap(twelve.path, Math.min(twelve.length - 0.01, s), x2, n).p.addScaledVector(end.T, ds);
+  { // clasps3d.js: the buckle and the clasps as they are made (what follows is the earlier, simpler build, kept for reference)
+    const b = buckleOf(d), plain = !b.tint && !b.own && b.finish === 'auto' && !kit.ceramic && !kit.carbon;
+    const face = plain ? (d.caseFinish === 'polished' ? kit.polished : kit.top) : metal;
+    const bright = d.caseFinish === 'beadblast' && b.finish === 'auto' ? face : buckleMetal3d({ ...d, buckleFinish: 'polished' }, kit, kit.polished);
+    const q = section(twelve.length);
+    const made = buildStrapClosure({ THREE, mesh, onStrap, basis }, { g, shape, type, metal: face, bright, dark: kit.dark, end, at, w: q.w / 2, path: twelve.path, L: twelve.length, W: q.w, t0: q.t });
+    return type === 'pin' ? { at: twelve.path.at(twelve.length).p, r: 22, frame: (v, u, n) => ({ f: end, p: at(u, v, n) }) } : { at: twelve.path.at(twelve.length + made.centre).p, r: made.reach, frame: (v, u, n) => onStrap(twelve.path, twelve.length + v, u, n) };
+  }
   const pin = type === 'pin', reach = 7.8, tilt = 4.1;
   if (!pin) {
     const q = section(twelve.length), made = strapClasp({ d, g, kit, path: twelve.path, L: twelve.length, W: q.w, t0: q.t, type, metal });
@@ -3202,6 +3207,10 @@ function strapClasp({ d, g, kit, path, L, W, t0, type, metal }) {
 function buildClasp({ d, root, kit, last, width }) {
   const type = claspOf(d), metal = buckleMetal3d(d, kit, kit.top), bright = buckleMetal3d({ ...d, buckleFinish: d.buckleFinish === 'brushed' ? 'brushed' : 'polished' }, kit, kit.polished);
   const g = new THREE.Group(); g.userData.part = 'buckle'; root.add(g);
+  { // clasps3d.js: the clasp of a metal band as it is made (what follows is the earlier, simpler build, kept for reference)
+    buildBandClosure({ THREE, mesh, onStrap, basis }, { g, type, metal, bright, dark: kit.dark, path: last.path, L: last.length, W: width });
+    return { at: last.path.at(last.length).p, r: 30, width, frame: (v, u, n) => onStrap(last.path, last.length + v, u, n) };
+  }
   const k = claspKit(g, last.path, last.length, metal, kit.dark);
   const W = width, top = 1.2, under = -1.3, bladeW = Math.max(8, W * 0.62);
   if (type === 'butterfly') {
@@ -3467,10 +3476,10 @@ function buildStrap({ d, root, kit, bag, lw, B, lug, zStrap, bars, extra: reach 
     const stripes = canvas(256, 64), g = stripes.getContext('2d');
     g.fillStyle = d.strapColor; g.fillRect(0, 0, 256, 64);
     if (d.strap !== 'canvas') { // canvas is one plain colour; the stripe belongs to the NATO
-      g.fillStyle = mixHex(d.strapColor, lumaOf(d.strapColor) > 0.45 ? '#000000' : '#ffffff', 0.22); g.fillRect(84, 0, 88, 64);
+      g.fillStyle = mixColour(d.strapColor, lumaOf(d.strapColor) > 0.45 ? '#000000' : '#ffffff', 0.13); g.fillRect(84, 0, 88, 64); // (mixed as the Front mixes it: in linear light a fifth of white turned every colour to pale grey)
       g.fillStyle = mixHex(d.strapColor, '#000000', 0.45); for (const px of [76, 172]) g.fillRect(px, 0, 8, 64);
     }
-    g.globalAlpha = 0.45; g.drawImage(weaveHeight(), 0, 0, 256, 64);
+    g.globalCompositeOperation = 'multiply'; g.globalAlpha = 0.5; g.drawImage(weaveHeight(), 0, 0, 256, 64); g.globalCompositeOperation = 'source-over'; // (the weave shades the colour; laid over it in grey it washed every colour out)
     g.globalAlpha = 1; pressLines(g, 256, 64, [[0.965, 7, 'rgba(0,0,0,.3)']]); // the selvedge: the edge is woven tighter and reads a shade darker
     mat = kit.physical({ map: texture(bag, stripes, { srgb: true, repeat: [1, 0.2] }), color: '#e8e8e8', roughness: 0.75, normalMap: n, normalScale: new Vector2(0.9, 0.9), sheen: 0.5, sheenColor: color.clone().offsetHSL(0, 0, 0.2), sheenRoughness: 0.5 });
     section = () => ({ w: lw * 2 - 0.2, t: 1.35, pad: 0 });
@@ -3509,6 +3518,14 @@ function buildStrap({ d, root, kit, bag, lw, B, lug, zStrap, bars, extra: reach 
     edgeMat = kit.physical({ color: color.clone().multiplyScalar(0.45), roughness: 0.35, clearcoat: 0.6 });
   }
 
+  { // colour3d.js: the strap keeps the colour of the Front; what it mirrors on top is held low (test/colour3d.test.js)
+    const look = strapSurface(d);
+    if (look && mat.sheenColor) {
+      Object.assign(mat, { roughness: look.roughness, specularIntensity: look.specular, envMapIntensity: look.env, sheen: look.sheen, sheenRoughness: look.sheenRoughness, clearcoat: look.coat, clearcoatRoughness: look.coatRoughness });
+      mat.sheenColor.set(look.sheenColor);
+      if (kind === 'nato') mat.color.set('#ffffff'); else mat.color.set(look.ground);
+    }
+  }
   const threadColor = d.stitchTint ? d.stitchTint : d.stitching === 'contrast' ? (lumaOf(d.strapColor) > 0.45 ? '#2a1c12' : '#e9dcb6') : mixHex(d.strapColor, kind === 'nato' ? '#000000' : '#ffffff', kind === 'nato' ? 0.25 : 0.08);
   const thread = kit.physical({ color: threadColor, roughness: 0.65, envMapIntensity: 0.7 });
   const [twelve, six] = sides;

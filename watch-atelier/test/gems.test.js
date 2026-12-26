@@ -139,7 +139,7 @@ test('“replace the dots with real colourful jewels”: stones at the hours, th
   assert.match(r.message, /natural stones/);
   assert.match(r.message, /6 o’clock stays/);
   assert.ok(r.message.split(/(?<=[.!?])\s+/).length <= 3, 'three sentences in the bubble');
-  assert.match(r.detail, /Each stone is 2\.2 mm across/);
+  assert.match(r.detail, /Each stone is 2\.4 mm across/);
   assert.ok(r.suggestions.some((c) => /Tutti-frutti/.test(c)));
   assert.ok(r.suggestions.some((c) => /Natural stones/.test(c)) || r.suggestions.some((c) => /Graduated/.test(c)));
 });

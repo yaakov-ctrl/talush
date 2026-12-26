@@ -2,6 +2,7 @@
 // Light comes from the upper left. No filters and no external assets: depth is built from
 // gradients, small patterns and facets, so a page of a dozen watches stays quick.
 import { hourLayout, dialObstacles, numeralPaint } from './hourmarks.js'; // hour numerals: one layout for the drawing and the 3D model
+import { movementArt } from './movementart.js'; // the movement behind a glass back, per calibre
 import { subdialArt } from './subdialart.js'; // small dials
 import { CASE_MATERIALS, GEMS, OPTIONS, CALIBERS, BEZELS, SHAPES } from './catalog.js';
 import { gemSvg } from './gems.js'; // gems: a cut stone, facet by facet
@@ -372,6 +373,7 @@ function skeleton({ d, c, u, a, b, shaped, bShape, fine, ringW, arc, M }) {
  */
 export function backMovementArt(design, { u, w }) {
   const d = normalize(design), c = derive(d).caliber, P = (px, py) => `${f(px * w)} ${f(py * w)}`;
+  if (movementArt) return movementArt(c, d.caliber, { u, w, decor: d.movementDecor, rotorTint: d.rotorTint }); // per calibre, from the description the 3D model is built from (movementspec.js)
   const decor = d.movementDecor, rich = decor !== 'plain', auto = c.type === 'automatic', chrono = c.complications.includes('chrono');
   const gold = '#cfa95a', brass = '#d8b25c', blue = '#2545b0';
   let defs = '', s = '';

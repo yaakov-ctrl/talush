@@ -7,7 +7,7 @@ import { TECHNIQUES, figureArt } from './figures.js';
 import { sectorPath, figureInk, inlayPath, stoneOf, inlayOf, readDetails } from './details.js';
 import { mixHex, lumaOf } from './colours.js';
 import { opticsOf, CUTS } from './gems.js';
-import { gemGeometry, gemMaterial, gemLift, cutFor, settingGeometry, settingMaterial, settingMetal } from './gems3d.js'; // gems: faceted stones that light is followed through, in metal settings
+import { gemGeometry, gemMaterial, gemFacetMaterial, gemLift, cutFor, settingGeometry, settingMaterial, settingMetal } from './gems3d.js'; // gems: faceted stones that light is followed through, in metal settings
 
 const rad = (deg) => (deg * Math.PI) / 180;
 
@@ -332,11 +332,20 @@ export function strapDetails({ x, root, bag, sweep, point, length, base }) {
       let k = 0;
       for (let width = p.n * w + (p.n - 1) * gap; width > 0.05; k++) { root.add(new THREE.Mesh(keep(sweep(width, 0.08 + k * 0.04)), k % 2 ? base : paint)); width -= k % 2 ? 2 * gap : 2 * w; if (p.n % 2 === 0 && width <= gap + 0.01 && k % 2 === 0) { root.add(new THREE.Mesh(keep(sweep(gap, 0.08 + (k + 1) * 0.04)), base)); break; } }
     } else if (p.kind === 'stones' || p.kind === 'inlay') {
-      const half = p.items.filter((it) => it.y > 0), geo = keep(new THREE.SphereGeometry(0.5, 14, 10));
+      // gems.js: a stone on the strap is its real cut in a rub-over collar riveted through the leather, turned to lie on the strap wherever it bends
+      const stone = p.kind === 'stones', half = p.items.filter((it) => it.y > 0), optics = stone ? opticsOf(p.material) : null, cut = stone ? cutFor(p.cut, optics) : '';
+      const geo = stone ? gemGeometry(cut) : keep(new THREE.SphereGeometry(0.5, 14, 10)), collar = stone ? settingGeometry(cut, 'bezel') : null, metal = collar ? keep(settingMaterial('#d9b25a')) : null;
+      const mats = new Map(), matOf = (colour, name) => { if (!mats.has(colour)) { const m = keep(stone ? gemFacetMaterial(colour, opticsOf(name ?? p.material, colour)) : new THREE.MeshPhysicalMaterial({ color: colour, roughness: 0.4, clearcoat: 1, envMapIntensity: 2 })); m.userData.detail = p.index; mats.set(colour, m); } return mats.get(colour); };
       half.forEach((it, i) => {
-        const s = ((i + 0.5) / half.length) * Math.min(length - 6, 34) + 3, q = point(s, 0, 0.12);
-        const m = new THREE.Mesh(geo, keep(new THREE.MeshPhysicalMaterial({ color: it.colour, roughness: p.kind === 'stones' ? 0.05 : 0.4, clearcoat: 1, envMapIntensity: 2 }))); m.material.userData.detail = p.index;
-        m.position.copy(q); m.scale.setScalar(it.w); m.userData.detail = p.index; root.add(m);
+        const s = ((i + 0.5) / half.length) * Math.min(length - 6, 34) + 3, q = point(s, 0, stone ? 0.3 * it.w : 0.12);
+        const m = new THREE.Mesh(geo, matOf(it.colour, it.stone));
+        m.position.copy(q); m.scale.setScalar(it.w); m.userData.detail = p.index;
+        if (stone) {
+          const along = point(s + 0.4, 0, 0.3 * it.w).sub(q), across = point(s, 0.4, 0.3 * it.w).sub(q), up = new THREE.Vector3().crossVectors(across, along).normalize();
+          if (up.lengthSq() > 0.5) { if (up.dot(point(s, 0, 0.3 * it.w + 0.5).sub(q)) < 0) up.negate(); m.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), up); }
+          const ring = new THREE.Mesh(collar, metal); ring.position.copy(m.position); ring.quaternion.copy(m.quaternion); ring.scale.copy(m.scale); root.add(ring);
+        }
+        root.add(m);
       });
     }
   }

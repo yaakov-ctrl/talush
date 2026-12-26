@@ -498,7 +498,7 @@ export function jewelWish(brief, base, opts = {}) {
   if (host === 'bezel' && layout !== 'rainbow') return null; // on the bezel only the rainbow is this reader's; any other run of stones there is the free-design reader's
   if (stones.length === 3 && ['ruby', 'emerald', 'sapphire'].every((n) => stones.some((s) => s.endsWith(n))) && layout === 'sequence') layout = 'tutti';
   const D = Number(base.caseDiameter) || 40, keepSize = mine && mine.host === host && mine.size ? mine.size : 0;
-  let size = keepSize || Math.round(clamp(D * 0.057, 1.8, 2.4) * 10) / 10;
+  let size = keepSize || Math.round(clamp(D * 0.063, 2.0, 2.5) * 10) / 10;
   if (bigger) size = Math.min(2.5, Math.round(size * 1.15 * 10) / 10); if (smaller) size = Math.max(1.2, Math.round(size * 0.87 * 10) / 10);
   const one = (o) => ({ kind: 'stones', host, cut: cut || 'round', pattern: 'solid', size, graded: host === 'markers', layout, origin, ...(setting && { setting }), ...(host === 'markers' && { where: 'all' }), ...o });
   const again = tweak && !chipSaid;
